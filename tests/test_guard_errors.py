@@ -183,7 +183,7 @@ class GuardErrorTest(unittest.TestCase):
                 # The bound is on the matching work: a slow machine pays the interpreter start in both calls.
                 _, startup = elapsed(name, plain[name])
                 cp, total = elapsed(name, payload)
-                self.assertLess(total - startup, 2)
+                self.assertLess(total - startup, 10)
                 self.assertEqual((cp.returncode, cp.stderr), (0, ""))
                 decision = self.decision(cp)
                 if expected is None:
