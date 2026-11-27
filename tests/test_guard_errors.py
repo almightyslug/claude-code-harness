@@ -171,11 +171,19 @@ class GuardErrorTest(unittest.TestCase):
              ("deny", check_failed_reason("config_gate", "ValueError: the pattern exceeds 8192 characters"))),
             ("config_gate.py", self.write_payload(hooks + "/a" + "{" * 8000), None),
         ]
+        plain = {"bash_guard.py": self.bash_payload("true"),
+                 "config_gate.py": self.write_payload(str(self.home / "plain.txt"))}
+
+        def elapsed(name, payload):
+            started = time.monotonic()
+            return run_home_hook(name, payload, self.home), time.monotonic() - started
+
         for name, payload, expected in rows:
             with self.subTest(hook=name, tool_input=str(payload["tool_input"])[:80]):
-                started = time.monotonic()
-                cp = run_home_hook(name, payload, self.home)
-                self.assertLess(time.monotonic() - started, 2)
+                # The bound is on the matching work: a slow machine pays the interpreter start in both calls.
+                _, startup = elapsed(name, plain[name])
+                cp, total = elapsed(name, payload)
+                self.assertLess(total - startup, 2)
                 self.assertEqual((cp.returncode, cp.stderr), (0, ""))
                 decision = self.decision(cp)
                 if expected is None:
