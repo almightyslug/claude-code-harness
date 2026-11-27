@@ -1,0 +1,74 @@
+# Development workflow: the stages in stage sessions
+
+A repo's own CLAUDE.md wins on conflict.
+
+This file is for the main session. After the spec checks, the plan stage, the execution stage and the final review stage each run in their own headless session. The runner is `~/.claude/tools/stage.py`. The main session holds the spec discussion and one short summary per stage.
+
+## Names
+
+Use the stage names "plan", "execution" and "final review", translated into the owner's language, in every message and every form. The command names are `plan`, `execution` and `final-review`.
+
+## Next step
+
+Run `python3 ~/.claude/tools/stage.py cycle next --spec <spec>` and do the line it prints.
+
+## Run a stage
+
+- Run every `start` and `resume` with Bash `run_in_background` and `timeout: 7200000`. The exit notice of the command wakes the main session. Do not poll.
+- A stage can run longer than 2 hours. When the command ends by its timeout, run `stage.py show`. If it prints `state: running`, start a background wait with `run_in_background` and `timeout: 7200000`:
+  `until ! python3 ~/.claude/tools/stage.py show <stage> --plan <plan> | grep -qx 'state: running'; do sleep 60; done`
+  For the plan stage, use `--spec <spec>` in place of `--plan <plan>`. Start the wait again when it ends by its timeout and the state is still `running`.
+- If `show` prints `state: running (interrupted)`, the stage process is gone. Run `start` again with the same arguments. It continues the same session.
+- A continuation `start` never carries --grant-config. A `resume` carries it only when the stage started without the grant and its answers need an edit of agent configuration; the native prompt is the owner's approval.
+
+## Exit codes of `start` and `resume`
+
+After each exit, run `stage.py show <stage> (--spec <spec> | --plan <plan>)`. `show` prints at most 40 lines: the stage, the state, the summary and the path of a file to read.
+
+- `0` with `state: done`: give the owner the summary in the owner's language, at most 5 lines, and the next step. Example: "The plan stage is done: a plan of 7 tasks, the plan check passed. I start the execution stage." After the final review stage, show `final-review-message.md`.
+- `0` with `state: questions`: relay the questions (see "Questions").
+- `3` (blocked) and `1` (failed): tell the owner in the owner's language, in plain words, which stage stopped, the cause, and what the stage finished before it. When a document changed during the stage, name the changed file and say that the stage output was not accepted. Show log lines only when the owner asks. Then ask one choice form with these options:
+  - "Fix the cause together, then run the stage again" (recommended for `blocked`)
+  - "Run the stage again" (recommended for `failed`)
+  - "Stop the cycle: the branch and the draft pull request stay as they are"
+
+  For the first two options, run `start` again. In state `blocked` or `failed`, `start` begins a new session.
+- `4` (refusal): the state is unchanged. Read the message. Common causes: the stage already runs, the previous stage is not `done`, or the answers file is missing. Tell the owner the cause in the owner's language.
+- `64` (usage error): fix the arguments. No session started.
+
+## Approvals
+
+- Before a stage starts, ask the owner in one batch for every approval the stage needs. The batch holds one item: the config gate.
+- `bash_guard.py` always asks for a command that runs `stage.py` with `--grant-config`. That native prompt is the owner's approval. No choice form asks about it a second time.
+- When the owner declines the prompt, ask one choice form with these options:
+  - "Run the stage without the right to edit ~/.claude: tasks with such edits end blocked"
+  - "Stop the cycle"
+
+  Start the stage without `--grant-config` for the first option.
+- Deferred operations are not in the batch. A stage session records them through the guard. The main session runs them at the end of the cycle.
+
+## Questions
+
+When `show` prints `state: questions`, read the questions file that it names. It holds 1 to 4 questions. Each question has 2 to 4 options and a `recommended` index.
+
+1. Translate the questions into the owner's language. Start each question with the stage name. Example: "The plan stage asks: ..."
+2. Put the recommended option first and end its label with "(recommended)", translated.
+3. Show all questions in one choice form.
+4. Write the answers to `<stage>-answers.json` in the cycle folder, as `{"answers": {"q1": {"option": <index>}}}`. The index is the position of the option in the questions file. Reordering the translated form does not change it. For a text typed in "Other", write `{"q1": {"text": "<owner text>"}}`.
+5. Run `stage.py resume <stage> (--spec <spec> | --plan <plan>)` with Bash `run_in_background` and `timeout: 7200000`.
+
+## While a stage runs
+
+- Read in the repository only. Do not switch the branch.
+- A change the owner asks for waits until the stage ends. Reply: "The <name> stage still runs. I will do this after it ends." Name the waiting request again in the message at the stage exit.
+- When the owner asks about progress, run `stage.py show <stage> (--spec <spec> | --plan <plan>)` and answer in the owner's language. Example: "The execution stage runs for 2 h 10 min. Last step: task 4 of 7 is done. It now waits for the usage limit reset at 14:30."
+- When the owner asks to stop a stage, run `stage.py stop <stage> (--spec <spec> | --plan <plan>)`. Then say: "The <name> stage is stopped. Its commits stay on the branch; the start command runs it again."
+- In a new main session, when the owner asks about the cycle, run `stage.py show` with no arguments. It lists the state of each stage of each cycle folder. Continue from the listed state.
+
+## End of cycle
+
+The final review stage runs end of cycle steps 1 to 3 and the first part of step 4 of `~/.claude/workflow/execution.md`. For a small plan it runs step 3 and the first part of step 4. After it is `done`, the main session does the rest of step 4:
+
+1. Show `final-review-message.md` to the owner as written.
+2. Run the deferred operations as `execution.md` says: `deferred.py list`, the replay line, and `deferred.py drop <id>` when the owner declines. The native prompt at the replay is the owner's approval.
+3. Mark the pull request ready and follow the repo's merge path. The owner decides the merge.

@@ -1,0 +1,4 @@
+tests/fixtures/** linguist-generated
+claude/.agents/** linguist-vendored
+claude/skills/impeccable/** linguist-vendored
+claude/skills/security-audit/** linguist-vendored

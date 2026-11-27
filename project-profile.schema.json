@@ -1,0 +1,316 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The project profile describes the system of one project: the zones where code runs, the people, the data, the components and the flows between them. It is the file project-profile.yaml at the root of the repository, next to a copy of this schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "verified_at",
+    "name",
+    "description",
+    "languages",
+    "zones",
+    "people",
+    "data",
+    "components",
+    "flows"
+  ],
+  "properties": {
+    "schema": {
+      "description": "The version of the profile format. The only value is 2.",
+      "const": 2
+    },
+    "verified_at": {
+      "description": "The commit at which the profile was last checked against the code: a quoted string of 7 to 40 hexadecimal characters. edge-questions.py stamp writes it.",
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{7,40}$"
+    },
+    "name": {
+      "description": "The name of the project.",
+      "type": "string"
+    },
+    "description": {
+      "description": "One or two sentences that say what the project is.",
+      "type": "string"
+    },
+    "languages": {
+      "description": "The ISO 639-1 codes of the languages of the texts that a person sees.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z]{2}$"
+      }
+    },
+    "zones": {
+      "description": "The places where code runs, each with who can send to it.",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/zone"
+      }
+    },
+    "people": {
+      "description": "The groups of people who start flows or get their results.",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/person"
+      }
+    },
+    "data": {
+      "description": "The data that the project keeps or moves, each item with its class.",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/data-item"
+      }
+    },
+    "components": {
+      "description": "The programs, datastores and services of other parties of the project.",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/component"
+      }
+    },
+    "flows": {
+      "description": "The calls and messages from a starter to a target, with the datastores that each one changes.",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/flow"
+      }
+    }
+  },
+  "$defs": {
+    "names": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      }
+    },
+    "access": {
+      "oneOf": [
+        {
+          "const": "local",
+          "description": "only people and programs on this machine are in the zone and can send to its components"
+        },
+        {
+          "const": "private",
+          "description": "only members of a closed network or a VPN are in the zone and can send to its components"
+        },
+        {
+          "const": "internet",
+          "description": "anyone on the internet is in the zone and can send to its components, also when a component then refuses"
+        }
+      ]
+    },
+    "class": {
+      "oneOf": [
+        {
+          "const": "public",
+          "description": "data that anyone may see"
+        },
+        {
+          "const": "internal",
+          "description": "data of the project with no special rule"
+        },
+        {
+          "const": "restricted",
+          "description": "data that only a named group of people may see"
+        },
+        {
+          "const": "personal",
+          "description": "data that identifies a person"
+        },
+        {
+          "const": "secret",
+          "description": "keys, tokens and passwords"
+        }
+      ]
+    },
+    "kind": {
+      "oneOf": [
+        {
+          "const": "service",
+          "description": "runs all the time and answers requests"
+        },
+        {
+          "const": "job",
+          "description": "starts on an event, a schedule or a command, does its work and ends"
+        },
+        {
+          "const": "datastore",
+          "description": "keeps state: a database, files"
+        },
+        {
+          "const": "external",
+          "description": "a service or a program that another party owns and runs"
+        },
+        {
+          "const": "llm",
+          "description": "an external language model; its answer is untrusted input"
+        }
+      ]
+    },
+    "auth": {
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "the target accepts each sender that can reach it"
+        },
+        {
+          "const": "token",
+          "description": "a secret string in the request"
+        },
+        {
+          "const": "signature",
+          "description": "the request is signed with a shared key"
+        },
+        {
+          "const": "session",
+          "description": "the sender signed in earlier and holds a session"
+        }
+      ]
+    },
+    "zone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "access"
+      ],
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/access",
+          "description": "Who is in the zone and can send to its components."
+        },
+        "description": {
+          "type": "string",
+          "description": "A free text about this object for a person."
+        }
+      }
+    },
+    "person": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "zone"
+      ],
+      "properties": {
+        "zone": {
+          "type": "string",
+          "description": "The zone from which this group sends."
+        },
+        "description": {
+          "type": "string",
+          "description": "A free text about this object for a person."
+        }
+      }
+    },
+    "data-item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "class"
+      ],
+      "properties": {
+        "class": {
+          "$ref": "#/$defs/class",
+          "description": "Who may see this data."
+        },
+        "description": {
+          "type": "string",
+          "description": "A free text about this object for a person."
+        }
+      }
+    },
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "zone"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/kind",
+          "description": "What sort of component this is."
+        },
+        "zone": {
+          "type": "string",
+          "description": "The zone where the component runs."
+        },
+        "description": {
+          "type": "string",
+          "description": "A free text about this object for a person."
+        },
+        "keeps": {
+          "$ref": "#/$defs/names",
+          "description": "The data items that this datastore keeps."
+        },
+        "transactional": {
+          "type": "boolean",
+          "description": "true: the writes of one action are applied as a whole or not at all. false: a stopped action can leave a part of its writes."
+        },
+        "host": {
+          "type": "string",
+          "description": "For a component of the kind external: the DNS name that a call to this component goes to."
+        }
+      }
+    },
+    "flow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "The group of people or the component that starts the flow."
+        },
+        "to": {
+          "type": "string",
+          "description": "The group of people or the component that gets the flow."
+        },
+        "description": {
+          "type": "string",
+          "description": "A free text about this object for a person."
+        },
+        "auth": {
+          "$ref": "#/$defs/auth",
+          "description": "How the target knows the sender."
+        },
+        "carries": {
+          "$ref": "#/$defs/names",
+          "description": "The data items that the flow moves."
+        },
+        "writes": {
+          "$ref": "#/$defs/names",
+          "description": "The datastores that this flow changes."
+        },
+        "path": {
+          "type": "string",
+          "description": "For a flow to a service: the path of the entry that the flow uses; it starts with /."
+        }
+      }
+    }
+  }
+}

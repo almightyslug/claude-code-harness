@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=project-profile.schema.json
+schema: 2
+verified_at: "75f353b"
+name: harness
+description: Rules, hooks and scripts that run the development cycle of Claude Code on the machine of the developer.
+languages: [ru, en]
+
+zones:
+  machine:  { access: local, description: The computer of the developer. }
+  internet: { access: internet, description: Services outside the machine. }
+
+people:
+  developer: { zone: machine, description: The person who runs Claude Code with this harness. }
+
+data:
+  api-keys: { class: secret, description: The key of the Jev service in a key file outside the repository. }
+
+components:
+  claude-code:       { kind: external, zone: machine, description: The Claude Code program. It sends the hook events and shows the status line. }
+  hooks:             { kind: job, zone: machine, description: "Hooks of Claude Code: guards, reminders, session context." }
+  skill-context:     { kind: job, zone: machine, description: The hook that names the stage rules files when a pipeline skill starts. }
+  status-line:       { kind: job, zone: machine, description: "statusline-command.sh, the line that Claude Code shows under the prompt." }
+  tools:             { kind: job, zone: machine, description: "Scripts: report.py, task-done.sh, jev-check.mjs." }
+  profile-check:     { kind: job, zone: machine, description: edge-questions.py and profile_check.py. They check the profile and select the edge-case questions. }
+  cycle-stats:       { kind: job, zone: machine, description: The script that sums the tokens and the active hours of a cycle. }
+  install:           { kind: job, zone: machine, description: install.sh and export.sh of this repository. }
+  context-budget:    { kind: job, zone: machine, description: The script and the test that measure the start-up context. }
+  stage-runner:      { kind: job, zone: machine, description: "stage.py: the stage sessions, the step machine of the spec stage and the driver command of the orchestrator." }
+  harness-state:     { kind: datastore, zone: machine, transactional: false, description: "State in ~/.claude: deferred operations, focus, logs, approval marks." }
+  repo-files:        { kind: datastore, zone: machine, transactional: false, description: "Files in project repositories: findings logs, profiles, schema copies." }
+  home-config:       { kind: datastore, zone: machine, transactional: false, description: ~/.claude. }
+  credentials-files: { kind: datastore, zone: machine, transactional: false, keeps: [api-keys], description: The key files outside the repository. }
+  github:            { kind: external, zone: internet, description: "Push, pull requests, checks." }
+  jev:               { kind: external, zone: internet, description: The spec coverage check. }
+  stage-session:     { kind: llm, zone: machine, description: A headless Claude Code session (claude -p) that runs one pipeline stage. }
+
+flows:
+  hook-events:        { from: claude-code, to: hooks, writes: [harness-state, repo-files] }
+  skill-start:        { from: claude-code, to: skill-context, writes: [harness-state] }
+  status-refresh:     { from: claude-code, to: status-line }
+  status-text:        { from: status-line, to: developer, description: The text of the status line. }
+  run-tools:          { from: developer, to: tools, writes: [harness-state, repo-files] }
+  tools-github:       { from: tools, to: github, auth: token }
+  tools-jev:          { from: tools, to: jev, auth: token, carries: [api-keys] }
+  run-profile-check:  { from: developer, to: profile-check, writes: [repo-files] }
+  run-cycle-stats:    { from: developer, to: cycle-stats, writes: [harness-state] }
+  run-install:        { from: developer, to: install, writes: [home-config] }
+  run-context-budget: { from: developer, to: context-budget }
+  run-stage:          { from: developer, to: stage-runner, writes: [harness-state, repo-files] }
+  stage-call:         { from: stage-runner, to: stage-session }
+  stage-jev:          { from: stage-runner, to: jev, auth: token, carries: [api-keys] }
+  stage-report:       { from: stage-runner, to: developer, description: The result text of a stage. }

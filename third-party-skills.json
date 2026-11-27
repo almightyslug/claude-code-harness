@@ -1,0 +1,71 @@
+{
+  "claude/skills/contract": {
+    "kind": "own"
+  },
+  "claude/skills/edge-cases": {
+    "kind": "own"
+  },
+  "claude/skills/focus": {
+    "kind": "own"
+  },
+  "claude/skills/refine": {
+    "kind": "own"
+  },
+  "claude/skills/ux-spec-review": {
+    "kind": "own"
+  },
+  "claude/skills/security-audit": {
+    "kind": "third-party",
+    "source": "https://github.com/cloudflare/security-audit-skill",
+    "commit": null,
+    "sha256": "c7970d862af9b8bfd7601f31db6d3ea638c6e833f2f8bcf81293bcdb36f3f6f4"
+  },
+  "claude/skills/impeccable": {
+    "kind": "third-party",
+    "source": "https://github.com/pbakaus/impeccable",
+    "commit": "8a0e198da34ebc5b936a9d5975fb7a3b1cf353b7",
+    "sha256": "3445b393c71bd5a1e138670a2579fbc2aa6a59883ba91d516c5371f00b89c611"
+  },
+  "claude/.agents/skills/cavecrew": {
+    "kind": "third-party",
+    "source": "https://github.com/JuliusBrussee/caveman",
+    "commit": null,
+    "sha256": "4a88a87cc1941d4ade280331605a4002e8c0a66b51b0adb5fc83fc75e4f10f7f"
+  },
+  "claude/.agents/skills/caveman": {
+    "kind": "third-party",
+    "source": "https://github.com/JuliusBrussee/caveman",
+    "commit": null,
+    "sha256": "18ac29514b94fce3bdd493f1dc2fe546b6645c190dc68a36195e582f6013ff53"
+  },
+  "claude/.agents/skills/caveman-commit": {
+    "kind": "third-party",
+    "source": "https://github.com/JuliusBrussee/caveman",
+    "commit": null,
+    "sha256": "1abb9081b8cf9cc26512ed42887567e67469c556e8781a9af11ea3cff0388a91"
+  },
+  "claude/.agents/skills/caveman-compress": {
+    "kind": "third-party",
+    "source": "https://github.com/JuliusBrussee/caveman",
+    "commit": null,
+    "sha256": "2fa97753bade359a9644935a339a568392917540ed46085aae4a72154aaff339"
+  },
+  "claude/.agents/skills/caveman-help": {
+    "kind": "third-party",
+    "source": "https://github.com/JuliusBrussee/caveman",
+    "commit": null,
+    "sha256": "234f84aecf60b79d6f6de155d66d45e1fa23ec8e3d40d0b2194fe4eb37c84c2a"
+  },
+  "claude/.agents/skills/caveman-review": {
+    "kind": "third-party",
+    "source": "https://github.com/JuliusBrussee/caveman",
+    "commit": null,
+    "sha256": "bfed0a8c257fab8e02e9d427d8b5ae6b24dd7091bd90f790a2227de00a8f8bf9"
+  },
+  "claude/.agents/skills/caveman-stats": {
+    "kind": "third-party",
+    "source": "https://github.com/JuliusBrussee/caveman",
+    "commit": null,
+    "sha256": "f4e73b84426bec4e8e167ff076efa25249b4beedc7f0fe8b709855b84329d484"
+  }
+}

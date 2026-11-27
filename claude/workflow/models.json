@@ -1,0 +1,146 @@
+{
+  "aliases": [
+    {
+      "alias": "sonnet",
+      "model": "claude-sonnet-5-5"
+    },
+    {
+      "alias": "haiku",
+      "model": "claude-haiku-5-5"
+    },
+    {
+      "alias": "opus",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "alias": "fable",
+      "model": "claude-fable-5-2"
+    }
+  ],
+  "roles": [
+    {
+      "role": "implementer-default",
+      "agent": "implementer",
+      "model": "sonnet",
+      "use": "Implementer, default"
+    },
+    {
+      "role": "implementer-mechanical",
+      "agent": "implementer",
+      "model": "haiku",
+      "use": "Implementer, a batch of same-shape mechanical edits"
+    },
+    {
+      "role": "implementer-integration",
+      "agent": "implementer",
+      "model": "opus",
+      "use": "Implementer, multi-file integration or debugging"
+    },
+    {
+      "role": "task-reviewer-default",
+      "agent": "task-reviewer",
+      "model": "sonnet",
+      "use": "Task reviewer, default"
+    },
+    {
+      "role": "task-reviewer-risky",
+      "agent": "task-reviewer",
+      "model": "opus",
+      "use": "Task reviewer, risky diff (security, authorization, data migration, concurrency)"
+    },
+    {
+      "role": "re-reviewer",
+      "agent": "re-reviewer",
+      "model": "sonnet",
+      "use": "Scoped re-review"
+    },
+    {
+      "role": "spec-logic-reviewer",
+      "agent": "spec-logic-reviewer",
+      "model": "opus",
+      "use": "Spec logic review"
+    },
+    {
+      "role": "spec-ux-reviewer",
+      "agent": "spec-ux-reviewer",
+      "model": "opus",
+      "use": "Spec UX review"
+    },
+    {
+      "role": "plan-sandbox-reviewer",
+      "agent": "plan-sandbox-reviewer",
+      "model": "opus",
+      "use": "Plan sandbox reviewer"
+    },
+    {
+      "role": "branch-reviewer",
+      "agent": "branch-reviewer",
+      "model": "opus",
+      "use": "Final whole-branch review"
+    },
+    {
+      "role": "implementer-fallback",
+      "agent": "implementer",
+      "model": "opus",
+      "use": "Implementer, the one new dispatch of a task that a weaker model blocked"
+    },
+    {
+      "role": "task-reviewer-fallback",
+      "agent": "task-reviewer",
+      "model": "opus",
+      "use": "Task reviewer, the one new dispatch after two returned reports"
+    },
+    {
+      "role": "re-reviewer-fallback",
+      "agent": "re-reviewer",
+      "model": "opus",
+      "use": "Scoped re-review, the one new dispatch after two returned reports"
+    }
+  ],
+  "agents": [
+    {
+      "agent": "Explore",
+      "models": ["sonnet", "haiku", "opus", "fable"]
+    },
+    {
+      "agent": "Plan",
+      "models": ["sonnet", "haiku", "opus", "fable"]
+    },
+    {
+      "agent": "general-purpose",
+      "models": ["sonnet", "haiku", "opus", "fable"]
+    },
+    {
+      "agent": "claude",
+      "models": ["sonnet", "haiku", "opus", "fable"]
+    },
+    {
+      "agent": "claude-code-guide",
+      "models": ["sonnet", "haiku", "opus", "fable"]
+    },
+    {
+      "agent": "web-fetch",
+      "models": ["sonnet", "haiku", "opus", "fable"]
+    },
+    {
+      "agent": "statusline-setup",
+      "models": ["sonnet", "haiku", "opus", "fable"]
+    },
+    {
+      "agent": "impeccable-asset-producer",
+      "models": ["sonnet", "haiku", "opus", "fable"]
+    },
+    {
+      "agent": "impeccable-documenter",
+      "models": ["sonnet", "haiku", "opus", "fable"]
+    },
+    {
+      "agent": "impeccable-finish-reviewer",
+      "models": ["sonnet", "haiku", "opus", "fable"]
+    },
+    {
+      "agent": "impeccable-manual-edit-applier",
+      "models": ["sonnet", "haiku", "opus", "fable"]
+    }
+  ]
+}

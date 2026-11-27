@@ -1,0 +1,125 @@
+"""Tests for the named agent files and the removed harness entry."""
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+
+from tests.helpers import HOOKS, REPO
+
+sys.path.insert(0, str(HOOKS))
+from _reports import SCHEMA_AGENTS, SCHEMA_TEXT  # noqa: E402
+
+AGENTS = REPO / "claude" / "agents"
+SANDBOX_ENTRY = "subagent-plan-sandbox-reviewer-build-the-plan-before-exec"
+SECURITY_DIR = REPO / "claude" / "skills" / "security-audit"
+EVIDENCE_BAR = (
+    "A finding of kind security names the attacker (the lower-trust party and what it controls), "
+    "the boundary that is crossed, and the result that the owner can observe. "
+    "A concern without all three goes into notes. "
+    "A missing best practice with no affected party is not a finding. "
+    "A text rule or a prompt is not a security boundary; only a deterministic check, "
+    "an isolation or a permission is."
+)
+KEPT_ENTRY = "prompt-ui-change-look-at-it-in-a-headless-browser-befor"
+
+
+def read_agent(name):
+    text = (AGENTS / (name + ".md")).read_text(encoding="utf-8")
+    head, body = text.split("---\n", 2)[1:]
+    fields = dict(line.split(": ", 1) for line in head.strip().splitlines())
+    return fields, body
+
+
+class AgentFilesTest(unittest.TestCase):
+    def test_every_schema_agent_has_a_file(self):
+        for name, (role, _scope) in SCHEMA_AGENTS.items():
+            fields, body = read_agent(name)
+            self.assertEqual(fields["name"], name)
+            self.assertIn(SCHEMA_TEXT[role], body)
+
+    def test_reviewer_bodies_name_their_scope(self):
+        for name, (role, scope) in SCHEMA_AGENTS.items():
+            if role == "reviewer":
+                self.assertIn('"scope": "%s"' % scope, read_agent(name)[1])
+
+    def test_reviewers_name_class_labels(self):
+        for name, (role, _scope) in SCHEMA_AGENTS.items():
+            if role == "reviewer":
+                body = read_agent(name)[1].lower()
+                self.assertIn("one class label means one fix technique", body, name)
+                self.assertIn("merge", body, name)
+
+    def test_logic_reviewer_verdict_line(self):
+        body = " ".join(read_agent("spec-logic-reviewer")[1].split())
+        for needle in (
+            "`Verdict: Approve`",
+            "`Verdict: Approve with fixes`",
+            "`Verdict: Revise`",
+            "the last line of the report",
+        ):
+            self.assertIn(needle, body)
+
+    def test_implementer_names_fixes(self):
+        body = read_agent("implementer")[1].lower()
+        self.assertIn('"fixes"', body)
+        self.assertIn("residual", body)
+
+    def test_re_reviewer_reads_fixes(self):
+        body = read_agent("re-reviewer")[1].lower()
+        self.assertIn("fixes", body)
+        self.assertIn("only adds an item to a list", body)
+
+    def test_reviewers_name_no_report_file(self):
+        for name, (role, _scope) in SCHEMA_AGENTS.items():
+            has = "report_file" in read_agent(name)[1]
+            self.assertEqual(has, role == "implementer", name)
+
+    def test_reviewers_without_write_write_no_file(self):
+        for name in ("task-reviewer", "re-reviewer", "branch-reviewer"):
+            self.assertNotIn("report file", read_agent(name)[1], name)
+
+    def test_sandbox_rules_match_its_steps(self):
+        body = read_agent("plan-sandbox-reviewer")[1]
+        for text in ("never network", "planner agent", "<plan-basename>-review-N.md"):
+            self.assertNotIn(text, body)
+        for text in (".superpowers/sdd/<plan-basename>/plan-review-<N>.md", "plan-fix-round.md",
+                     "Build only the tasks that this file names"):
+            self.assertIn(text, body)
+
+    def test_implementer_test_evidence_line(self):
+        self.assertNotIn("Reviewers do not re-run tests", read_agent("implementer")[1])
+
+    def test_prose_agents_exist(self):
+        for name in ("spec-logic-reviewer", "spec-ux-reviewer"):
+            fields, _body = read_agent(name)
+            self.assertEqual(fields["name"], name)
+            self.assertTrue(fields["description"])
+
+    def test_sandbox_entry_removed(self):
+        state = json.loads((REPO / "claude/harness/global/state.json").read_text())
+        ids = [i for group in state["entries"].values() for i in group]
+        self.assertNotIn(SANDBOX_ENTRY, ids)
+        self.assertIn(KEPT_ENTRY, ids)
+
+    def test_reviewers_have_security_evidence_bar(self):
+        for name in ("task-reviewer", "branch-reviewer"):
+            self.assertIn(EVIDENCE_BAR, read_agent(name)[1])
+        self.assertIn(
+            "- Security: input handling, permissions, secrets, injection.",
+            read_agent("task-reviewer")[1],
+        )
+
+    def test_security_context_sources_exist(self):
+        common = (REPO / "claude" / "workflow" / "common.md").read_text(encoding="utf-8")
+        for name in ("AI-AND-LLM.md", "SUPPLY-CHAIN-AND-RELEASE.md", "ATTACK-CLASSES.md"):
+            self.assertIn(name, common)
+        for name in ("AI-AND-LLM.md", "SUPPLY-CHAIN-AND-RELEASE.md"):
+            lines = (SECURITY_DIR / name).read_text(encoding="utf-8").splitlines()
+            headings = [line for line in lines if line.startswith("## ")]
+            for start in ("## Core discipline", "## Validation rules"):
+                self.assertTrue(any(h.startswith(start) for h in headings), (name, start))
+
+
+if __name__ == "__main__":
+    unittest.main()

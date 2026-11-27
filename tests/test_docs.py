@@ -1,0 +1,316 @@
+from __future__ import annotations
+
+import json
+import unittest
+from pathlib import Path
+
+CLAUDE = Path(__file__).resolve().parent.parent / "claude"
+STAGE_FILES = ("spec.md", "plan.md", "common.md", "execution.md", "stages.md")
+
+
+def text(name: str) -> str:
+    return (CLAUDE / name).read_text()
+
+
+def joined(body: str) -> str:
+    return " ".join(body.split())
+
+
+def workflow_text() -> str:
+    return "\n".join(text("workflow/" + name) for name in STAGE_FILES)
+
+
+class DocsTest(unittest.TestCase):
+    def test_workflow_describes_injected_rules_as_the_hook_gives_them(self):
+        workflow = workflow_text()
+        self.assertNotIn("English only", workflow)
+        self.assertNotIn("Agents without a report schema also get the caveman", workflow)
+        section = workflow.split("## Sub-agents")[1].split("\n## ")[0]
+        self.assertIn("spec-logic-reviewer", section)
+        self.assertIn("spec-ux-reviewer", section)
+
+    def test_rules_fix_the_class(self):
+        rules = " ".join(text("RULES.md").split())
+        for needle in ("## Fix the class, not the instance", "point of control", "input variants"):
+            self.assertIn(needle, rules)
+
+    def test_workflow_check_command_lines_name_fix_round(self):
+        workflow = workflow_text()
+        end = workflow.split("### 7. End of cycle")[1]
+        self.assertIn("--fix-round <fix-round file>", " ".join(end.split()))
+
+    def test_workflow_class_stop(self):
+        workflow = joined(workflow_text())
+        for needle in (
+            "class-stop:",
+            "report.py rule",
+            "--fix-round",
+            "Close the class",
+            "Accept the residual",
+            "Drop the check",
+            "records a decision the orchestrator already made",
+        ):
+            self.assertIn(needle, workflow)
+
+    def test_logic_review_point_of_control(self):
+        review = " ".join(text("skills/contract/logic-review.md").split())
+        self.assertIn("point of control", review)
+
+    def test_rules_have_project_knowledge_section(self):
+        self.assertIn("Project knowledge lives in the project", text("RULES.md"))
+
+    def test_rules_name_memory_location(self):
+        rules = text("RULES.md")
+        for needle in (
+            "~/claude-memory/<project>/",
+            '"autoMemoryDirectory": "~/claude-memory/<project>"',
+            ".claude/settings.local.json",
+        ):
+            self.assertIn(needle, rules)
+
+    def test_workflow_names_new_tools_and_models(self):
+        workflow = workflow_text()
+        for needle in ("plan-check.mjs check", "deferred.py list", "models.json"):
+            self.assertIn(needle, workflow)
+        self.assertNotIn("Haiku 4.5", workflow)
+
+    def test_driver_replaces_rule_text(self):
+        common = text("workflow/common.md")
+        execution = text("workflow/execution.md")
+        stages = text("workflow/stages.md")
+        for needle in (
+            "## Models by role", "| Alias | Starts |", "task-<N>-report.json",
+            "task-<N>-review-<R>.json", "report.py check <workspace>",
+        ):
+            self.assertNotIn(needle, common)
+        for needle in (
+            "plan-check.mjs focus", "Round 1: resume the original implementer",
+            "Round 2: dispatch a fresh implementer", "Exit 4: the checks are still pending",
+        ):
+            self.assertNotIn(needle, execution)
+        self.assertNotIn("## Stage flow", stages)
+        self.assertNotIn("`needs.config` in `plan-result.json` is true", stages)
+
+    def test_workflow_names_driver_and_models_file(self):
+        common = joined(text("workflow/common.md"))
+        execution = joined(text("workflow/execution.md"))
+        stages = joined(text("workflow/stages.md"))
+        plan = joined(text("workflow/plan.md"))
+        for needle in ("~/.claude/workflow/models.json", "stage.py task reset", "stage.py task next"):
+            self.assertIn(needle, common)
+        for needle in ("stage.py task next", "stage.py task accept", "report.py rule", "class-stop:"):
+            self.assertIn(needle, execution)
+        self.assertIn("stage.py cycle next", stages)
+        for needle in ("~/.claude/workflow/models.json", "orchestrator", "Review: risky"):
+            self.assertIn(needle, plan)
+        self.assertNotIn('"Models by role" in', plan)
+
+    def test_contract_skill_names_models_file(self):
+        skill = joined(text("skills/contract/SKILL.md"))
+        self.assertIn("models.json", skill)
+        self.assertIn("spec-logic-reviewer", skill)
+        self.assertNotIn("common.md", skill)
+
+    def test_workflow_deferred_prompt_is_the_approval(self):
+        workflow = joined(workflow_text())
+        self.assertIn("The native prompt at the replay is the owner's approval", workflow)
+        self.assertNotIn("operations the user approved", workflow)
+        self.assertNotIn("deferred.py release", workflow)
+
+    def test_workflow_names_report_tools_and_agents(self):
+        workflow = workflow_text()
+        for needle in (
+            "report.py check",
+            "report.py route",
+            "stall-watch.py",
+            "TaskStop",
+            "--agent-type",
+            "subagent_type: task-reviewer",
+            "subagent_type: plan-sandbox-reviewer",
+        ):
+            self.assertIn(needle, workflow)
+
+    def test_humanizer_marketplace_does_not_autoupdate(self):
+        settings = json.loads(text("settings.json"))
+        self.assertIs(settings["extraKnownMarketplaces"]["humanizer"]["autoUpdate"], False)
+
+    def test_warp_marketplace_keeps_autoupdate_off(self):
+        settings = json.loads(text("settings.json"))
+        self.assertIs(settings["extraKnownMarketplaces"]["claude-code-warp"]["autoUpdate"], False)
+
+    def test_install_hooks_removed(self):
+        self.assertFalse((CLAUDE / "tools" / "install-hooks.mjs").exists())
+
+    def test_prompt_entry_removed_from_global_harness(self):
+        state = (CLAUDE / "harness" / "global" / "state.json").read_text()
+        self.assertNotIn("prompt-evidence-before-completion", state)
+
+    def test_workflow_names_real_commands_and_keys(self):
+        workflow = workflow_text()
+        self.assertNotIn("update `model` and", workflow)
+        self.assertNotIn("(`model` and", workflow)
+
+    def test_ux_review_interface_language(self):
+        skill = text("skills/ux-spec-review/SKILL.md")
+        self.assertIn("interface language that the spec states", skill)
+        self.assertIn("asks the owner for the interface language", skill)
+
+    def test_edge_cases_skill(self):
+        raw = text("skills/edge-cases/SKILL.md")
+        front = raw.split("---")[1]
+        self.assertIn("name: edge-cases", front)
+        self.assertIn("description:", front)
+        skill = " ".join(raw.split())
+        needles = (
+            "edge-questions.py stale",
+            "edge-questions.py stamp",
+            "edge-questions.py select",
+            "-inputs.yaml",
+            "-questions.json",
+            "`project-profile.yaml` describes this project: its zones, people, data, components and flows. A change that adds or changes one of them updates it. Its format is `project-profile.schema.json`.",
+        )
+        for needle in needles:
+            self.assertIn(needle, skill)
+
+    def test_skill_names_the_reference_page(self):
+        skill = " ".join(text("skills/edge-cases/SKILL.md").split())
+        self.assertGreaterEqual(skill.count("profile-format.md"), 2)
+        self.assertIn("edge-questions.py schema", skill)
+        self.assertIn("edge-questions.py validate", skill)
+        self.assertNotIn("checks the draft", skill)
+        self.assertIn("verified_at", skill)
+        self.assertNotIn("profile-format.yaml", skill)
+        self.assertFalse((CLAUDE / "skills/edge-cases/profile-format.yaml").exists())
+
+    def test_contract_skill_question_items(self):
+        skill = " ".join(text("skills/contract/SKILL.md").split())
+        self.assertIn('"question"', skill)
+        self.assertIn("The document specifies that, for", skill)
+        self.assertIn("skip the approval step", skill)
+
+    def test_contract_check_runs_without_zsh(self):
+        skill = text("skills/contract/SKILL.md")
+        self.assertIn("node ~/.claude/tools/jev-check.mjs spec <spec.md> --contract <contract.json>", skill)
+        self.assertNotIn("zsh -ic", skill)
+
+    def test_claude_md_points_to_stage_files(self):
+        claude_md = joined(text("CLAUDE.md"))
+        self.assertNotIn("@WORKFLOW.md", claude_md)
+        self.assertIn("Main session only", claude_md)
+        self.assertIn("~/.claude/workflow/", claude_md)
+
+    def test_stage_files_hold_their_sections(self):
+        anchors = {
+            "spec.md": ("1. Spec:",),
+            "plan.md": ("2. Plan:", "3. Plan check:"),
+            "common.md": (
+                "## Orchestrator", "## Sub-agents",
+                "### 4. Reports and checks", "### 5. Decisions", "### 6. Stall watch",
+                "never committed",
+            ),
+            "execution.md": (
+                "4. Execution:", "5. End of cycle:", "### 1. Two fix rounds per task",
+                "### Class stop", "### 2. Findings log", "### 3. One plan branch",
+                "### 7. End of cycle",
+            ),
+        }
+        bodies = {name: joined(text("workflow/" + name)) for name in STAGE_FILES}
+        for name, needles in anchors.items():
+            for needle in needles:
+                holders = [other for other, body in bodies.items() if needle in body]
+                self.assertEqual(holders, [name], needle)
+
+    def test_stage_files_carry_precedence(self):
+        for name in STAGE_FILES:
+            with self.subTest(file=name):
+                self.assertIn("A repo's own CLAUDE.md wins on conflict.", joined(text("workflow/" + name)))
+
+    def test_workflow_md_is_index(self):
+        index = text("WORKFLOW.md")
+        for name in STAGE_FILES:
+            self.assertIn("~/.claude/workflow/" + name, joined(index))
+        self.assertLess(len(index.encode()), 2000)
+
+    def test_edge_cases_batch_is_concrete(self):
+        skill = joined(text("skills/edge-cases/SKILL.md"))
+        for needle in (
+            "The frame comes first",
+            "how it happens",
+            "never stands alone",
+            "the case as a concrete situation of this design",
+            "in the words of the explanation",
+            "never skips a question",
+        ):
+            self.assertIn(needle, skill)
+        self.assertGreater(
+            skill.index("First I ask N important questions"),
+            skill.index("edge-questions.py select"),
+        )
+        for gone in (
+            "the case in the words of the input kind",
+            "A change that adds or changes an input, a store or an external service updates it.",
+        ):
+            self.assertNotIn(gone, skill)
+
+    def test_end_of_cycle_shows_summary_and_moves_minor_findings_to_todo(self):
+        execution = joined(text("workflow/execution.md"))
+        end_of_cycle = execution.split("### 7. End of cycle")[1]
+        for needle in (
+            "cycle-stats.py close --plan",
+            "report.py todo --plan",
+            "N is the `<M>` that `report.py todo` prints",
+        ):
+            self.assertIn(needle, end_of_cycle)
+        findings_log = execution.split("### 2. Findings log")[1].split("### 3.")[0]
+        self.assertIn("copied to `TODO.md`", findings_log)
+        self.assertIn("not presented for a decision", findings_log)
+
+    def test_spec_stage_runs_the_step_machine(self):
+        spec = joined(text("workflow/spec.md"))
+        self.assertIn(
+            "python3 ~/.claude/tools/stage.py spec next --spec docs/superpowers/specs/<date>-<topic>-design.md",
+            spec,
+        )
+        self.assertIn("do what it prints", spec)
+        self.assertNotIn("jev-check", spec)
+        self.assertNotIn("spec-ux-reviewer", spec)
+
+    def test_stages_main_session_rules(self):
+        stages = joined(text("workflow/stages.md"))
+        needles = (
+            "stage.py cycle next",
+            "run_in_background",
+            "timeout: 7200000",
+            "state: running (interrupted)",
+            "stage.py show",
+            "stage.py resume",
+            "stage.py stop",
+            "--grant-config",
+            "A continuation `start` never carries --grant-config",
+            "A `resume` carries it only when the stage started without the grant and its answers need an edit of agent configuration",
+            "final-review-message.md",
+            "deferred.py",
+            "`0` with `state: done`", "`0` with `state: questions`", "`1`", "`3`", "`4`", "`64`",
+        )
+        for needle in needles:
+            self.assertIn(needle, stages)
+
+    def test_end_of_cycle_splits_between_stage_and_main_session(self):
+        execution = joined(text("workflow/execution.md"))
+        end_of_cycle = execution.split("### 7. End of cycle")[1]
+        for needle in (
+            "final-review-message.md",
+            "questions file",
+            "from all transcripts of the repository",
+            "The main session runs the deferred operations, the pull request state and the merge",
+        ):
+            self.assertIn(needle, end_of_cycle)
+
+    def test_branch_reviewer_profile_check(self):
+        reviewer = text("agents/branch-reviewer.md")
+        self.assertIn("project-profile.yaml", reviewer)
+        self.assertIn("a zone, a group of people, a data item, a component or a flow", reviewer)
+
+
+if __name__ == "__main__":
+    unittest.main()

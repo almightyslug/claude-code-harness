@@ -1,0 +1,486 @@
+"""Tests for report.py route."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.helpers import GIT_ENV, TOOLS, git_repo
+
+SLUG = "plan-x"
+LOG_HEAD = """# Findings log: plan-x
+
+## F3. Old entry
+
+- Where: `a.py:1`.
+- What is wrong: old.
+- Risk: low.
+- Cost: small.
+- Source: Task 1 review (Minor).
+"""
+
+
+def finding(fid: str, **over: object) -> dict:
+    item = {"id": fid, "title": "Title " + fid, "severity": "important", "kind": "quality",
+            "where": "src/" + fid + ".py:1", "what": "what " + fid, "why": "why " + fid,
+            "in_task": True, "state": "open", "fix_cost": "small",
+            "class": "class-" + fid.lower()}
+    item.update(over)
+    return item
+
+
+class ReportRouteTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.work, ignore_errors=True)
+        self.repo = self.work / "repo"
+        self.repo.mkdir()
+        git_repo(self.repo)
+        self.tmp = self.work / "tmp"
+        self.tmp.mkdir()
+        self.workspace = self.repo / ".superpowers" / "sdd" / SLUG
+        self.log = self.repo / "docs" / "superpowers" / "findings" / (SLUG + ".md")
+        self.log.parent.mkdir(parents=True)
+        self.log.write_text(LOG_HEAD)
+        fake = self.work / "sdd-workspace"
+        fake.write_text(f'#!/bin/bash\necho "{self.repo}/.superpowers/sdd/$(basename "$1" .md)"\n')
+        fake.chmod(0o755)
+        self.fake = fake
+        self.plan = self.repo / "docs" / (SLUG + ".md")
+        self.plan.write_text("plan\n")
+
+    def report(self, findings: list[dict], scope: str = "task", **over: object) -> dict:
+        blocking = any(f["in_task"] and f["severity"] != "minor" and f["state"] != "addressed"
+                       for f in findings)
+        verdict = "changes_requested" if blocking else "approve"
+        report = {"role": "reviewer", "scope": scope, "verdict": verdict, "findings": findings,
+                  "decisions_needed": [], "notes": ""}
+        report.update(over)
+        return report
+
+    def route(self, report: dict | str, *extra: str, agent_type: str = "task-reviewer"):
+        path = self.work / "report.json"
+        path.write_text(report if isinstance(report, str) else json.dumps(report))
+        env = {**os.environ, **GIT_ENV, "TMPDIR": str(self.tmp), "SDD_WORKSPACE_SCRIPT": str(self.fake)}
+        return subprocess.run(
+            [sys.executable, str(TOOLS / "report.py"), "route", str(path), "--agent", "a1",
+             "--agent-type", agent_type, "--plan", str(self.plan), *extra],
+            cwd=self.repo, env=env, capture_output=True, text=True, timeout=60)
+
+    def task_route(self, report: dict | str, rnd: int = 0, task: int = 2, **kw: str):
+        return self.route(report, "--task", str(task), "--round", str(rnd), **kw)
+
+    def fix_file(self, name: str) -> Path:
+        return self.workspace / name
+
+    def test_deep_nesting_marker_is_defect(self) -> None:
+        res = self.task_route('{"a": ' * 998 + '"<system-reminder>"' + "}" * 998)
+        self.assertEqual(res.returncode, 1)
+        self.assertNotIn("Traceback", res.stderr)
+        self.assertIn("defect: injection marker: fake system markup", res.stdout)
+
+    def test_minor_and_out_of_task_go_to_log(self) -> None:
+        res = self.task_route(self.report([finding("M1", severity="minor"),
+                                           finding("I1", in_task=False)]))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("logged: 2", res.stdout)
+        text = self.log.read_text()
+        self.assertIn("## F4. Title M1\n", text)
+        self.assertIn("## F5. Title I1\n", text)
+        self.assertIn("- Where: src/M1.py:1\n", text)
+        self.assertIn("- What is wrong: what M1\n", text)
+        self.assertIn("- Risk: why M1\n", text)
+        self.assertIn("- Cost: small\n", text)
+        self.assertIn("- Source: Task 2 (minor)\n", text)
+        self.assertIn("- Source: Task 2 (important)\n", text)
+
+    def test_same_title_and_where_not_logged_twice(self) -> None:
+        report = self.report([finding("M1", severity="minor")])
+        self.task_route(report)
+        res = self.task_route(report)
+        self.assertIn("logged: 0", res.stdout)
+        self.assertEqual(self.log.read_text().count("Title M1"), 1)
+
+    def test_task_review_writes_fix_round_file(self) -> None:
+        res = self.task_route(self.report([finding("C1", severity="critical"), finding("I1"),
+                                           finding("M1", severity="minor")]))
+        path = self.fix_file("task-2-fix-round-1.md")
+        self.assertIn("fix-round: " + str(path), res.stdout)
+        text = path.read_text()
+        self.assertIn("## C1. Title C1\n", text)
+        self.assertIn("- Severity: critical\n", text)
+        self.assertIn("- Where: src/I1.py:1\n", text)
+        self.assertIn("- What: what I1\n", text)
+        self.assertIn("- Why: why I1\n", text)
+        self.assertNotIn("M1", text)
+
+    def test_addressed_findings_not_in_fix_round(self) -> None:
+        res = self.task_route(self.report([finding("I1", state="addressed")]))
+        self.assertIn("fix-round: none", res.stdout)
+        self.assertFalse(self.fix_file("task-2-fix-round-1.md").exists())
+
+    def test_no_open_findings_no_file(self) -> None:
+        res = self.task_route(self.report([]))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("fix-round: none", res.stdout)
+        self.assertIn("logged: 0", res.stdout)
+        self.assertFalse(self.workspace.exists() and any(self.workspace.glob("*fix-round*")))
+
+    def test_round_two_logs_open_after_cap(self) -> None:
+        res = self.task_route(self.report([finding("I1")], scope="re-review"), rnd=2,
+                              agent_type="re-reviewer")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("logged: 1", res.stdout)
+        self.assertIn("fix-round: none", res.stdout)
+        text = self.log.read_text()
+        self.assertIn("- Status: open after cap\n", text)
+        self.assertIn("- Source: Task 2 (important)\n", text)
+        self.assertFalse(any(self.workspace.glob("*fix-round*")) if self.workspace.exists() else False)
+
+    def test_re_review_must_keep_previous_ids(self) -> None:
+        self.task_route(self.report([finding("I1")]))
+        before = self.log.read_text()
+        res = self.task_route(self.report([finding("I2")], scope="re-review"), rnd=1,
+                              agent_type="re-reviewer")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("I1", res.stdout)
+        self.assertEqual(self.log.read_text(), before)
+        self.assertFalse(self.fix_file("task-2-fix-round-2.md").exists())
+
+    def test_re_review_keeping_ids_writes_next_round(self) -> None:
+        self.task_route(self.report([finding("I1")]))
+        res = self.task_route(self.report([finding("I1", state="addressed")], scope="re-review"),
+                              rnd=1, agent_type="re-reviewer")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("fix-round: none", res.stdout)
+
+    def test_final_re_review_without_task(self) -> None:
+        res = self.route(self.report([finding("I1"), finding("I2", in_task=False)], scope="re-review"),
+                         agent_type="re-reviewer")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("## I1. Title I1", self.fix_file("final-fix-round.md").read_text())
+        self.assertIn("- Source: final review (important)\n", self.log.read_text())
+
+    def test_final_re_review_must_keep_previous_ids(self) -> None:
+        self.route(self.report([finding("I1")], scope="branch"), "--round", "0",
+                   agent_type="branch-reviewer")
+        before = self.log.read_text()
+        res = self.route(self.report([finding("I2")], scope="re-review"), "--round", "1",
+                         agent_type="re-reviewer")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("I1", res.stdout)
+        self.assertEqual(self.log.read_text(), before)
+        self.assertIn("## I1. ", self.fix_file("final-fix-round.md").read_text())
+
+    def test_plan_review_round_two_logs_open_after_cap(self) -> None:
+        res = self.route(self.report([finding("I1", where="Task 3")], scope="plan"), "--round", "2",
+                         agent_type="plan-sandbox-reviewer")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("logged: 1", res.stdout)
+        self.assertIn("fix-round: none", res.stdout)
+        text = self.log.read_text()
+        self.assertIn("- Status: open after cap\n", text)
+        self.assertIn("- Source: plan review (important)\n", text)
+        self.assertFalse(self.fix_file("plan-fix-round.md").exists())
+
+    def test_round_zero_without_task_writes_fix_round(self) -> None:
+        res = self.route(self.report([finding("I1")], scope="branch"), "--round", "0",
+                         agent_type="branch-reviewer")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("## I1. ", self.fix_file("final-fix-round.md").read_text())
+        self.assertNotIn("open after cap", self.log.read_text())
+
+    def test_branch_and_plan_rows(self) -> None:
+        res = self.route(self.report([finding("I1")], scope="branch"), agent_type="branch-reviewer")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertTrue(self.fix_file("final-fix-round.md").exists())
+        res = self.route(self.report([finding("I1", where="Task 3"), finding("M1", severity="minor", where="Task 3")],
+                                 scope="plan"),
+                         agent_type="plan-sandbox-reviewer")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertTrue(self.fix_file("plan-fix-round.md").exists())
+        self.assertIn("- Source: plan review (minor)\n", self.log.read_text())
+
+    def test_plan_fix_round_sets_plan_step(self) -> None:
+        state = self.repo / ".superpowers" / "stages" / SLUG / "plan.json"
+        state.parent.mkdir(parents=True)
+        for route, expected in (
+            (lambda: self.task_route(self.report([finding("I1")])), "review"),
+            (lambda: self.route(self.report([finding("I1", where="Task 3")], scope="plan"),
+                                agent_type="plan-sandbox-reviewer"), "fix"),
+        ):
+            state.write_text(json.dumps({"status": "running", "step": "review"}))
+            res = route()
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(json.loads(state.read_text())["step"], expected)
+
+    def test_invalid_report_refused(self) -> None:
+        before = self.log.read_text()
+        res = self.task_route(self.report([finding("I1", severity="huge")]))
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("defect:", res.stdout)
+        self.assertNotIn("Traceback", res.stderr)
+        self.assertEqual(self.log.read_text(), before)
+        self.assertFalse(self.workspace.exists())
+
+    def test_non_object_report_refused(self) -> None:
+        path = self.work / "bad.json"
+        path.write_text("not json")
+        res = subprocess.run(
+            [sys.executable, str(TOOLS / "report.py"), "route", str(path), "--agent", "a1",
+             "--agent-type", "task-reviewer", "--plan", str(self.plan)],
+            cwd=self.repo, capture_output=True, text=True, timeout=60)
+        self.assertEqual(res.returncode, 1)
+        self.assertNotIn("Traceback", res.stderr)
+
+    def test_gate_defects_file_refused(self) -> None:
+        gate = self.tmp / "report-gate"
+        gate.mkdir()
+        (gate / "a1.defects").write_text("something")
+        before = self.log.read_text()
+        res = self.task_route(self.report([finding("M1", severity="minor")]))
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("defect:", res.stdout)
+        self.assertEqual(self.log.read_text(), before)
+
+    def test_task_without_round_is_usage_error(self) -> None:
+        res = self.route(self.report([]), "--task", "2")
+        self.assertEqual(res.returncode, 2)
+
+    def test_decisions_printed(self) -> None:
+        res = self.task_route(self.report(
+            [], decisions_needed=[{"question": "Q?", "options": ["a", "b"], "where": "f.py:1"}]))
+        self.assertIn("Decisions:\n- Q? (f.py:1): a | b", res.stdout)
+
+    def re_review(self, findings: list[dict], rnd: int = 1):
+        return self.task_route(self.report(findings, scope="re-review"), rnd=rnd,
+                               agent_type="re-reviewer")
+
+    def seed_class(self, fid: str = "F1", label: str = "a-b") -> None:
+        res = self.task_route(self.report([finding(fid, **{"class": label})]))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_fix_block_has_class_line(self) -> None:
+        self.seed_class()
+        self.assertIn("- Class: a-b\n", self.fix_file("task-2-fix-round-1.md").read_text())
+
+    def test_carried_not_addressed_is_class_stop(self) -> None:
+        self.seed_class()
+        res = self.re_review([finding("F1", state="not_addressed", **{"class": "a-b"})])
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        path = self.fix_file("task-2-fix-round-2.md")
+        self.assertIn("class-stop: " + str(path), res.stdout)
+        text = path.read_text()
+        self.assertTrue(text.startswith("# Class stop"))
+        self.assertIn("a-b", text)
+        self.assertIn("F1", text)
+        self.assertNotRegex(text, r"(?m)^## F1\. ")
+        log = self.log.read_text()
+        self.assertIn("Title F1\n", log)
+        self.assertIn("- Class: a-b\n", log)
+        self.assertIn("- Status: class stop\n", log)
+
+    def test_new_instance_with_addressed_carry_is_class_stop(self) -> None:
+        self.seed_class()
+        res = self.re_review([finding("F1", state="addressed", **{"class": "a-b"}),
+                              finding("F7", **{"class": "a-b"})])
+        self.assertIn("class-stop: ", res.stdout)
+        text = self.fix_file("task-2-fix-round-2.md").read_text()
+        self.assertIn("F1", text)
+        self.assertIn("F7", text)
+
+    def test_new_class_is_no_stop(self) -> None:
+        self.seed_class()
+        res = self.re_review([finding("F1", state="addressed", **{"class": "a-b"}),
+                              finding("F7", **{"class": "c-d"})])
+        self.assertNotIn("class-stop:", res.stdout)
+        text = self.fix_file("task-2-fix-round-2.md").read_text()
+        self.assertIn("## F7. ", text)
+        self.assertIn("- Class: c-d\n", text)
+
+    def test_minor_of_known_class_is_no_stop(self) -> None:
+        self.seed_class()
+        res = self.re_review([finding("F1", state="addressed", **{"class": "a-b"}),
+                              finding("F8", severity="minor", **{"class": "a-b"})])
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn("class-stop:", res.stdout)
+
+    def test_other_classes_keep_blocks_at_stop(self) -> None:
+        self.seed_class()
+        res = self.re_review([finding("F1", state="not_addressed", **{"class": "a-b"}),
+                              finding("F9", **{"class": "c-d"})])
+        self.assertIn("class-stop: ", res.stdout)
+        text = self.fix_file("task-2-fix-round-2.md").read_text()
+        self.assertTrue(text.startswith("# Class stop"))
+        self.assertIn("## F9. ", text)
+
+    def test_round_two_has_class_line_and_no_stop(self) -> None:
+        self.seed_class()
+        self.re_review([finding("F1", state="addressed", **{"class": "a-b"}),
+                        finding("F2", **{"class": "c-d"})])
+        res = self.re_review([finding("F2", state="not_addressed", **{"class": "c-d"})], rnd=2)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn("class-stop:", res.stdout)
+        log = self.log.read_text()
+        self.assertIn("- Status: open after cap\n", log)
+        self.assertIn("- Class: c-d\n", log)
+        self.assertIn("- Earlier ids: F2\n", log)
+
+    def test_next_re_review_not_refused_for_stopped_ids(self) -> None:
+        self.seed_class()
+        self.re_review([finding("F1", state="not_addressed", **{"class": "a-b"}),
+                        finding("F9", **{"class": "c-d"})])
+        res = self.re_review([finding("F9", state="addressed", **{"class": "c-d"})], rnd=2)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_final_re_review_reads_labels_before_overwrite(self) -> None:
+        self.route(self.report([finding("F1", **{"class": "a-b"})], scope="branch"),
+                   "--round", "0", agent_type="branch-reviewer")
+        res = self.route(self.report([finding("F1", state="not_addressed", **{"class": "a-b"})],
+                                     scope="re-review"), "--round", "1", agent_type="re-reviewer")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("class-stop: ", res.stdout)
+        self.assertTrue(self.fix_file("final-fix-round.md").read_text().startswith("# Class stop"))
+
+    def test_plan_re_review_class_stop(self) -> None:
+        self.route(self.report([finding("F1", where="Task 1", **{"class": "a-b"})], scope="plan"),
+                   "--round", "0", agent_type="plan-sandbox-reviewer")
+        res = self.route(self.report([finding("F1", where="Task 1", state="not_addressed",
+                                              **{"class": "a-b"})], scope="plan"),
+                         "--round", "1", agent_type="plan-sandbox-reviewer")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("class-stop: ", res.stdout)
+        self.assertTrue(self.fix_file("plan-fix-round.md").read_text().startswith("# Class stop"))
+
+    def test_outside_gives_one_class_entry(self) -> None:
+        report = self.report([finding("F1", state="addressed", outside=["src/x.py:1", "src/y.py:2"],
+                                      **{"class": "a-b"})])
+        self.task_route(report)
+        self.task_route(report)
+        log = self.log.read_text()
+        self.assertEqual(log.count("- Where: src/x.py:1; src/y.py:2\n"), 1)
+        self.assertIn("- Class: a-b\n", log)
+
+    def rule(self, fix_name: str, label: str, option: str, *extra: str):
+        env = {**os.environ, **GIT_ENV, "TMPDIR": str(self.tmp), "SDD_WORKSPACE_SCRIPT": str(self.fake)}
+        return subprocess.run(
+            [sys.executable, str(TOOLS / "report.py"), "rule", str(self.fix_file(fix_name)),
+             "--class", label, "--option", option, "--ruling", "RULING TEXT", "--cost", "COST TEXT",
+             "--plan", str(self.plan), *extra],
+            cwd=self.repo, env=env, capture_output=True, text=True, timeout=60)
+
+    def stop(self, label: str = "a-b", fid: str = "F1") -> None:
+        self.seed_class(fid, label)
+        self.re_review([finding(fid, state="not_addressed", **{"class": label})])
+
+    def test_rule_close_adds_block(self) -> None:
+        self.stop()
+        res = self.rule("task-2-fix-round-2.md", "a-b", "close", "--task", "2")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        text = self.fix_file("task-2-fix-round-2.md").read_text()
+        self.assertIn("# Ruling", text)
+        self.assertRegex(text, r"(?m)^## a-b\. Class a-b")
+        log = self.log.read_text()
+        self.assertIn("- Ruling: close: RULING TEXT\n- Cost if wrong: COST TEXT\n", log)
+        self.assertIn("Ruling: close: RULING TEXT - cost if wrong: COST TEXT", res.stdout)
+
+    def test_rule_drop_adds_block(self) -> None:
+        self.stop()
+        res = self.rule("task-2-fix-round-2.md", "a-b", "drop", "--task", "2")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertRegex(self.fix_file("task-2-fix-round-2.md").read_text(),
+                         r"(?m)^## a-b\. Class a-b")
+        self.assertIn("- Ruling: drop: RULING TEXT\n", self.log.read_text())
+
+    def test_rule_accept_adds_no_block(self) -> None:
+        self.stop()
+        res = self.rule("task-2-fix-round-2.md", "a-b", "accept", "--task", "2")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        text = self.fix_file("task-2-fix-round-2.md").read_text()
+        self.assertIn("# Ruling", text)
+        self.assertNotRegex(text, r"(?m)^## a-b\. ")
+        self.assertIn("- Ruling: accept: RULING TEXT\n- Cost if wrong: COST TEXT\n",
+                      self.log.read_text())
+
+    def test_rule_for_one_class_leaves_other(self) -> None:
+        self.task_route(self.report([finding("F1", **{"class": "a-b"}),
+                                     finding("F2", **{"class": "c-d"})]))
+        self.re_review([finding("F1", state="not_addressed", **{"class": "a-b"}),
+                        finding("F2", state="not_addressed", **{"class": "c-d"})])
+        res = self.rule("task-2-fix-round-2.md", "a-b", "accept", "--task", "2")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        entries = self.log.read_text().split("\n## ")
+        other = [e for e in entries if "- Class: c-d\n" in e and "class stop" in e]
+        self.assertEqual(len(other), 1)
+        self.assertNotIn("- Ruling:", other[0])
+        mine = [e for e in entries if "- Class: a-b\n" in e and "class stop" in e]
+        self.assertIn("- Ruling: accept:", mine[0])
+
+    def test_rule_source_from_file_name(self) -> None:
+        self.stop()
+        self.route(self.report([finding("F5", where="src/z.py:1", **{"class": "a-b"})], scope="branch"),
+                   "--round", "0", agent_type="branch-reviewer")
+        self.route(self.report([finding("F5", where="src/z.py:1", state="not_addressed",
+                                        **{"class": "a-b"})], scope="re-review"),
+                   "--round", "1", agent_type="re-reviewer")
+        res = self.rule("final-fix-round.md", "a-b", "accept")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        entries = [e for e in self.log.read_text().split("\n## ") if "class stop" in e]
+        self.assertEqual(len(entries), 2)
+        for entry in entries:
+            self.assertEqual("- Ruling:" in entry, "final review" in entry, entry)
+
+    def test_rule_unknown_class_refused(self) -> None:
+        self.stop()
+        res = self.rule("task-2-fix-round-2.md", "z-z", "close", "--task", "2")
+        self.assertEqual(res.returncode, 1)
+        self.assertNotIn("- Ruling:", self.log.read_text())
+
+    def test_rule_missing_fix_round_file_exits_2(self) -> None:
+        self.stop()
+        res = self.rule("absent.md", "a-b", "close", "--task", "2")
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("report.py: fix-round file", res.stderr)
+        self.assertNotIn("Traceback", res.stderr)
+
+    def test_rule_missing_log_writes_nothing(self) -> None:
+        self.stop()
+        fix = self.fix_file("task-2-fix-round-2.md")
+        before = fix.read_bytes()
+        self.log.unlink()
+        res = self.rule("task-2-fix-round-2.md", "a-b", "close", "--task", "2")
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("report.py: findings log", res.stderr)
+        self.assertEqual(fix.read_bytes(), before)
+
+    def test_rule_unmatched_task_writes_nothing(self) -> None:
+        self.stop()
+        fix = self.fix_file("task-2-fix-round-2.md")
+        before_fix, before_log = fix.read_bytes(), self.log.read_bytes()
+        res = self.rule("task-2-fix-round-2.md", "a-b", "close", "--task", "7")
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("report.py: no class-stop entry", res.stderr)
+        self.assertEqual(fix.read_bytes(), before_fix)
+        self.assertEqual(self.log.read_bytes(), before_log)
+
+    def test_re_review_with_finding_of_ruled_class_accepted(self) -> None:
+        self.stop()
+        self.rule("task-2-fix-round-2.md", "a-b", "close", "--task", "2")
+        res = self.re_review([finding("F1", state="addressed", **{"class": "a-b"})], rnd=2)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_re_review_without_finding_of_ruled_class_refused(self) -> None:
+        self.stop()
+        self.rule("task-2-fix-round-2.md", "a-b", "close", "--task", "2")
+        res = self.re_review([finding("F9", **{"class": "c-d"})], rnd=2)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("a-b", res.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

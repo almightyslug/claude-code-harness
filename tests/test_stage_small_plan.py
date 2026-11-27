@@ -1,0 +1,113 @@
+"""Tests of the small plan rule and the final review prompt."""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.helpers import GIT_ENV, git_repo
+from tests.stage_helpers import PLAN_REL, SPEC_REL, load_stage_module
+
+SKIP = ("The whole-branch review did not run: the plan has 3 tasks (at most 4), no task is marked as risky, "
+        "and the branch changes no protected file (hooks, settings, the stage tools).")
+ACCEPTED = "stop accepted by the owner, the cause is still open: check it before the merge"
+
+
+def plan_text(tasks: int, risky: int | None = None, fenced: bool = False) -> str:
+    lines = ["# Plan", "", f"**Spec:** `{SPEC_REL}`", ""]
+    for number in range(1, tasks + 1):
+        lines += [f"### Task {number}: T{number}", "", "**Model:** sonnet", ""]
+        if number == risky:
+            lines += ["**Review:** risky", ""]
+        if number == 1 and fenced:
+            lines += ["```", "### Task 5: fake", "```", ""]
+    return "\n".join(lines) + "\n"
+
+
+def git(path: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=path, env={**os.environ, **GIT_ENV}, check=True, capture_output=True)
+
+
+def write(path: Path, rel: str) -> None:
+    target = path / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("x\n")
+
+
+def prompt(repo: Path):
+    stage = load_stage_module()
+    cycle = stage.find_cycle("final-review", None, PLAN_REL, repo)
+    return stage.small_plan_tasks(cycle), stage.build_prompt(cycle, "final-review", False)
+
+
+class SmallPlanTest(unittest.TestCase):
+    def make_repo(self, tasks=2, risky=None, fenced=False, changes=(), moves=(), branch="main", origin_head=False):
+        path = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, path, ignore_errors=True)
+        git_repo(path)
+        for rel, text in ((SPEC_REL, "# Spec\n"), (PLAN_REL, plan_text(tasks, risky, fenced))):
+            target = path / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        for source, _ in moves:
+            write(path, source)
+        git(path, "add", "-f", "docs", *[source for source, _ in moves])
+        git(path, "commit", "-q", "-m", "docs")
+        if branch != "main":
+            git(path, "branch", "-m", "main", branch)
+        git(path, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+        if origin_head:
+            git(path, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+        git(path, "checkout", "-q", "-b", "feature")
+        for rel in changes:
+            write(path, rel)
+        for source, target in moves:
+            (path / target).parent.mkdir(parents=True, exist_ok=True)
+            git(path, "mv", source, target)
+        git(path, "add", "-A")
+        git(path, "commit", "-q", "--allow-empty", "-m", "work")
+        return path
+
+    def test_small_plan_prompt(self):
+        tasks, text = prompt(self.make_repo(tasks=3, changes=["src/a.py", "tests/test_a.py"]))
+        self.assertEqual(tasks, 3)
+        self.assertIn("Skip end of cycle steps 1 and 2 of execution.md", text)
+        self.assertIn(SKIP, text)
+        self.assertNotIn("Run end of cycle steps 1 to 3", text)
+        self.assertIn(ACCEPTED, text)
+        self.assertIn("Ask one question per such finding, with the options", text)
+        self.assertNotIn("per finding that is not Minor, with the options", text)
+
+    def test_small_plan_table(self):
+        rows = [
+            ("fenced heading", dict(tasks=4, fenced=True, changes=["src/a.py"]), 4),
+            ("origin HEAD", dict(tasks=2, changes=["src/a.py"], branch="work", origin_head=True), 2),
+            ("five tasks", dict(tasks=5, changes=["src/a.py"]), None),
+            ("risky task", dict(tasks=2, risky=2, changes=["src/a.py"]), None),
+            ("hook", dict(tasks=2, changes=["claude/hooks/x.py"]), None),
+            ("install script", dict(tasks=2, changes=["install.sh"]), None),
+            ("short path", dict(tasks=2, changes=["claude/tools/short-path.py"]), None),
+            ("plan check", dict(tasks=2, changes=["claude/tools/plan-check.mjs"]), None),
+            ("moved hook", dict(tasks=2, moves=[("claude/hooks/x.py", "claude/other/x.py")]), None),
+            ("merge-base fails", dict(tasks=2, changes=["src/a.py"], branch="trunk"), None),
+            ("branch with no change", dict(tasks=2), None),
+            ("non-ASCII hook name", dict(tasks=2, changes=["claude/hooks/хук.py"]), None),
+        ]
+        for name, options, expected in rows:
+            with self.subTest(name):
+                tasks, text = prompt(self.make_repo(**options))
+                self.assertEqual(tasks, expected)
+                if expected is None:
+                    self.assertIn("Run end of cycle steps 1 to 3 of execution.md", text)
+                    self.assertNotIn("Skip end of cycle steps 1 and 2", text)
+                    self.assertNotIn("The whole-branch review did not run", text)
+                    self.assertIn(ACCEPTED, text)
+                else:
+                    self.assertIn(f"the plan has {expected} tasks (at most 4)", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

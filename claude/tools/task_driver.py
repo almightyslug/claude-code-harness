@@ -1,0 +1,916 @@
+"""The driver command of the execution stage: the driver state, `task next`, `task answer`, `task checks`, `task reset`
+and the claim function."""
+from __future__ import annotations
+
+import copy
+import fcntl
+import hashlib
+import os
+import re
+import shlex
+import subprocess
+import sys
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterator
+
+TOOLS = Path(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, str(TOOLS))
+sys.path.insert(0, str(TOOLS.parent / "hooks"))
+import _models  # noqa: E402
+import _reports  # noqa: E402
+from _paths import STAGE_SESSION_VAR, main_repo_root  # noqa: E402
+from _state import load_json, replace_json, state_lock  # noqa: E402
+from report import fix_block, log_entry, read_log, stopped_classes, workspace_script  # noqa: E402
+from spec_steps import Refusal, Usage, run_tool  # noqa: E402
+
+PHASES = ("implement", "review", "fix", "re-review", "decision", "blocked", "ruling", "checks", "complete")
+DRIVER_FILE = "driver.json"
+END_SESSION_NOTE = ("note: End your turn now and write no output file. "
+                    "stage.py starts a new session for the next plan task.")
+ACCEPT_LOCK = "accept.lock"
+CMD = "python3 ~/.claude/tools/stage.py task"
+RISKY_NOTE = (
+    ' Before the review, read in ~/.claude/skills/security-audit/ the sections "Core discipline" and '
+    '"Validation rules" of the file that matches the diff: AI-AND-LLM.md for hooks, agent files, sub-agent prompts, '
+    'tools that read model output and MCP; SUPPLY-CHAIN-AND-RELEASE.md for install.sh, export.sh, CI, dependencies, '
+    'plugins and skills from outside; for any other risky diff, the one block of ATTACK-CLASSES.md whose title '
+    'matches the changed code. A diff that matches two rows gets both.'
+)
+SPEC_LINE = re.compile(r"\*\*Spec:\*\*[^`]*`([^`]+)`")
+MODEL_LINE = re.compile(r"^\**Model:\**\s*(.*)$")
+REVIEW_LINE = re.compile(r"^\**Review:\**\s*(.*)$")
+FAILING_TEST = re.compile(r"Write the failing tests?", re.IGNORECASE)
+CHECKS_LINE = re.compile(r"^\**Checks:\**\s*`?(.*?)`?\s*$")
+FIRST_WORD = re.compile(r"^\s*([A-Za-z0-9-]+)")
+TASK_HEADING = re.compile(r"^### Task (\d+)\b")
+ANY_TASK_HEADING = re.compile(r"^#+[ \t]+Task[ \t]+[0-9]+")
+LEDGER_TASK = re.compile(r"^Task (\d+)")
+SECTION_HEADING = re.compile(r"^(#{1,2})\s+(.*?)\s*$")
+SENTENCE_END = re.compile(r"\.(?=\s|$)")
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
+RULING_LINE = re.compile(r"^Class (\S+)\. ")
+NO_STATE = "the plan has no driver state; run stage.py task next"
+RETURN_AGENTS = {"implement": "implementer", "fix": "implementer", "review": "task-reviewer",
+                 "re-review": "re-reviewer"}
+
+
+@dataclass
+class Context:
+    """The files of one plan of a running execution stage; ledger holds the lines that the next save appends."""
+
+    root: Path
+    folder: Path
+    plan: Path
+    plan_arg: str
+    workspace: Path
+    session_id: str
+    cwd: Path
+    ledger: list[str] = field(default_factory=list)
+
+
+def run_script(name: str, command: list[str], cwd: Path) -> str:
+    """Run a helper and return its stdout; raise Refusal naming the last stderr line when it fails."""
+    proc = run_tool(command, cwd)
+    if proc.returncode != 0:
+        raise Refusal(f"{name} failed: {last_line(proc.stderr) or f'exit {proc.returncode}'}")
+    return proc.stdout
+
+
+def last_line(text: str) -> str:
+    found = [line.strip() for line in text.splitlines() if line.strip()]
+    return found[-1] if found else ""
+
+
+def open_context(plan_arg: str, cwd: Path) -> Context:
+    """Return the context of a --plan value; raise Usage or Refusal when the plan or the stage does not fit."""
+    if not plan_arg:
+        raise Usage("--plan is empty")
+    root = main_repo_root(str(cwd))
+    if root is None:
+        raise Usage("not inside a git repository")
+    plan = Path(os.path.realpath(cwd / plan_arg))
+    if not plan.is_file():
+        raise Usage(f"{plan_arg} does not exist")
+    folder = Path(root) / ".superpowers" / "stages" / plan.stem
+    execution, _ = load_json(folder / "execution.json")
+    if not isinstance(execution, dict) or execution.get("status") != "running":
+        raise Refusal("the execution stage is not running")
+    script = workspace_script()
+    if script is None:
+        raise Refusal("the sdd-workspace script is not installed")
+    workspace = last_line(run_script("sdd-workspace", ["bash", script, str(plan)], cwd))
+    if not workspace:
+        raise Refusal("sdd-workspace printed no workspace")
+    return Context(Path(root), folder, plan, plan_arg, Path(workspace), str(execution.get("session_id") or ""), cwd)
+
+
+def read_plan(ctx: Context) -> tuple[str, str]:
+    """Return the text and the SHA-256 of the plan file; raise Refusal for an empty or too large file."""
+    data = ctx.plan.read_bytes()
+    if not data:
+        raise Refusal(f"{ctx.plan.name}: the file is empty")
+    if len(data) > _models.MAX_BYTES:
+        raise Refusal(f"{ctx.plan.name}: the file is larger than 1 MB")
+    return data.decode("utf-8", errors="replace"), hashlib.sha256(data).hexdigest()
+
+
+def load_models() -> dict:
+    try:
+        return _models.load_models()
+    except _models.ModelsError as error:
+        raise Refusal(str(error)) from None
+
+
+def load_driver(path: Path) -> dict | None:
+    data, defect = load_json(path)
+    if defect == "missing":
+        return None
+    if defect or not isinstance(data, dict):
+        raise Refusal(f"{path}: {defect or 'not a JSON object'}")
+    return data
+
+
+def read_driver(folder: Path) -> dict | None:
+    """Return the driver state of a cycle folder, or None when it has none."""
+    with state_lock(folder):
+        return load_driver(folder / DRIVER_FILE)
+
+
+def write_driver(folder: Path, state: dict) -> None:
+    """Write the driver state of a cycle folder."""
+    with state_lock(folder):
+        replace_json(folder / DRIVER_FILE, state)
+
+
+@contextmanager
+def accept_lock(folder: Path) -> Iterator[None]:
+    """Hold the accept lock of a cycle folder; raise Refusal when another command holds it."""
+    fd = os.open(folder / ACCEPT_LOCK, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refusal("the report is already being accepted") from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def finish(ctx: Context, before: dict | None, state: dict) -> None:
+    """Append the ledger lines of ctx and write the state, in one hold of the lock.
+
+    Raises Refusal when another command changed the driver state after it was read as before.
+    """
+    path = ctx.folder / DRIVER_FILE
+    with state_lock(ctx.folder):
+        if load_driver(path) != before:
+            raise Refusal("the driver state changed while this command ran; run stage.py task next again")
+        append_ledger(ctx)
+        if state != before:
+            replace_json(path, state)
+
+
+def append_ledger(ctx: Context) -> None:
+    path = ctx.workspace / "progress.md"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    last = last_line(text)
+    added = ""
+    for line in ctx.ledger:
+        if line != last:
+            added += line + "\n"
+            last = line
+    ctx.ledger.clear()
+    if added:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(("\n" if text and not text.endswith("\n") else "") + added)
+
+
+def ledger_highest(ctx: Context) -> int | None:
+    path = ctx.workspace / "progress.md"
+    if not path.is_file():
+        return None
+    numbers = [int(m.group(1)) for line in path.read_text(encoding="utf-8").splitlines() if (m := LEDGER_TASK.match(line))]
+    return max(numbers) if numbers else None
+
+
+def plan_lines(plan_text: str) -> list[str]:
+    found = plan_text.split("\n")
+    return found[:-1] if plan_text.endswith("\n") else found
+
+
+def task_block(plan_text: str, number: int) -> str:
+    """Return the lines of task <number> as the task-brief script extracts them, each ended by a newline."""
+    own = re.compile(r"^#+[ \t]+Task[ \t]+" + str(number) + r"([^0-9]|$)")
+    block, in_fence, in_task = [], False, False
+    for line in plan_lines(plan_text):
+        if line.startswith("```"):
+            in_fence = not in_fence
+        if not in_fence and ANY_TASK_HEADING.match(line):
+            in_task = bool(own.match(line))
+        if in_task:
+            block.append(line)
+    return "\n".join(block) + "\n" if block else ""
+
+
+def task_numbers(plan_text: str) -> list[int]:
+    numbers, in_fence = [], False
+    for line in plan_lines(plan_text):
+        if line.startswith("```"):
+            in_fence = not in_fence
+        match = None if in_fence else TASK_HEADING.match(line)
+        if match:
+            numbers.append(int(match.group(1)))
+    return numbers
+
+
+def block_value(block: str, pattern: re.Pattern) -> str | None:
+    for line in block.splitlines():
+        match = pattern.match(line)
+        if match:
+            return match.group(1).strip()
+    return None
+
+
+def model_word(ctx: Context, models: dict, block: str, number: int) -> str:
+    """Return the first word of the Model: line of a task; raise Refusal when it is not an allowed word."""
+    match = FIRST_WORD.match(block_value(block, MODEL_LINE) or "")
+    word = match.group(1) if match else ""
+    allowed = sorted(_models.allowed_models(models, "implementer") or []) + ["orchestrator"]
+    if word not in allowed:
+        raise Refusal(
+            f'{ctx.plan.name}: task {number}: the Model: line starts with "{word}"; allowed: {", ".join(allowed)}'
+        )
+    return word
+
+
+def spec_symptom(ctx: Context, plan_text: str) -> str:
+    """Return the Intent text of the spec from the sentence "Today" to the end of the sentence "After this change"."""
+    match = SPEC_LINE.search(plan_text)
+    if not match:
+        raise Refusal(f"{ctx.plan.name} has no **Spec:** line with a backticked path")
+    spec = ctx.root / match.group(1)
+    if not spec.is_file():
+        raise Refusal(f"the spec {match.group(1)} of the plan does not exist")
+    body, in_intent = [], False
+    for line in spec.read_text(encoding="utf-8").splitlines():
+        heading = SECTION_HEADING.match(line)
+        if heading:
+            in_intent = len(heading.group(1)) == 2 and "Intent" in heading.group(2)
+        elif in_intent and line.strip():
+            body.append(line.strip())
+    text = " ".join(body)
+    start = re.search(r"(?:^|(?<=\s))Today\b", text)
+    after = re.search(r"(?:^|(?<=\s))After this change\b", text[start.end():]) if start else None
+    end = SENTENCE_END.search(text, start.end() + after.start()) if after else None
+    if end is None:
+        raise Refusal(f'{spec.name}: the Intent section has no sentences from "Today" to "After this change"')
+    return text[start.start():end.end()]
+
+
+def git_head(ctx: Context) -> str:
+    return run_script("git", ["git", "rev-parse", "HEAD"], ctx.cwd).strip()
+
+
+def now_text() -> str:
+    return datetime.now(timezone.utc).strftime(TIME_FORMAT)
+
+
+def mark(number: int, agent: str, model: str | None, kind: str, agent_id: str | None) -> dict:
+    return {"task": number, "agent": agent, "model": model, "kind": kind, "agent_id": agent_id, "time": now_text()}
+
+
+def issue(state: dict, head: list[str], kind: str, agent: str, model: str | None, text: str,
+          agent_id: str | None = None) -> list[str]:
+    """Record a dispatch or resume action as issued and return its lines; a resume also sets the running mark.
+
+    A dispatch of the agent of a pending fallback uses the fallback model.
+    """
+    pending = state["tasks"].get(str(state["task"]), {}).get("fallback_to")
+    if kind == "dispatch" and pending and pending["agent"] == agent:
+        model = pending["model"]
+    found = head + [f"action: {kind}", f"agent: {agent}"]
+    if kind == "resume":
+        found += [f"agent_id: {agent_id}", f"message: {text}"]
+        state["running"] = mark(state["task"], agent, None, kind, agent_id)
+    else:
+        found += [f"model: {model}", f"prompt: {text}"]
+    prompt = text if kind == "dispatch" else None
+    state["issued"] = {"kind": kind, "agent": agent, "model": model, "agent_id": agent_id, "prompt": prompt,
+                       "lines": found}
+    return found
+
+
+def workspace_file(ctx: Context, number: int, name: str) -> Path:
+    return ctx.workspace / f"task-{number}-{name}"
+
+
+def read_optional(path: Path) -> str:
+    return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
+def write_brief(ctx: Context, number: int) -> str:
+    folder = Path(workspace_script()).parent
+    out = workspace_file(ctx, number, "brief.md")
+    run_script("task-brief", ["bash", str(folder / "task-brief"), str(ctx.plan), str(number), str(out)], ctx.cwd)
+    return str(out)
+
+
+def start_task(ctx: Context, state: dict, plan_text: str, number: int, models: dict) -> dict:
+    """Record the base of a new task, write its focus and its brief, and return its state."""
+    model_word(ctx, models, task_block(plan_text, number), number)
+    symptom = spec_symptom(ctx, plan_text)
+    base = git_head(ctx)
+    focus = run_script(
+        "plan-check.mjs",
+        ["node", str(TOOLS / "plan-check.mjs"), "focus", str(ctx.plan), str(number), "--symptom", symptom],
+        ctx.cwd,
+    )
+    task = {
+        "base": base, "phase": "implement", "return_phase": None, "round": 0, "implementer": None,
+        "reviewers": [], "fix_base": None, "returned": 0, "cause": None, "decisions": [], "reset": False,
+        "ruling_start": None,
+        "files": {"focus": last_line(focus), "brief": write_brief(ctx, number)},
+    }
+    state["tasks"][str(number)] = task
+    ctx.ledger.append(f"Task {number}: start")
+    return task
+
+
+def review_package(ctx: Context, task: dict, number: int, base: str, extra: list[tuple[str, Path]]) -> Path | None:
+    """Write the review package of the round with the extra sections; return None for an empty commit range."""
+    rnd = task["round"]
+    out = workspace_file(ctx, number, f"package-{rnd}.diff")
+    script = Path(workspace_script()).parent / "review-package"
+    proc = run_tool(["bash", str(script), str(ctx.plan), base, "HEAD", str(out)], ctx.cwd)
+    if proc.returncode == 3:
+        return None
+    if proc.returncode != 0:
+        raise Refusal(f"review-package failed: {last_line(proc.stderr) or f'exit {proc.returncode}'}")
+    with open(out, "a", encoding="utf-8") as handle:
+        for title, path in extra:
+            handle.write(f"\n## {title}\n\n{read_optional(path)}\n")
+    task["files"]["package"] = str(out)
+    return out
+
+
+def agent_model(task: dict, agent_id: str | None) -> str | None:
+    """Return the model alias that the agent of agent_id ran on, else None."""
+    return task.get("models", {}).get(agent_id)
+
+
+def block_or_fall_back(ctx: Context, state: dict, task: dict, cause: str, return_phase: str, agent: str,
+                       model: str | None) -> None:
+    """Block the task, or set it up for one new dispatch of the agent on its fallback model.
+
+    A task gets one fallback dispatch. A model that is not known or that is the fallback model blocks the task.
+    The fallback model holds for each dispatch of the agent until the driver accepts a report of the agent.
+    """
+    alias = _models.fallback_model(load_models(), agent)
+    if task.get("fallback") or alias is None or model in (None, alias):
+        task.update(phase="blocked", cause=cause, return_phase=return_phase)
+        return
+    task.update(phase=return_phase, returned=0, reset=True, fallback=True,
+                fallback_to={"agent": agent, "model": alias})
+    ctx.ledger.append(f"Task {state['task']}: {agent} again on {alias} after: {cause}")
+
+
+def empty_range(ctx: Context, state: dict, task: dict, plan_text: str, models: dict, base: str,
+                return_phase: str) -> list[str]:
+    cause = f"empty commit range: {base}..HEAD"
+    block_or_fall_back(ctx, state, task, cause, return_phase, "implementer", agent_model(task, task["implementer"]))
+    return phase_action(ctx, state, task, plan_text, models)
+
+
+def decision_lines(text: str) -> list[str]:
+    found, inside = [], False
+    for line in text.splitlines():
+        if line.strip() == "Decisions:":
+            inside = True
+        elif inside and not line.strip():
+            break
+        elif inside:
+            found.append(f"decisions: {line}")
+    return found
+
+
+def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: dict) -> list[str]:
+    """Return the action of the phase of the current task and do its mechanical steps."""
+    number, phase, rnd = state["task"], task["phase"], task["round"]
+    if phase not in PHASES:
+        raise Refusal(f"unknown phase {phase!r} in driver.json")
+    head = [f"task {number} of {len(task_numbers(plan_text))}: {phase}"]
+    plan = ctx.plan_arg
+    block = task_block(plan_text, number)
+    brief = task["files"]["brief"]
+    reset, task["reset"] = task["reset"], False
+    fix_file = workspace_file(ctx, number, f"fix-round-{rnd}.md")
+    tail = f" Start with git status and the commits in {task['base']}..HEAD." if reset else ""
+    if reset and phase == "fix":
+        tail += f" The open fix-round file is {fix_file}."
+    check = workspace_file(ctx, number, f"check-{rnd}.txt")
+    if phase == "implement":
+        word = model_word(ctx, models, block, number)
+        if word == "orchestrator":
+            return head + ["action: self", f"brief: {brief}", f"command: {CMD} checks --plan {plan}"]
+        return issue(state, head, "dispatch", "implementer", word, f"Implement the task in {brief}.{tail}")
+    if phase == "review":
+        package = review_package(ctx, task, number, task["base"], [("report.py check", check)])
+        if package is None:
+            return empty_range(ctx, state, task, plan_text, models, task["base"], "implement")
+        risky = block_value(block, REVIEW_LINE) == "risky"
+        model = _models.role_model(models, "task-reviewer-risky" if risky else "task-reviewer-default")
+        prompt = f"Review task {number} with the brief {brief} and the review package {package}."
+        return issue(state, head, "dispatch", "task-reviewer", model, prompt + (RISKY_NOTE if risky else ""))
+    if phase == "fix":
+        if task["fix_base"] is None:
+            task["fix_base"] = git_head(ctx)
+            ctx.ledger.append(f"Task {number}: fix round {rnd}/2")
+        if rnd == 1 and not reset:
+            return issue(state, head, "resume", "implementer", None, str(fix_file), task["implementer"])
+        if rnd == 1:
+            word = model_word(ctx, models, block, number)
+            return issue(state, head, "dispatch", "implementer", word, f"Implement the task in {brief}.{tail}")
+        prompt = (
+            f"Fix the findings of {fix_file} for the task in {brief}. The base is {task['base']}; "
+            f"the first report is {workspace_file(ctx, number, 'report.json')}.{tail}"
+        )
+        return issue(state, head, "dispatch", "implementer", _models.role_model(models, "implementer-integration"), prompt)
+    if phase == "re-review":
+        fix_report = workspace_file(ctx, number, f"fix-{rnd}-report.json")
+        extra = [("report.py check", check), ("Fix report", fix_report)]
+        package = review_package(ctx, task, number, task["fix_base"], extra)
+        if package is None:
+            return empty_range(ctx, state, task, plan_text, models, task["fix_base"], "fix")
+        prompt = (
+            f"Re-review fix round {rnd} of task {number} with the fix-round file {fix_file} "
+            f"and the review package {package}."
+        )
+        return issue(state, head, "dispatch", "re-reviewer", _models.role_model(models, "re-reviewer"), prompt)
+    resume_command = f"command: {CMD} answer --plan {plan} --resume"
+    if phase == "decision":
+        return head + ["action: ask"] + decision_lines(read_optional(check)) + [resume_command]
+    if phase == "blocked":
+        return head + [
+            "action: ask", f"cause: {task['cause']}", resume_command,
+            f"command: {CMD} answer --plan {plan} --dispatch <alias>", accept_command(plan, number),
+        ]
+    if phase == "ruling":
+        return head + [
+            "action: rule", f"file: {workspace_file(ctx, number, f'fix-round-{rnd + 1}.md')}",
+            f'note: Rule each class as "Class stop" in ~/.claude/workflow/execution.md says, '
+            f"then run {CMD} next --plan {plan}.",
+        ]
+    if phase == "checks":
+        return head + ["action: run", f"command: {CMD} checks --plan {plan}"]
+    if phase == "complete":
+        ctx.ledger.append(f"Task {number}: complete")
+        later = [n for n in task_numbers(plan_text) if n > number]
+        ends_session = bool(later) and bool(os.environ.get(STAGE_SESSION_VAR))
+        focus = task["files"].get("focus")
+        if (ends_session or not later) and focus and os.path.exists(focus):
+            os.remove(focus)
+        if not later:
+            return head + ["action: done"]
+        state["task"] = later[0]
+        if ends_session:
+            state["session_end"] = True
+        return next_action(ctx, state)
+
+
+def accept_command(plan: str, number: int) -> str:
+    return f"command: {CMD} answer --plan {plan} --accept {number}"
+
+
+def wait_lines(ctx: Context, state: dict, head: list[str]) -> list[str]:
+    running = state["running"]
+    started = datetime.strptime(running["time"], TIME_FORMAT).replace(tzinfo=timezone.utc)
+    minutes = int((datetime.now(timezone.utc) - started).total_seconds() // 60)
+    plan = ctx.plan_arg
+    return head + [
+        "action: wait", f"agent: {running['agent']}", f"minutes: {minutes}",
+        f"note: Run {CMD} accept --plan {plan} --agent {running['agent_id'] or '<agent id>'} after the hand-back, "
+        f"or {CMD} reset --plan {plan} when the agent is gone.",
+    ]
+
+
+def next_action(ctx: Context, state: dict) -> list[str]:
+    """Return the lines of the next action of the plan task of the state and update the state."""
+    plan_text, sha = read_plan(ctx)
+    models = load_models()
+    number = state["task"]
+    task = state["tasks"].get(str(number))
+    head = [f"task {number} of {len(task_numbers(plan_text))}: {task['phase'] if task else 'implement'}"]
+    if state.get("session_end"):
+        return head + ["action: end-session", END_SESSION_NOTE]
+    if task is not None:
+        if read_optional(Path(task["files"]["brief"])) != task_block(plan_text, number):
+            return head + [
+                "action: wait",
+                f"note: The text of task {number} changed in the plan. Run {CMD} reset --plan {ctx.plan_arg}.",
+            ]
+    state["plan_sha256"] = sha
+    if state["running"]:
+        return wait_lines(ctx, state, head)
+    if state["issued"]:
+        return list(state["issued"]["lines"])
+    if task is None:
+        task = start_task(ctx, state, plan_text, number, models)
+    if task["phase"] == "ruling":
+        leave_ruling(ctx, task, number)
+    return phase_action(ctx, state, task, plan_text, models)
+
+
+def ruled_classes(text: str) -> set[str]:
+    found, inside = set(), False
+    for line in text.splitlines():
+        if line.startswith("#"):
+            inside = line == "# Ruling"
+        elif inside and (match := RULING_LINE.match(line)):
+            found.add(match.group(1))
+    return found
+
+
+def leave_ruling(ctx: Context, task: dict, number: int) -> None:
+    """Leave the phase ruling when each stopped class has a ruling; read rulings only from text added after route."""
+    text = read_optional(workspace_file(ctx, number, f"fix-round-{task['round'] + 1}.md"))
+    start = task.get("ruling_start")
+    if start is None:
+        # The first call runs inside task accept, before the owner can add a ruling: the text so far is route's,
+        # and finding texts in it can hold any line.
+        task["ruling_start"] = len(text)
+        return
+    classes = stopped_classes(text[:start])
+    if not classes or not set(classes) <= ruled_classes(text[start:]):
+        return
+    if any(line.startswith("## ") for line in text.splitlines()):
+        task.update(phase="fix", round=task["round"] + 1, fix_base=None, ruling_start=None)
+    else:
+        task.update(phase="checks", ruling_start=None)
+
+
+def task_next(plan_arg: str, cwd: Path, start_from: int | None) -> int:
+    """Run `task next`: print the next action of the plan and return the exit code."""
+    ctx = open_context(plan_arg, cwd)
+    plan_text, sha = read_plan(ctx)
+    if start_from is not None and start_from not in task_numbers(plan_text):
+        raise Usage(f"task {start_from} is not in the plan")
+    state = read_driver(ctx.folder)
+    before = copy.deepcopy(state)
+    if state is not None and start_from is not None:
+        raise Usage("--from is valid only when the plan has no driver.json")
+    if state is None:
+        highest = ledger_highest(ctx)
+        if start_from is None and highest is not None:
+            raise Refusal(
+                f"the ledger already holds task lines (highest: task {highest}); run task next with --from <N>"
+            )
+        state = {"plan_sha256": sha, "task": start_from or 1, "accepted": [], "issued": None, "running": None,
+                 "tasks": {}}
+    found = next_action(ctx, state)
+    finish(ctx, before, state)
+    print("\n".join(found))
+    return 0
+
+
+def task_reset(plan_arg: str, cwd: Path) -> int:
+    """Run `task reset`: clear the running mark and the issued action, write the brief again; return the exit code."""
+    ctx = open_context(plan_arg, cwd)
+    _, sha = read_plan(ctx)
+    state = read_driver(ctx.folder)
+    if state is None:
+        raise Refusal(NO_STATE)
+    before = copy.deepcopy(state)
+    state.update(running=None, issued=None, plan_sha256=sha)
+    task = state["tasks"].get(str(state["task"]))
+    if task is not None:
+        task["reset"] = True
+        task["files"]["brief"] = write_brief(ctx, state["task"])
+    finish(ctx, before, state)
+    return 0
+
+
+def current_task(ctx: Context) -> tuple[dict, dict, dict]:
+    """Return the driver state, a copy of it as read, and the state of its current task; raise Refusal when absent."""
+    state = read_driver(ctx.folder)
+    task = state["tasks"].get(str(state["task"])) if state else None
+    if task is None:
+        raise Refusal(NO_STATE)
+    return state, copy.deepcopy(state), task
+
+
+def with_model(state: dict, found: list[str], alias: str) -> list[str]:
+    """Return the lines with the model of an issued dispatch set to alias, and record it in the issued action."""
+    issued = state["issued"]
+    if not issued or issued["kind"] != "dispatch":
+        return found
+    found = [f"model: {alias}" if line.startswith("model: ") else line for line in found]
+    issued.update(model=alias, lines=found)
+    return found
+
+
+def cap_task(ctx: Context, state: dict, task: dict, deferred: int) -> list[str]:
+    """Log the blocked task as open after cap on the deferred operation, complete it and return the next action."""
+    if task["phase"] != "blocked":
+        raise Refusal(f"task answer --cap runs in the phase blocked; the phase is {task['phase']}")
+    item = {
+        "title": "Task blocked on a deferred operation", "severity": "important", "class": "deferred operation",
+        "where": f"deferred operation #{deferred}",
+        "what": f"the task stopped ({task['cause']}) on deferred operation #{deferred}",
+        "why": "the task waits on an operation that the destructive-operation guard deferred", "fix_cost": "unknown",
+    }
+    log_task_entry(ctx, item, state["task"], "open after cap")
+    task["phase"] = "complete"
+    return next_action(ctx, state)
+
+
+def accept_task(ctx: Context, state: dict, task: dict, number: int) -> list[str]:
+    """Log the stop of the current task as accepted by the owner, complete the task and return the next action.
+
+    Raises Refusal before any write when number is not the current task, when a dispatch runs or is issued, or when
+    the task is not blocked and its last checks run did not ask or wait.
+    """
+    current, phase = state["task"], task["phase"]
+    if number != current:
+        raise Refusal(f"task answer --accept {number}: task {number} is not the current task; "
+                      f"the current task is {current}")
+    issued = state["issued"] or {}
+    if state["running"] or issued.get("kind") in ("dispatch", "resume"):
+        refusal = (f"task answer --accept is refused while a dispatch of task {current} runs or is issued; "
+                   f"the phase is {phase}")
+    elif phase != "blocked" and "checks_failed" not in task:
+        refusal = ("task answer --accept runs when the task is blocked or its last checks run asked or waited; "
+                   f"the phase is {phase}")
+    else:
+        refusal = None
+    if refusal is not None:
+        raise Refusal("\n".join([refusal] + next_action(ctx, copy.deepcopy(state))))
+    stop = {"where": "blocked", "cause": task["cause"]} if phase == "blocked" else task["checks_failed"]
+    item = {
+        "title": "Task stop accepted by the owner", "severity": "important", "class": "accepted stop",
+        "where": stop["where"], "what": f"the task stopped ({stop['cause']}); the owner accepted the stop",
+        "why": "the cause stays open", "fix_cost": "unknown",
+    }
+    log_task_entry(ctx, item, current, "accepted by the owner")
+    task.pop("checks_failed", None)
+    task["phase"] = "complete"
+    return next_action(ctx, state)
+
+
+def return_task(ctx: Context, state: dict, task: dict, resume: bool, alias: str | None) -> list[str]:
+    """Return the task to its return phase and return the resume or dispatch action."""
+    number, phase, back = state["task"], task["phase"], task["return_phase"]
+    if phase not in ("decision", "blocked"):
+        raise Refusal(f"task answer runs in the phases decision and blocked; the phase is {phase}")
+    if phase == "decision" and not resume:
+        raise Refusal("the phase decision takes only --resume")
+    agent = RETURN_AGENTS.get(back)
+    if agent is None:
+        raise Refusal(f"unknown return phase {back!r} in driver.json")
+    task.update(phase=back, returned=0)
+    if resume:
+        agent_id = task["implementer"] if agent == "implementer" else (task["reviewers"] or [None])[-1]
+        if agent_id is None:
+            raise Refusal(f"task {number} has no agent id of the {agent}; run task answer with --dispatch <alias>")
+        plan_text, _ = read_plan(ctx)
+        head = [f"task {number} of {len(task_numbers(plan_text))}: {back}"]
+        return issue(state, head, "resume", agent, None, f"Continue task {number} with the answers that follow.",
+                     agent_id)
+    allowed = _models.allowed_models(load_models(), agent) or []
+    if alias not in allowed:
+        raise Refusal(f"{alias} is not an allowed model of {agent}; allowed: {', '.join(allowed)}")
+    task["reset"] = True
+    return with_model(state, next_action(ctx, state), alias)
+
+
+def task_answer(plan_arg: str, cwd: Path, resume: bool, alias: str | None, deferred: int | None,
+                accept: int | None) -> int:
+    """Run `task answer` with --resume, --dispatch, --cap or --accept: print the next action, return the exit code."""
+    ctx = open_context(plan_arg, cwd)
+    with accept_lock(ctx.folder):
+        state, before, task = current_task(ctx)
+        if accept is not None:
+            found = accept_task(ctx, state, task, accept)
+        elif deferred is not None:
+            found = cap_task(ctx, state, task, deferred)
+        else:
+            found = return_task(ctx, state, task, resume, alias)
+        finish(ctx, before, state)
+    print("\n".join(found))
+    return 0
+
+
+def skips_review_by_plan(block: str) -> bool:
+    """Tell whether the plan lets a task skip the task review: a failing test step and no risky review line.
+
+    The failing test markers are the markers of plan-check.mjs.
+    """
+    tested = bool(FAILING_TEST.search(block)) and "Expected: FAIL" in block
+    return tested and block_value(block, REVIEW_LINE) != "risky"
+
+
+def needs_review(block: str, check_output: str) -> bool:
+    """Tell whether a task goes to a reviewer: the plan asks for one, or the check found a defect."""
+    return not skips_review_by_plan(block) or any(line.startswith("defect:") for line in check_output.splitlines())
+
+
+def local_checks(plan_text: str) -> str | None:
+    """Return the command of the Checks: line of the plan head, else None."""
+    in_fence = False
+    for line in plan_lines(plan_text):
+        if line.startswith("```"):
+            in_fence = not in_fence
+        if in_fence:
+            continue
+        if ANY_TASK_HEADING.match(line):
+            return None
+        match = CHECKS_LINE.match(line)
+        if match and match.group(1):
+            return match.group(1)
+    return None
+
+
+def plan_title(ctx: Context, plan_text: str) -> str:
+    for line in plan_lines(plan_text):
+        if line.startswith("# "):
+            return line[2:].strip()
+    return ctx.plan.stem
+
+
+def report_value(path: Path, key: str, allowed: tuple[str, ...]) -> str:
+    """Return the value of key in a saved report when it is one of allowed, else none; the report is agent text."""
+    data, _ = load_json(path)
+    value = data.get(key) if isinstance(data, dict) else None
+    return value if value in allowed else "none"
+
+
+def write_body(ctx: Context, task: dict, number: int, plan_text: str) -> Path:
+    rnd = task["round"]
+    fix_report = workspace_file(ctx, number, f"fix-{rnd}-report.json")
+    implementer = fix_report if rnd and fix_report.is_file() else workspace_file(ctx, number, "report.json")
+    title = task_block(plan_text, number).split("\n", 1)[0].lstrip("#").strip()
+    status = report_value(implementer, "status", _reports.STATUSES)
+    verdict = report_value(workspace_file(ctx, number, f"review-{rnd}.json"), "verdict", _reports.VERDICTS)
+    body = workspace_file(ctx, number, "body.md")
+    body.write_text(f"{title}\n\n- Implementer status: {status}\n- Review verdict: {verdict}\n", encoding="utf-8")
+    task["files"]["body"] = str(body)
+    return body
+
+
+def run_checks(ctx: Context, task: dict, number: int, plan_text: str,
+               command: list[str]) -> tuple[int, int, str, str, Path]:
+    """Run the checks of a task and save their output.
+
+    The command of the caller runs when there is one. Otherwise the last task of the plan runs task-done.sh, which
+    pushes the branch; with a Checks: line in the plan head the last task runs that command first and task-done.sh
+    does not wait for the GitHub checks. An earlier task runs the Checks: command, and has no checks without that line.
+    Returns the exit code, the code that the driver routes, the name of the checks, the first stderr line and the log.
+    """
+    local = local_checks(plan_text)
+    pushes = not command and number == max(task_numbers(plan_text))
+    if command:
+        where, run = shlex.join(command), command
+    elif pushes:
+        script = Path.home() / ".claude" / "tools" / "task-done.sh"
+        if not script.is_file():
+            raise Refusal(f"{script} does not exist")
+        where = "task-done.sh"
+        run = ["bash", str(script), "--body-file", str(write_body(ctx, task, number, plan_text)),
+               "--title", plan_title(ctx, plan_text)]
+        if local:
+            proc = run_tool(["bash", "-c", local], ctx.cwd)
+            if proc.returncode != 0:
+                log = workspace_file(ctx, number, f"checks-{task['round']}.log")
+                log.write_text(proc.stdout + proc.stderr, encoding="utf-8")
+                task["files"]["checks"] = str(log)
+                return proc.returncode, 1, f"Checks: {local}", "", log
+            run.append("--no-wait")
+    elif local:
+        where, run = f"Checks: {local}", ["bash", "-c", local]
+    else:
+        where, run = "no Checks: line in the plan head", []
+    proc = run_tool(run, ctx.cwd) if run else subprocess.CompletedProcess(run, 3, "", "")
+    log = workspace_file(ctx, number, f"checks-{task['round']}.log")
+    log.write_text(proc.stdout + proc.stderr, encoding="utf-8")
+    task["files"]["checks"] = str(log)
+    routed = proc.returncode if pushes or not run else (0 if proc.returncode == 0 else 1)
+    first = next((line.strip() for line in proc.stderr.splitlines() if line.strip()), "")
+    return proc.returncode, routed, where, first, log
+
+
+def log_task_entry(ctx: Context, item: dict, number: int, status: str) -> None:
+    """Append the item to the findings log of the plan as an entry of task number with the status."""
+    top = run_script("git", ["git", "rev-parse", "--show-toplevel"], ctx.cwd).strip()
+    path = Path(top) / "docs" / "superpowers" / "findings" / f"{ctx.plan.stem}.md"
+    text, highest, _ = read_log(str(path))
+    head = text if text else f"# Findings log: {path.stem}\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    entry = log_entry(highest + 1, item, f"Task {number}", status)
+    path.write_text(head.rstrip("\n") + "\n\n" + entry, encoding="utf-8")
+
+
+def failed_cause(task: dict, where: str, cause: str) -> str:
+    """Record a checks run that asks or waits as the checks_failed field of the task and return its cause line."""
+    task["checks_failed"] = {"where": where, "cause": cause}
+    return f"cause: {cause}"
+
+
+def task_checks(plan_arg: str, cwd: Path, command: list[str]) -> int:
+    """Run `task checks`: run the checks of the task, route their exit code, print the action; return the exit code."""
+    ctx = open_context(plan_arg, cwd)
+    with accept_lock(ctx.folder):
+        state, before, task = current_task(ctx)
+        number, phase, rnd = state["task"], task["phase"], task["round"]
+        plan_text, _ = read_plan(ctx)
+        orchestrator = model_word(ctx, load_models(), task_block(plan_text, number), number) == "orchestrator"
+        if not (phase == "checks" or (phase == "implement" and orchestrator)):
+            raise Refusal(f"task checks runs in the phase checks; the phase is {phase}")
+        code, routed, where, first, log = run_checks(ctx, task, number, plan_text, command)
+        head = [f"task {number} of {len(task_numbers(plan_text))}: {phase}"]
+        item = {"id": f"K{rnd + 1}", "title": "Failed check of the task", "severity": "important",
+                "class": "failed check", "where": where, "what": f"the checks exited {code}; the output is in {log}",
+                "why": "the task leaves a failing check", "fix_cost": "unknown"}
+        accept = accept_command(ctx.plan_arg, number)
+        task.pop("checks_failed", None)
+        if routed in (0, 3):
+            task["phase"] = "complete"
+            found = next_action(ctx, state)
+        elif routed == 4:
+            found = head + ["action: wait", failed_cause(task, where, "the checks are pending (exit 4)"),
+                            f"command: {CMD} checks --plan {ctx.plan_arg}", accept]
+        elif routed == 1 and orchestrator:
+            found = head + ["action: ask", failed_cause(task, where, f"the checks failed (exit {code})"), accept]
+        elif routed == 1 and rnd < 2:
+            workspace_file(ctx, number, f"fix-round-{rnd + 1}.md").write_text(fix_block(item), encoding="utf-8")
+            task.update(phase="fix", round=rnd + 1, fix_base=None)
+            found = next_action(ctx, state)
+        elif routed == 1:
+            log_task_entry(ctx, item, number, "open after cap")
+            task["phase"] = "complete"
+            found = next_action(ctx, state)
+        else:
+            found = head + ["action: ask", failed_cause(task, where, first or f"task-done.sh exited {code}"), accept]
+        finish(ctx, before, state)
+    print("\n".join(found))
+    return 0
+
+
+def driver_folder(cwd: str, session_id: str) -> Path | None:
+    """Return the cycle folder of the running execution stage of this session that holds a driver state, else None."""
+    if not cwd or not session_id:
+        return None
+    root = main_repo_root(cwd)
+    stages = Path(root) / ".superpowers" / "stages" if root else None
+    if stages is None or not stages.is_dir():
+        return None
+    for folder in sorted(path for path in stages.iterdir() if path.is_dir()):
+        execution, _ = load_json(folder / "execution.json")
+        if (
+            isinstance(execution, dict) and execution.get("status") == "running"
+            and execution.get("session_id") == session_id and (folder / DRIVER_FILE).is_file()
+        ):
+            return folder
+    return None
+
+
+def take_session_end(folder: Path) -> bool:
+    """Clear the session end mark of the driver state; return True when the mark was set."""
+    path = folder / DRIVER_FILE
+    with state_lock(folder):
+        state = load_driver(path)
+        if not state or not state.get("session_end"):
+            return False
+        state["session_end"] = False
+        replace_json(path, state)
+    return True
+
+
+def claim(folder: Path, agent: str, model: str, prompt: str) -> str | None:
+    """Set the running mark for a dispatch that matches the issued action and prompt; return the refusal, else None.
+
+    An issued action without a stored prompt (a driver state from before prompts were stored) checks no prompt.
+    """
+    path = folder / DRIVER_FILE
+    with state_lock(folder):
+        state = load_driver(path) or {}
+        issued, running = state.get("issued"), state.get("running")
+        if not issued or issued.get("kind") != "dispatch":
+            return "no dispatch is issued for this plan task. Run stage.py task next."
+        if running:
+            return (
+                f"the {running['agent']} of task {running['task']} already runs. Accept its report with "
+                "stage.py task accept, or clear the mark with stage.py task reset."
+            )
+        if (agent, model) != (issued["agent"], issued["model"]):
+            return (
+                f"the dispatch ({agent}, {model}) differs from the issued action "
+                f"({issued['agent']}, {issued['model']}). Run stage.py task next again."
+            )
+        expected = issued.get("prompt")
+        if expected is not None and prompt.strip() != expected.strip():
+            return f"the dispatch prompt differs from the issued prompt. Dispatch again with exactly this prompt: {expected}"
+        state["running"] = mark(state["task"], agent, model, "dispatch", None)
+        replace_json(path, state)
+    return None

@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=project-profile.schema.json
+schema: 2
+verified_at: "abcdef0"
+name: studio-bot
+description: A chat bot that books sessions with a coach.
+languages: [ru, en]
+
+zones:
+  laptop: { access: local, description: The computer of the owner. }
+  office: { access: private, description: The network of the studio. }
+  cloud:  { access: internet, description: The hosting of the bot. }
+
+people:
+  clients: { zone: cloud, description: People who book sessions. }
+  staff:   { zone: office, description: Coaches who manage the schedule. }
+
+data:
+  schedule: { class: public, description: The free time of the coaches. }
+  notes:    { class: internal }
+  health:   { class: restricted }
+  identity: { class: personal }
+  tokens:   { class: secret }
+
+components:
+  bot:      { kind: service, zone: cloud, description: The chat bot. }
+  reminder: { kind: job, zone: cloud }
+  backup:   { kind: job, zone: laptop }
+  db:       { kind: datastore, zone: cloud, transactional: true, keeps: [schedule, notes, health, identity] }
+  vault:    { kind: datastore, zone: cloud, transactional: false, keeps: [tokens] }
+  payments: { kind: external, zone: cloud }
+  model:    { kind: llm, zone: cloud }
+
+flows:
+  booking:  { from: clients, to: bot, auth: session, carries: [identity], writes: [db], description: A client books a session. }
+  admin:    { from: staff, to: bot, auth: token, writes: [db] }
+  pay:      { from: bot, to: payments, auth: signature, carries: [identity] }
+  advice:   { from: bot, to: model, auth: token, carries: [health] }
+  remind:   { from: reminder, to: clients, auth: none, carries: [schedule] }
+  save:     { from: backup, to: bot, auth: token, writes: [vault] }

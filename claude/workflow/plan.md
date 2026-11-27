@@ -1,0 +1,26 @@
+# Development workflow: the plan stage
+
+A repo's own CLAUDE.md wins on conflict.
+
+2. Plan: `superpowers:writing-plans`. Every task that changes code starts with
+   a failing test (`superpowers:test-driven-development`). Every task carries a
+   `Model:` line whose first word is an allowed model of the agent type
+   `implementer` in `~/.claude/workflow/models.json`, or `orchestrator` for a
+   task the orchestrator does itself; text after that word is free. A task
+   whose diff is risky (security, authorization, data migration, concurrency)
+   carries the line `Review: risky`. The failing test step of a task has a
+   line ``Run: `<command>` `` and, as the next line, `Expected: FAIL ...`: the
+   driver runs that command at the base of the task with the new test files
+   before the task skips the task review. A task that fixes a class tests it
+   with input variants. The plan head, before the first task, carries one
+   line `Checks: <command>`: the full local test command of the repo. The
+   driver runs it after each task but the last.
+3. Plan check: run `node ~/.claude/tools/plan-check.mjs check <plan>` first.
+   Fix every reported defect and read every `No test:` reason. When the check
+   exits 0, dispatch `subagent_type: plan-sandbox-reviewer` on Opus 5.5 (opus)
+   before Task 1. It builds the plan. Save its JSON report and run
+   `report.py route` with `--round 0` and without `--task` (see "Reports and
+   checks" in `~/.claude/workflow/common.md`). Amend the plan from `plan-fix-round.md`; a second round, at most,
+   follows the same steps with `--round 1` and `--round 2` for the re-reviews;
+   its dispatch prompt names `plan-fix-round.md`, and the reviewer builds only
+   the amended tasks and the tasks that share a file with them.

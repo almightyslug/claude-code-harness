@@ -1,0 +1,71 @@
+# yaml-language-server: $schema=project-profile.schema.json
+schema: 2
+verified_at: "bff2c26"
+name: harness
+description: Rules, hooks and scripts that run the development cycle of Claude Code on the machine of the developer.
+languages: [en]
+
+zones:
+  machine:  { access: local, description: The computer of the developer. }
+  internet: { access: internet, description: Services outside the machine. }
+
+people:
+  developer: { zone: machine, description: The person who runs Claude Code with this harness. }
+
+data:
+  api-keys: { class: secret, description: The key of the Jev service in a key file outside the repository. }
+  personal-patterns: { class: personal, description: "Patterns of the owner's personal text (names, accounts, domains) in a local file of ~/.claude that no repository holds." }
+  golden-tasks: { class: restricted, description: "Golden items and their known answers. Only the owner sees them; they stay out of public repositories, so that no model trains on them." }
+
+components:
+  claude-code:       { kind: external, zone: machine, description: The Claude Code program. It sends the hook events and shows the status line. }
+  hooks:             { kind: job, zone: machine, description: "Hooks of Claude Code: guards, reminders, session context." }
+  skill-context:     { kind: job, zone: machine, description: The hook that names the stage rules files when a pipeline skill starts. }
+  status-line:       { kind: job, zone: machine, description: "statusline-command.sh, the line that Claude Code shows under the prompt." }
+  tools:             { kind: job, zone: machine, description: "Scripts: report.py, task-done.sh, jev-check.mjs, public-scan.py." }
+  push-scan:         { kind: job, zone: machine, description: ".githooks/pre-push: before git sends commits, it scans them for keys and personal text and refuses the push on a hit." }
+  profile-check:     { kind: job, zone: machine, description: edge-questions.py and profile_check.py. They check the profile and select the edge-case questions. }
+  cycle-stats:       { kind: job, zone: machine, description: "The script that sums the tokens, the active hours and the chain metrics of a cycle: peak context per stage, sub-agent dispatches, returned reports, owner questions on blocked tasks, dispatch prompts that match the issued prompt, the sub-agent outcome shares per agent and model, and the latest real drop of the golden set. It takes the start of the final review stage from the stage state." }
+  install:           { kind: job, zone: machine, description: install.sh and export.sh of this repository. }
+  context-budget:    { kind: job, zone: machine, description: The script and the test that measure the start-up context. }
+  stage-runner:      { kind: job, zone: machine, description: "stage.py: the stage sessions, the step machine of the spec stage and the driver command of the orchestrator. The driver appends the outcome of each sub-agent report to the outcome log in ~/.claude/state. For a small plan the final review stage skips the whole-branch review. task answer --accept completes a stopped task with a findings log entry." }
+  harness-state:     { kind: datastore, zone: machine, transactional: false, description: "State in ~/.claude: deferred operations, focus, logs, approval marks." }
+  repo-files:        { kind: datastore, zone: machine, transactional: false, description: "Files in project repositories: findings logs, profiles, schema copies." }
+  home-config:       { kind: datastore, zone: machine, transactional: false, keeps: [personal-patterns], description: ~/.claude. }
+  credentials-files: { kind: datastore, zone: machine, transactional: false, keeps: [api-keys], description: The key files outside the repository. }
+  github:            { kind: external, zone: internet, description: "Push, pull requests, checks." }
+  jev:               { kind: external, zone: internet, description: The spec coverage check. }
+  stage-session:     { kind: llm, zone: machine, description: A headless Claude Code session (claude -p) that runs one pipeline stage. }
+  herdr:             { kind: external, zone: machine, description: The herdr terminal workspace manager. It shows the state of each agent pane. }
+  herdr-rule:        { kind: job, zone: machine, description: "herdr-rule.py: it adds the background command rule to the local herdr detection manifest for Claude Code." }
+  herdr-manifests:   { kind: datastore, zone: machine, transactional: false, description: The detection manifests of herdr in ~/.config/herdr and ~/.local/state/herdr. }
+  golden:         { kind: job, zone: machine, description: "golden.py: runs the golden items through claude -p, grades them in code, writes the result log, and notifies the owner of a real drop." }
+  golden-items:   { kind: datastore, zone: machine, transactional: false, keeps: [golden-tasks], description: "The private repository ~/repos/personal/harness/golden-sets: reviewer and implementer items with their answers and the calibration record." }
+  golden-work:    { kind: datastore, zone: machine, transactional: false, description: "Temporary work folders of the items: the review files and the work tree of an implementer item." }
+  golden-session: { kind: llm, zone: machine, description: "A claude -p session that dispatches one harness agent on one golden item." }
+  launchd:        { kind: external, zone: machine, description: "macOS launchd: it starts golden.py on Saturday." }
+
+flows:
+  hook-events:        { from: claude-code, to: hooks, writes: [harness-state, repo-files] }
+  skill-start:        { from: claude-code, to: skill-context, writes: [harness-state] }
+  status-refresh:     { from: claude-code, to: status-line }
+  status-text:        { from: status-line, to: developer, description: The text of the status line. }
+  run-tools:          { from: developer, to: tools, writes: [harness-state, repo-files] }
+  tools-github:       { from: tools, to: github, auth: token }
+  tools-jev:          { from: tools, to: jev, auth: token, carries: [api-keys] }
+  run-profile-check:  { from: developer, to: profile-check, writes: [repo-files] }
+  run-cycle-stats:    { from: developer, to: cycle-stats, writes: [harness-state] }
+  run-install:        { from: developer, to: install, writes: [home-config] }
+  run-push-scan:      { from: developer, to: push-scan, description: A git push of the developer starts the hook. }
+  run-context-budget: { from: developer, to: context-budget }
+  run-stage:          { from: developer, to: stage-runner, writes: [harness-state, repo-files] }
+  stage-call:         { from: stage-runner, to: stage-session }
+  stage-jev:          { from: stage-runner, to: jev, auth: token, carries: [api-keys] }
+  stage-report:       { from: stage-runner, to: developer, description: The result text of a stage. }
+  stage-label:        { from: stage-runner, to: herdr, description: The stage name in the agent row while a stage runs. }
+  run-herdr-rule:     { from: claude-code, to: herdr-rule, writes: [herdr-manifests] }
+  herdr-rule-reload:  { from: herdr-rule, to: herdr }
+  schedule-golden: { from: launchd, to: golden, writes: [harness-state, golden-work] }
+  run-golden:      { from: developer, to: golden, writes: [harness-state, golden-items, golden-work] }
+  golden-call:     { from: golden, to: golden-session, carries: [golden-tasks] }
+  golden-notice:   { from: golden, to: developer, description: "A desktop notification of a real drop." }
