@@ -172,7 +172,45 @@ function checkPlan(text) {
 		if (needsTest && !info.failingTest && info.noTest.length === 0)
 			defects.push(`${label}: no failing test`);
 	}
-	return { defects, reasons };
+	const graph = graphLine(
+		tasks.map((task) => {
+			const info = describeTask(task);
+			return {
+				number: task.number,
+				depends: info.depends.length === 1 ? (parseDepends(info.depends[0]) ?? []) : [],
+				files: info.files,
+			};
+		}),
+	);
+	return { defects, reasons, graph };
+}
+
+/** Describes the longest chain of dependent tasks, or returns null for an empty plan. */
+function graphLine(tasks) {
+	const sorted = [...tasks].sort((a, b) => a.number - b.number);
+	const length = new Map();
+	const previous = new Map();
+	for (const task of sorted) {
+		const predecessors = new Set(task.depends);
+		for (const other of sorted) {
+			if (other.number < task.number && other.files.some((f) => task.files.includes(f)))
+				predecessors.add(other.number);
+		}
+		let best = null;
+		for (const p of [...predecessors].sort((a, b) => a - b)) {
+			if (best === null || length.get(p) > length.get(best)) best = p;
+		}
+		length.set(task.number, 1 + (best === null ? 0 : length.get(best)));
+		previous.set(task.number, best);
+	}
+	let end = null;
+	for (const task of sorted) {
+		if (end === null || length.get(task.number) > length.get(end)) end = task.number;
+	}
+	if (end === null) return null;
+	const chain = [];
+	for (let n = end; n !== null; n = previous.get(n)) chain.unshift(n);
+	return `Graph: ${sorted.length} tasks, longest chain ${chain.length}: ${chain.join("-")}`;
 }
 
 function fail(message) {
@@ -186,8 +224,9 @@ function setPlanStep(value, planPath) {
 
 function runCheck(planPath) {
 	setPlanStep("check", planPath);
-	const { defects, reasons } = checkPlan(readFileSync(planPath, "utf8"));
+	const { defects, reasons, graph } = checkPlan(readFileSync(planPath, "utf8"));
 	const lines = [...defects, ...reasons];
+	if (!defects.length && graph) lines.push(graph);
 	if (lines.length) process.stdout.write(`${lines.join("\n")}\n`);
 	if (defects.length) process.exit(1);
 	setPlanStep("review", planPath);

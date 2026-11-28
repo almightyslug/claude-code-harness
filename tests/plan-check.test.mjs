@@ -40,8 +40,7 @@ function gitRepo() {
 test("check passes the good plan", () => {
 	const res = run(["check", fixture("good.md")]);
 	assert.equal(res.status, 0, res.stdout + res.stderr);
-	const others = res.stdout.split("\n").filter((l) => l && !l.startsWith("Graph: "));
-	assert.deepEqual(others, []);
+	assert.equal(res.stdout, "Graph: 2 tasks, longest chain 1: 1\n");
 });
 
 test("check reports a missing Model line", () => {
@@ -76,7 +75,10 @@ function planOf(blocks) {
 	const dir = mkdtempSync(path.join(tmpdir(), "plan-check-deps-"));
 	const file = path.join(dir, "plan.md");
 	const body = blocks
-		.map(([n, extra]) => `### Task ${n}: T${n}\n\n**Model:** sonnet\n${extra}\n**Files:**\n- Modify: \`docs/t${n}.md\`\n`)
+		.map(([n, extra, paths = [`docs/t${n}.md`]]) => {
+			const items = paths.map((f) => `- Modify: \`${f}\`\n`).join("");
+			return `### Task ${n}: T${n}\n\n**Model:** sonnet\n${extra}\n**Files:**\n${items}`;
+		})
 		.join("\n");
 	writeFileSync(file, `**Checks:** \`make test\`\n\n${body}`);
 	return file;
@@ -121,6 +123,42 @@ for (const [name, blocks, expected] of DEPENDS_CASES) {
 		assert.deepEqual(defects, expected ?? []);
 	});
 }
+
+const GRAPH_CASES = [
+	["independent tasks", [[1, NONE], [2, NONE]], "Graph: 2 tasks, longest chain 1: 1"],
+	["logical chain", [[1, NONE], [2, "Depends on: 1\n"], [3, "Depends on: 2\n"]], "Graph: 3 tasks, longest chain 3: 1-2-3"],
+	["file edge only", [[1, NONE, ["docs/a.md"]], [2, NONE, ["docs/a.md"]]], "Graph: 2 tasks, longest chain 2: 1-2"],
+	["file edge with a line suffix", [[1, NONE, ["docs/a.md:10-20"]], [2, NONE, ["docs/a.md"]]], "Graph: 2 tasks, longest chain 2: 1-2"],
+	["logical and file edges", [
+		[1, NONE], [2, "Depends on: 1\n", ["docs/b.md"]], [3, NONE],
+		[4, NONE, ["docs/b.md"]], [5, "Depends on: 3\n"],
+	], "Graph: 5 tasks, longest chain 3: 1-2-4"],
+	["tie on predecessors", [[1, NONE], [2, NONE], [3, "Depends on: 1, 2\n"]], "Graph: 3 tasks, longest chain 2: 1-3"],
+	["tie on chain ends", [[1, NONE], [2, "Depends on: 1\n"], [3, "Depends on: 1\n"]], "Graph: 3 tasks, longest chain 2: 1-2"],
+];
+for (const [name, blocks, expected] of GRAPH_CASES) {
+	test(`check prints the longest chain: ${name}`, () => {
+		const res = run(["check", planOf(blocks)]);
+		assert.equal(res.status, 0, res.stdout + res.stderr);
+		assert.equal(res.stdout, `${expected}\n`);
+	});
+}
+
+test("check prints no Graph line for a plan with no tasks", () => {
+	const dir = mkdtempSync(path.join(tmpdir(), "plan-check-empty-"));
+	const file = path.join(dir, "plan.md");
+	writeFileSync(file, "**Checks:** `make test`\n");
+	const res = run(["check", file]);
+	assert.equal(res.status, 0, res.stdout + res.stderr);
+	assert.equal(res.stdout, "");
+});
+
+test("check prints no Graph line when it finds a defect", () => {
+	const later = DEPENDS_CASES.find(([name]) => name === "later task")[1];
+	const res = run(["check", planOf(later)]);
+	assert.equal(res.status, 1);
+	assert.ok(!res.stdout.split("\n").some((l) => l.startsWith("Graph: ")));
+});
 
 const MODEL_CASES = [
 	["sonnet", null],
@@ -199,7 +237,7 @@ test("check reports the model variants fixture", () => {
 test("check accepts and lists a No test reason", () => {
 	const res = run(["check", fixture("no-test-reason.md")]);
 	assert.equal(res.status, 0, res.stdout);
-	assert.match(res.stdout, /^Task 5: No test: settings change$/m);
+	assert.equal(res.stdout, "Task 5: No test: settings change\nGraph: 1 tasks, longest chain 1: 5\n");
 });
 
 test("focus writes the contract for one task", () => {
