@@ -28,6 +28,7 @@ function run(args, { cwd, env, home } = {}) {
 		cwd,
 		env: { ...base, HOME: home ?? modelsHome(), ...env },
 		encoding: "utf8",
+		timeout: 10_000,
 	});
 }
 
@@ -113,6 +114,13 @@ const DEPENDS_CASES = [
 	["fenced line and real line", [[1, NONE], [2, `${NONE}\`\`\`\nDepends on: 1\n\`\`\`\n`]], null],
 	["fenced heading before the line", [[1, NONE], [2, "```\n## Fake heading\n```\n**Depends on:** 1\n"]], null],
 	["fenced fixture plan", [[1, `${NONE}\`\`\`\n### Task 1: fake\n\nDepends on: 5\n\`\`\`\n`], [2, NONE]], null],
+	["task 1 names itself", [[1, "Depends on: 1\n"]], ["Task 1: Depends on: names task 1; only earlier tasks are allowed"]],
+	["cycle of two tasks", [[1, "Depends on: 2\n"], [2, "Depends on: 1\n"]], [
+		"Task 1: Depends on: names task 2; only earlier tasks are allowed",
+	]],
+	["task 1 names task 2 and both share a file", [[1, "Depends on: 2\n", ["docs/a.md"]], [2, NONE, ["docs/a.md"]]], [
+		"Task 1: Depends on: names task 2; only earlier tasks are allowed",
+	]],
 	["repeated task number", [[1, NONE], [2, NONE], [2, NONE], [2, NONE]], ["Task 2: the number is used by more than one task"]],
 ];
 for (const [name, blocks, expected] of DEPENDS_CASES) {

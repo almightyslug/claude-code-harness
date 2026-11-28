@@ -144,6 +144,7 @@ function checkPlan(text) {
 	const reasons = [];
 	const tasks = parseTasks(text);
 	const known = new Set(tasks.map((t) => t.number));
+	const infos = [];
 	const seen = new Set();
 	const repeated = new Set();
 	for (const { number } of tasks) {
@@ -154,6 +155,7 @@ function checkPlan(text) {
 		defects.push(`Task ${number}: the number is used by more than one task`);
 	for (const task of tasks) {
 		const info = describeTask(task);
+		infos.push(info);
 		const label = `Task ${task.number}`;
 		if (info.model === null) defects.push(`${label}: no Model: line`);
 		else {
@@ -172,16 +174,16 @@ function checkPlan(text) {
 		if (needsTest && !info.failingTest && info.noTest.length === 0)
 			defects.push(`${label}: no failing test`);
 	}
-	const graph = graphLine(
-		tasks.map((task) => {
-			const info = describeTask(task);
-			return {
-				number: task.number,
-				depends: info.depends.length === 1 ? (parseDepends(info.depends[0]) ?? []) : [],
-				files: info.files,
-			};
-		}),
-	);
+	const graph =
+		defects.length === 0
+			? graphLine(
+					tasks.map((task, i) => ({
+						number: task.number,
+						depends: parseDepends(infos[i].depends[0]),
+						files: infos[i].files,
+					})),
+				)
+			: null;
 	return { defects, reasons, graph };
 }
 
