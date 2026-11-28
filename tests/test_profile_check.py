@@ -138,6 +138,10 @@ class ProfileCheckTest(unittest.TestCase):
              "components[bot]: host must be a text"),
             ("path type", change(["flows", "ask", "path"], 5),
              "flows[ask]: path must be a text"),
+            ("schedule type", change(["components", "bot", "schedule"], 5),
+             "components[bot]: schedule must be a text"),
+            ("before_start type", change(["components", "bot", "before_start"], "yes"),
+             "components[bot]: before_start must be true or false"),
             ("block not a mapping", change(["zones"], []), "profile: zones must be a mapping"),
             ("object not a mapping", change(["zones", "office"], 5), "zones: office must be a mapping"),
             ("empty list", change(["flows", "ask", "writes"], []),
@@ -164,6 +168,12 @@ class ProfileCheckTest(unittest.TestCase):
         p = valid()
         p["components"]["bot"]["host"] = "api.example.com"
         p["flows"]["ask"]["path"] = "/ask"
+        self.assertEqual(self.lines(p), [])
+
+    def test_optional_job_schedule_and_before_start(self):
+        p = valid()
+        p["components"]["bot"] = {"kind": "job", "zone": "office",
+                                  "schedule": "0 3 * * *", "before_start": True}
         self.assertEqual(self.lines(p), [])
 
     def test_content_rule_lines(self):

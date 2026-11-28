@@ -74,6 +74,8 @@ The programs, datastores and services of other parties of the project.
 | `keeps` | no | The data items that this datastore keeps. |
 | `transactional` | no | true: the writes of one action are applied as a whole or not at all. false: a stopped action can leave a part of its writes. |
 | `host` | no | For a component of the kind external: the DNS name that a call to this component goes to. |
+| `schedule` | no | For a component of the kind job: a cron expression of five fields, in UTC, at whose minutes the job runs. |
+| `before_start` | no | For a component of the kind job: true when the job runs before the services start. |
 
 ### Values of `kind`
 
