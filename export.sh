@@ -21,6 +21,7 @@ for f in CLAUDE.md RTK.md RULES.md STYLE.md WORKFLOW.md statusline-command.sh sk
   copy "$f"
 done
 copy workflow
+copy practices
 
 # Hooks and tools. md2adf.py and wiki-md2conf.py are machine-local.
 copy hooks

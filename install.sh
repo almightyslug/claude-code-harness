@@ -28,7 +28,7 @@ done
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
 
 LINKED_ENTRIES=(CLAUDE.md RTK.md RULES.md STYLE.md WORKFLOW.md workflow settings.json statusline-command.sh
-  skills-lock.json hooks tools skills agents .agents harness gates plugins)
+  skills-lock.json hooks tools skills agents .agents harness gates plugins practices)
 GLOBAL_IGNORE_LINES=(PARKED.md .claude/focus/ docs/superpowers/)
 
 stamp="$(date +%Y%m%d-%H%M%S)"

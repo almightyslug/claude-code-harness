@@ -16,6 +16,7 @@ LINKED = [
     "CLAUDE.md", "RTK.md", "RULES.md", "STYLE.md", "WORKFLOW.md", "workflow",
     "settings.json", "statusline-command.sh", "skills-lock.json", "hooks",
     "tools", "skills", "agents", ".agents", "harness", "gates", "plugins",
+    "practices",
 ]
 
 
