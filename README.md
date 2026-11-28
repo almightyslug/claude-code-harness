@@ -204,7 +204,9 @@ made by a script or through an alias passes.
 `.githooks/pre-push` refuses a push whose new commits add a key or personal
 text, or whose commit messages hold personal text. It runs
 `claude/tools/public-scan.py range` and, when it is installed, `gitleaks`.
-Enable it once per clone:
+`.githooks/commit-msg` refuses a commit whose subject does not start with a
+Conventional Commits type, such as `fix:` or `feat(scope):`.
+Enable both hooks once per clone:
 
 ```bash
 git config core.hooksPath .githooks
