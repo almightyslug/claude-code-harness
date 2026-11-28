@@ -332,6 +332,16 @@ class PracticesCheckTest(unittest.TestCase):
                 self.assertNotIn("python-mypy", self.missing_ids(cp), cp.stdout)
                 self.assertTrue(self.ruff_format_line(cp).endswith(f"the command calls {called}"), cp.stdout)
 
+    def test_runner_command_without_script_calls_no_file(self):
+        package = {"package.json": '{"scripts": {"lint": "mypy ."}}'}
+        for checks in ("npm ci && pytest", "npm install && pytest", "npm audit --audit-level=high && pytest",
+                       "yarn && pytest", "pnpm install && pytest", "yarn install && pytest",
+                       "npm run build && pytest"):
+            with self.subTest(checks=checks):
+                cp = run(self.repo({"a.py": "x = 1\n", **package}), checks)
+                self.assertIn("python-mypy", self.missing_ids(cp), cp.stdout)
+                self.assertTrue(self.ruff_format_line(cp).endswith("the command calls no repository file"), cp.stdout)
+
     def test_one_level_only(self):
         files = {"a.py": "x = 1\n", "Makefile": "t:\n\tnpm run lint\n",
                  "package.json": '{"scripts": {"lint": "mypy ."}}'}

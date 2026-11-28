@@ -87,7 +87,7 @@ def _package_script(repo: Repo, name: str | None) -> tuple[str, str] | None:
     data = parse_jsonc("package.json", text)
     scripts = data.get("scripts") if isinstance(data, dict) else None
     script = scripts.get(name) if isinstance(scripts, dict) and name else None
-    return "package.json", script if isinstance(script, str) else ""
+    return ("package.json", script) if isinstance(script, str) else None
 
 
 def _rule_text(lines: list[str], header: re.Pattern[str], is_body: Callable[[str], bool], wanted: list[str]) -> str:
