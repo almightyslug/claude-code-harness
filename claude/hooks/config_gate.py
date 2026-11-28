@@ -43,7 +43,7 @@ try:
     from _paths import (  # noqa: E402
         FOLDER_TEXT, GUARD_TEXT, HOME, REPEAT_TEXT, SEPARATE_TEXT, STATE_DIR, approve_guards, cleanup,
         guard_asks, guard_hits, has_grant, is_protected, marker_path, marker_root, project_root,
-        release_prompt,
+        release_prompt, ungranted_guards,
     )
 except Exception as _exc:
     _IMPORT_ERRORS.append(_exc)
@@ -116,9 +116,10 @@ def _check(payload, cwd, event, real, path):
             release_prompt(session_id, mark_root, guard)
         return
     if event == "PostToolUse":
-        if has_grant(session_id):
+        granted = has_grant(session_id)
+        approve_guards(session_id, mark_root, root, ungranted_guards(session_id, root, guards))
+        if granted:
             return
-        approve_guards(session_id, mark_root, root, guards)
         if not guards:
             with open(marker, "w") as fh:
                 fh.write(root + "\n")

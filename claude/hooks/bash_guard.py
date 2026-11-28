@@ -51,7 +51,7 @@ try:
     from _paths import (  # noqa: E402
         FOLDER_TEXT, GUARD_TEXT, HOME, REPEAT_TEXT, SEPARATE_TEXT, STAGE_SESSION_VAR, STATE_DIR, approve_guards,
         cleanup, focus_allows, focus_file, guard_asks, guard_hits, has_grant, is_protected, load_focus,
-        main_repo_root, marker_path, marker_root, release_prompt,
+        main_repo_root, marker_path, marker_root, release_prompt, ungranted_guards,
     )
     from _shell import TMP_MARKER, ParseError, Segment, command_word, expand, parse, substitutions  # noqa: E402
     _PARSER_READY = True
@@ -868,13 +868,13 @@ def _post_tool_use(command: str, cwd: str, root: str, session_id: str | None) ->
     targets, unknown, _ = _resolved_targets(command, cwd)
     guards, label = _config_targets(command, targets, unknown, cwd, root)
     session = session_id or "no-session"
-    if (not guards and label is None) or has_grant(session):
+    if not guards and label is None:
         return
     os.makedirs(STATE_DIR, exist_ok=True)
     cleanup()
     mark_root = marker_root(cwd)
-    approve_guards(session, mark_root, root, guards)
-    if label is not None:
+    approve_guards(session, mark_root, root, ungranted_guards(session, root, guards))
+    if label is not None and not has_grant(session):
         with open(marker_path(session, mark_root), "w") as fh:
             fh.write(root + "\n")
 
