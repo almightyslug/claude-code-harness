@@ -15,6 +15,11 @@ A repo's own CLAUDE.md wins on conflict.
    with input variants. The plan head, before the first task, carries one
    line `Checks: <command>`: the full local test command of the repo. The
    driver runs it after each task but the last.
+   Every task carries one line `Depends on: none` or `Depends on: <N>, <M>, ...`
+   with the numbers of the tasks whose output the task uses. The line names
+   only earlier tasks, that is, tasks with a lower number. Do not name a task
+   only because it shares a file with the task: the plan check adds an edge
+   for each shared path of the file lists.
 3. Plan check: run `node ~/.claude/tools/plan-check.mjs check <plan>` first.
    Fix every reported defect and read every `No test:` reason. When the check
    exits 0, dispatch `subagent_type: plan-sandbox-reviewer` on Opus 5.5 (opus)

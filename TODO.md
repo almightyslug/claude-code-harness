@@ -71,13 +71,16 @@ the profile to the Threagile format is part of that cycle.
 
 ## Parallel execution of independent plan tasks
 
-Decided on 2026-10-18. `plan-check.mjs` splits a plan into waves of tasks that
-share no file and use no output of an unfinished task. The orchestrator runs a
-wave in separate git worktrees, at most N tasks at once, where N follows the
-remaining 5-hour and weekly limits. Each task keeps its own review. Merges into
-the plan branch go in task order; a merge conflict sends the task back to
-sequential execution. Limit in this repository: tasks edit the shared live
-`~/.claude`.
+Decided on 2026-10-18, changed on 2026-11-28. Each plan task has a
+`Depends on:` line, and `plan-check.mjs check` adds an edge between two
+tasks that share a file. A task starts when all the tasks that it depends
+on are done, so independent tasks run at the same time in separate git
+worktrees. Each task keeps its own review, and one final review reads the
+whole branch. Merges into the plan branch go in task order; a merge
+conflict sends the task back to sequential execution. Limit in this
+repository: tasks edit the shared live `~/.claude`. A later cycle decides
+on the scheduler from the `Graph:` line of the plan check on the plan of
+the fourth cycle.
 
 ## A queue of cycles for overnight work
 

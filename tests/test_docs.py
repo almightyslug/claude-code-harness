@@ -21,6 +21,11 @@ def workflow_text() -> str:
 
 
 class DocsTest(unittest.TestCase):
+    def test_plan_stage_names_depends_on_line(self):
+        plan = joined(text("workflow/plan.md"))
+        self.assertIn("`Depends on: none`", plan)
+        self.assertIn("only earlier tasks", plan)
+
     def test_workflow_describes_injected_rules_as_the_hook_gives_them(self):
         workflow = workflow_text()
         self.assertNotIn("English only", workflow)
