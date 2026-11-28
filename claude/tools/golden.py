@@ -30,6 +30,7 @@ import _models  # noqa: E402
 import _reports  # noqa: E402
 import task_accept  # noqa: E402
 import task_driver  # noqa: E402
+from _plan_files import task_files  # noqa: E402
 from report import red_commands, workspace_script  # noqa: E402
 
 SETTINGS_TEXT = (
@@ -62,7 +63,6 @@ CALIBRATION_RUNS = 5
 NOTIFY_SCRIPT = ("on run argv", 'display notification (item 1 of argv) with title "Golden set"', "end run")
 NAME_PREFIXES = {"reviewer": "r", "implementer": "i"}
 HUNK_HEADER = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
-PATH_ITEM = re.compile(r"^-\s+(Create|Modify|Test|Delete):\s*(.*)$")
 MAKE_USAGE = ("usage: golden.py make reviewer (--fix <sha> --host <base>..<head> | --clean <base>..<head>) "
               "--plan <plan> --task <n>\n       golden.py make implementer --plan <plan> --task <n> --repo <path>")
 
@@ -1337,18 +1337,6 @@ def failing_test_command(block: str) -> "str | None":
     """Return the command of the first `Run:` line before an `Expected: FAIL` line of the task block."""
     commands = red_commands(block.splitlines())
     return commands[0] if commands else None
-
-
-def task_files(block: str) -> list:
-    """Return (kind, path) of the Create, Modify, Test and Delete lines of the task block, as plan-check.mjs reads them."""
-    found = []
-    for line in block.splitlines():
-        match = PATH_ITEM.match(line)
-        if match:
-            entries = re.sub(r"\([^)]*\)", "", match.group(2))
-            found += [(match.group(1), re.sub(r":\d+(?:[-,]\d+)*$", "", path))
-                      for path in re.findall(r"`([^`]+)`", entries)]
-    return found
 
 
 def _last_line(text: str, fallback: str) -> str:

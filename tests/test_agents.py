@@ -112,9 +112,12 @@ class AgentFilesTest(unittest.TestCase):
 
     def test_security_context_sources_exist(self):
         common = (REPO / "claude" / "workflow" / "common.md").read_text(encoding="utf-8")
-        for name in ("AI-AND-LLM.md", "SUPPLY-CHAIN-AND-RELEASE.md", "ATTACK-CLASSES.md"):
+        sectioned = ("AI-AND-LLM.md", "SUPPLY-CHAIN-AND-RELEASE.md", "DATA-ISOLATION-AND-LIFECYCLE.md",
+                     "MEMORY-SAFETY-AND-BINARY.md", "WEB-PROTOCOL-AND-AUTH.md",
+                     "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md", "CLIENT-SIDE.md")
+        for name in (*sectioned, "ATTACK-CLASSES.md"):
             self.assertIn(name, common)
-        for name in ("AI-AND-LLM.md", "SUPPLY-CHAIN-AND-RELEASE.md"):
+        for name in sectioned:
             lines = (SECURITY_DIR / name).read_text(encoding="utf-8").splitlines()
             headings = [line for line in lines if line.startswith("## ")]
             for start in ("## Core discipline", "## Validation rules"):

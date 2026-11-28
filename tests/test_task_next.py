@@ -21,12 +21,17 @@ sys.path.insert(0, str(TOOLS))
 import task_driver  # noqa: E402
 
 CMD = "python3 ~/.claude/tools/stage.py task"
+PRACTICES = " Practices: read ~/.claude/practices/common.md before you start."
 SYMPTOM = "Today the owner runs X by hand. After this change one command runs X."
 RISKY_TEXT = (
     ' Before the review, read in ~/.claude/skills/security-audit/ the sections "Core discipline" and "Val'
     'idation rules" of the file that matches the diff: AI-AND-LLM.md for hooks, agent files, sub-agent pr'
     'ompts, tools that read model output and MCP; SUPPLY-CHAIN-AND-RELEASE.md for install.sh, export.sh, '
-    'CI, dependencies, plugins and skills from outside; for any other risky diff, the one block of ATTACK'
+    'CI, dependencies, plugins and skills from outside; DATA-ISOLATION-AND-LIFECYCLE.md for data of sev'
+    'eral tenants or owners, object links, exports and deletion; MEMORY-SAFETY-AND-BINARY.md for unsafe '
+    'code and calls into C; WEB-PROTOCOL-AND-AUTH.md for HTTP handlers, sessions and sign-in; RESOURCE-'
+    'EXHAUSTION-AND-AVAILABILITY.md for limits, queues and timeouts; CLIENT-SIDE.md for code that runs '
+    'in a browser; for any other risky diff, the one block of ATTACK'
     '-CLASSES.md whose title matches the changed code. A diff that matches two rows gets both.'
 )
 ALREADY_RUNS = (
@@ -82,7 +87,7 @@ class TaskNextTest(DriverTest):
         cp = self.next_ok(d)
         expected = [
             "task 1 of 3: implement", "action: dispatch", "agent: implementer", "model: sonnet",
-            f"prompt: Implement the task in {self.brief(d, 1)}.",
+            f"prompt: Implement the task in {self.brief(d, 1)}.{PRACTICES}",
         ]
         self.assertEqual(lines(cp), expected)
         self.assertEqual(Path(self.brief(d, 1)).read_text(), task_driver.task_block(self.plan(d).read_text(), 1))
@@ -96,7 +101,7 @@ class TaskNextTest(DriverTest):
         self.assertEqual(task["phase"], "implement")
         self.assertEqual(data["issued"], {
             "kind": "dispatch", "agent": "implementer", "model": "sonnet", "agent_id": None,
-            "prompt": f"Implement the task in {self.brief(d, 1)}.", "lines": expected,
+            "prompt": f"Implement the task in {self.brief(d, 1)}.{PRACTICES}", "lines": expected,
         })
         self.assertIsNone(data["running"])
 
@@ -119,19 +124,19 @@ class TaskNextTest(DriverTest):
         rows = [
             ("implement", 1, {}, lambda d, base: [
                 "action: dispatch", "agent: implementer", "model: sonnet",
-                f"prompt: Implement the task in {self.brief(d, 1)}.",
+                f"prompt: Implement the task in {self.brief(d, 1)}.{PRACTICES}",
             ]),
             ("review", 1, {}, lambda d, base: [
                 "action: dispatch", "agent: task-reviewer", "model: sonnet",
-                f"prompt: Review task 1 with the brief {self.brief(d, 1)} and the review package {package(d, 1, 0)}.",
+                f"prompt: Review task 1 with the brief {self.brief(d, 1)} and the review package {package(d, 1, 0)}.{PRACTICES}",
             ]),
             ("fix", 1, {"round": 1, "implementer": "agent-impl"}, lambda d, base: [
-                "action: resume", "agent: implementer", "agent_id: agent-impl", f"message: {fix_file(d, 1)}",
+                "action: resume", "agent: implementer", "agent_id: agent-impl", f"message: {fix_file(d, 1)}{PRACTICES}",
             ]),
             ("fix", 1, {"round": 2, "implementer": "agent-impl"}, lambda d, base: [
                 "action: dispatch", "agent: implementer", "model: opus",
                 f"prompt: Fix the findings of {fix_file(d, 2)} for the task in {self.brief(d, 1)}. "
-                f"The base is {base}; the first report is {d.workspace / 'task-1-report.json'}.",
+                f"The base is {base}; the first report is {d.workspace / 'task-1-report.json'}.{PRACTICES}",
             ]),
             ("re-review", 1, {"round": 1, "fix_base": "BASE"}, lambda d, base: [
                 "action: dispatch", "agent: re-reviewer", "model: sonnet",
@@ -157,7 +162,7 @@ class TaskNextTest(DriverTest):
             ("review", 3, {}, lambda d, base: [
                 "action: dispatch", "agent: task-reviewer", "model: opus",
                 f"prompt: Review task 3 with the brief {self.brief(d, 3)} and the review package "
-                f"{package(d, 3, 0)}.{RISKY_TEXT}",
+                f"{package(d, 3, 0)}.{PRACTICES}{RISKY_TEXT}",
             ]),
         ]
         for phase, n, fields, expected in rows:
@@ -240,7 +245,7 @@ class TaskNextTest(DriverTest):
         cp = self.next_ok(d)
         self.assertEqual(lines(cp)[1:4], ["action: dispatch", "agent: implementer", "model: sonnet"])
         self.assertEqual(values(cp, "prompt"), [
-            f"Implement the task in {self.brief(d, 1)}. Start with git status and the commits in {base}..HEAD."
+            f"Implement the task in {self.brief(d, 1)}.{PRACTICES} Start with git status and the commits in {base}..HEAD."
         ])
 
         d = self.make()
@@ -254,10 +259,34 @@ class TaskNextTest(DriverTest):
         cp = self.next_ok(d)
         self.assertEqual(lines(cp)[:4], ["task 1 of 3: fix", "action: dispatch", "agent: implementer", "model: sonnet"])
         self.assertEqual(values(cp, "prompt"), [
-            f"Implement the task in {self.brief(d, 1)}. Start with git status and the commits in {base}..HEAD. "
+            f"Implement the task in {self.brief(d, 1)}.{PRACTICES} Start with git status and the commits in {base}..HEAD. "
             f"The open fix-round file is {fix_file}."
         ])
         self.assertEqual(self.ledger(d).count("Task 1: fix round 1/2"), 1)
+
+    def test_practices_sentence_variants(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        (root / "bin").mkdir()
+        (root / "bin" / "run").write_text("#!/usr/bin/env bash\n")
+        (root / "bin" / "py").write_text("#!/usr/bin/env python3\n")
+        rows = [
+            (["- Modify: `a.py`"], ["python"]),
+            (["- Create: `web/app.tsx`", "- Test: `web/app.test.mjs`"], ["typescript"]),
+            (["- Modify: `src/lib.rs:10-20`"], ["rust"]),
+            (["- Modify: `x.bash`", "- Modify: `bin/run`"], ["shell"]),
+            (["- Create: `bin/new`"], []),
+            (["- Modify: `bin/py`"], []),
+            (["- Delete: `old.py`"], []),
+            (["- Modify: `t.sh`", "- Modify: `a.rs`", "- Modify: `b.py`", "- Modify: `c.py`"],
+             ["python", "rust", "shell"]),
+        ]
+        for items, languages in rows:
+            with self.subTest(items=items):
+                block = "### Task 1: T\n\n**Files:**\n" + "\n".join(items) + "\n"
+                paths = ["common.md"] + [f"{name}.md" for name in languages]
+                listed = ", ".join(f"~/.claude/practices/{path}" for path in paths)
+                self.assertEqual(task_driver.practices_sentence(block, root), f" Practices: read {listed} before you start.")
 
     def test_ledger_needs_from(self):
         d = self.make()

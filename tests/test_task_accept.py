@@ -25,6 +25,7 @@ import task_driver  # noqa: E402
 
 CMD = "python3 ~/.claude/tools/stage.py task"
 IMPL = "agent-impl"
+PRACTICES = " Practices: read ~/.claude/practices/common.md before you start."
 REVIEWER = "agent-rev"
 BARE = "report must be one bare JSON object, with no Markdown fence or text around it"
 DECISION_NOTE = 'note: Ask the owner these decisions first, as "Decisions" in ~/.claude/workflow/common.md says.'
@@ -140,7 +141,7 @@ class AcceptTest(unittest.TestCase):
             ("review finding", "review", 0, {}, REVIEWER, "task-reviewer",
              lambda d: reviewer_report([finding("F1")], "changes_requested"), "fix", 1,
              ["task 1 of 3: fix", "action: resume", "agent: implementer", f"agent_id: {IMPL}",
-              "message: {ws}/task-1-fix-round-1.md"],
+              "message: {ws}/task-1-fix-round-1.md" + PRACTICES],
              lambda d, cp: self.assertIn("Task 1: fix round 1/2", self.ledger(d))),
             ("re-review other class", "re-review", 1, {1: fix_block("F1")}, REVIEWER, "re-reviewer",
              lambda d: re_review([finding("F1", state="addressed"), finding("F2", **{"class": "class-b"})],
@@ -506,7 +507,7 @@ class AcceptTest(unittest.TestCase):
         cp = self.accept_ok(d, REVIEWER)
         self.assertEqual(lines(cp), [
             "task 1 of 3: fix", "action: resume", "agent: implementer", f"agent_id: {IMPL}",
-            f"message: {self.fix_file(d, 1)}",
+            f"message: {self.fix_file(d, 1)}{PRACTICES}",
         ])
         self.assertEqual(state(d)["tasks"]["1"]["round"], 1)
         self.assertEqual(self.findings_log(d).count("## F"), 1)
