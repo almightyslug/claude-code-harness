@@ -112,7 +112,7 @@ function describeTask(task) {
 }
 
 /** Returns the command of the Checks: line in the plan head, without backticks, or null. */
-export function checksCommand(text) {
+function checksCommand(text) {
 	for (const { line, fenced } of fencedLines(text.split("\n"))) {
 		if (fenced) continue;
 		if (/^#+[ \t]+Task[ \t]+[0-9]+/.test(line)) return null;
