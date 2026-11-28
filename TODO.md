@@ -97,3 +97,8 @@ adapted copy in `claude/agents/`: it reads only the vendor documentation, backs
 each value with the page URL, and puts each value that it cannot back under
 `Unverified`. Add rate limits, pagination, webhooks and their signature check,
 error codes, sandbox and SDK version.
+
+## Minor findings
+
+- graphLine runs on plans that have defects (2026-11-28-plan-task-graph): checkPlan builds the graph even when defects exist. For a Depends on: that names a later or missing task, length.get(p) is undefined, so the length becomes NaN. The result is never printed, because runCheck prints the line only when there are no defects, so nothing breaks. Where: claude/tools/plan-check.mjs:177-188.
+- describeTask runs twice per task (2026-11-28-plan-task-graph): The graph builder calls describeTask(task) again for each task after the defect loop has already called it, and it parses the Depends on value a second time with a fallback `?? []` for invalid values. Where: claude/tools/plan-check.mjs:175-184.
