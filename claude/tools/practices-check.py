@@ -29,8 +29,8 @@ JS_OPTIONS = ("allowJs", "checkJs")
 ESLINT_FILES = tuple(f"eslint.config.{ext}" for ext in ("js", "mjs", "cjs", "ts", "mts", "cts")) + tuple(
     f".eslintrc.{ext}" for ext in ("json", "js", "cjs", "yml", "yaml"))
 DENY_LEVELS = ("deny", "forbid")
-_STRING_OR_COMMENT = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.DOTALL)
-_STRING_OR_TRAILING_COMMA = re.compile(r'"(?:\\.|[^"\\])*"|,(?=\s*[}\]])')
+_STRING_OR_COMMENT = re.compile(r'"(?:\\.?|[^"\\])*(?:"|\Z)|//[^\n]*|/\*.*?(?:\*/|\Z)', re.DOTALL)
+_STRING_OR_TRAILING_COMMA = re.compile(r'"(?:\\.?|[^"\\])*(?:"|\Z)|,(?=\s*[}\]])')
 
 
 class ConfigError(Exception):

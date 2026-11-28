@@ -183,6 +183,14 @@ class PracticesCheckTest(unittest.TestCase):
         line = [line for line in cp.stdout.splitlines() if item in line][0]
         self.assertIn("set allowJs, checkJs to true", line)
 
+    def test_unterminated_json_text_is_read_in_linear_time(self):
+        for name, text in (("block comment", "/* " * 60000), ("string", '"\\' * 60000)):
+            with self.subTest(name):
+                started = time.monotonic()
+                with self.assertRaises(practices_check.ConfigError):
+                    practices_check.parse_jsonc("tsconfig.json", text)
+                self.assertLess(time.monotonic() - started, 2.0)
+
     def test_eslint_strict_variants(self):
         rows = [("tseslint.configs.strictTypeChecked", []), ("tseslint.configs.recommended", ["typescript-eslint-strict"])]
         for text, expected in rows:
