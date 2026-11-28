@@ -67,7 +67,7 @@ _GIT_OPTIONS_WITH_ARG = {"-c", "--git-dir", "--work-tree", "--namespace"}
 _HEREDOC_MESSAGE = re.compile(r"\$\(\s*cat\s*<<-?\s*(['\"]?)(\w+)\1[ \t]*\n(.*?)\n[ \t]*\2[ \t]*\n?\s*\)", re.S)
 _SHORT_MESSAGE_FLAGS = re.compile(r"-[a-zA-Z]*m")
 _SPEC_APPROVE = re.compile(r"spec\s+approve\b")
-_SPEC_APPROVE_KIND = re.compile(r"spec\s+approve\s+(contract|coverage|no-ux|logic-review)\b")
+_SPEC_APPROVE_KIND = re.compile(r"spec\s+approve\s+(contract|coverage|no-ux|logic-review|no-analyzers)\b")
 _SPEC_OPTION = re.compile(r"--spec\s+(\S+)")
 _SPEC_APPROVE_TEXTS = {
     "contract": "this records your approval of the contract of {name}: {count} items. Declining records nothing.",
@@ -82,6 +82,10 @@ _SPEC_APPROVE_TEXTS = {
     "logic-review": (
         "this records that you decided the findings that are open after round 2 of the logic review "
         "of {name}. Declining records nothing."
+    ),
+    "no-analyzers": (
+        "this records that the plan check of {name} skips the analyzer check for this cycle. "
+        "Declining records nothing."
     ),
 }
 _SPEC_APPROVE_GENERIC = "this records an approval of the spec stage. Declining records nothing."

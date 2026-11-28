@@ -129,6 +129,28 @@ class SpecApproveTest(unittest.TestCase):
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (4, "", error))
                 self.assertEqual((self.folder / "spec.json").read_bytes(), before)
 
+    def test_no_analyzers_records_approval(self):
+        if not HAS_PROFILE_LIBS:
+            self.skipTest(NEEDS_PROFILE_LIBS)
+        build_spec_cycle(self.repo, 7)
+        contract = self.record()["approvals"]["contract"]
+        result = self.approve("no-analyzers")
+        self.assertEqual((result.returncode, result.stdout), (0, "recorded: no-analyzers\n"), result.stderr)
+        approvals = self.record()["approvals"]
+        self.assertRegex(approvals.pop("no-analyzers").pop("time"), TIME)
+        self.assertEqual(approvals["contract"], contract)
+
+    def test_no_analyzers_needs_contract(self):
+        build_spec_cycle(self.repo, 2)
+        before = (self.folder / "spec.json").read_bytes()
+        result = self.approve("no-analyzers")
+        self.assertEqual(
+            (result.returncode, result.stdout, result.stderr),
+            (4, "", "stage.py: the cycle has no approved contract\n"),
+        )
+        self.assertEqual((self.folder / "spec.json").read_bytes(), before)
+        self.assertNotIn("no-analyzers", self.record().get("approvals", {}))
+
     def test_approve_waits_for_no_one(self):
         build_spec_cycle(self.repo, 7)
         fd = os.open(self.folder / "spec.lock", os.O_CREAT | os.O_RDWR, 0o600)
