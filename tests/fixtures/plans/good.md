@@ -10,6 +10,8 @@ Not a task.
 
 **Model:** sonnet
 
+**Depends on:** none
+
 **Files:**
 - Create: `src/parser.py`, `src/util.py:12-30`
 - Test: `tests/test_parser.py`
@@ -22,6 +24,8 @@ Not a task.
 ### Task 2: Update the notes
 
 **Model:** haiku
+
+**Depends on:** none
 
 **Files:**
 - Modify: `docs/notes.md`

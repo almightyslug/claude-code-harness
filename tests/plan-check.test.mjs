@@ -40,7 +40,8 @@ function gitRepo() {
 test("check passes the good plan", () => {
 	const res = run(["check", fixture("good.md")]);
 	assert.equal(res.status, 0, res.stdout + res.stderr);
-	assert.equal(res.stdout.trim(), "");
+	const others = res.stdout.split("\n").filter((l) => l && !l.startsWith("Graph: "));
+	assert.deepEqual(others, []);
 });
 
 test("check reports a missing Model line", () => {
@@ -66,9 +67,59 @@ function onePlan(modelText, extra = "", head = "**Checks:** `make test`\n\n") {
 	const file = path.join(dir, "plan.md");
 	writeFileSync(
 		file,
-		`${head}### Task 1: T\n\n**Model:** ${modelText}\n${extra}\n**Files:**\n- Modify: \`docs/notes.md\`\n`,
+		`${head}### Task 1: T\n\n**Model:** ${modelText}\n**Depends on:** none\n${extra}\n**Files:**\n- Modify: \`docs/notes.md\`\n`,
 	);
 	return file;
+}
+
+function planOf(blocks) {
+	const dir = mkdtempSync(path.join(tmpdir(), "plan-check-deps-"));
+	const file = path.join(dir, "plan.md");
+	const body = blocks
+		.map(([n, extra]) => `### Task ${n}: T${n}\n\n**Model:** sonnet\n${extra}\n**Files:**\n- Modify: \`docs/t${n}.md\`\n`)
+		.join("\n");
+	writeFileSync(file, `**Checks:** \`make test\`\n\n${body}`);
+	return file;
+}
+
+const NONE = "**Depends on:** none\n";
+const BAD_VALUE = (n, v) =>
+	`Task ${n}: Depends on: value "${v}" is not none or a list of distinct task numbers`;
+const DEPENDS_CASES = [
+	["none in bold", [[1, NONE], [2, NONE]], null],
+	["NONE in capitals", [[1, NONE], [2, "Depends on: NONE\n"]], null],
+	["None without bold", [[1, NONE], [2, "Depends on: None\n"]], null],
+	["one earlier task", [[1, NONE], [2, "**Depends on:** 1\n"]], null],
+	["list without spaces", [[1, NONE], [2, NONE], [3, "Depends on: 1,2\n"]], null],
+	["list with spaces", [[1, NONE], [2, NONE], [3, "Depends on: 1, 2\n"]], null],
+	["irregular spaces", [[1, NONE], [2, NONE], [3, "**Depends on:**  1 ,2 \n"]], null],
+	["no line", [[1, NONE], [2, ""]], ["Task 2: no Depends on: line"]],
+	["two lines", [[1, NONE], [2, `${NONE}Depends on: 1\n`]], ["Task 2: more than one Depends on: line"]],
+	["empty value", [[1, NONE], [2, "Depends on:\n"]], [BAD_VALUE(2, "")]],
+	["letter in list", [[1, NONE], [2, "Depends on: 1, x\n"]], [BAD_VALUE(2, "1, x")]],
+	["range", [[1, NONE], [2, NONE], [3, NONE], [4, NONE], [5, "Depends on: 2-4\n"]], [BAD_VALUE(5, "2-4")]],
+	["repeated number", [[1, NONE], [2, "Depends on: 1, 1\n"]], [BAD_VALUE(2, "1, 1")]],
+	["none with a number", [[1, NONE], [2, "Depends on: none, 1\n"]], [BAD_VALUE(2, "none, 1")]],
+	["itself", [[1, NONE], [2, "Depends on: 2\n"]], ["Task 2: Depends on: names task 2; only earlier tasks are allowed"]],
+	["later task", [[1, NONE], [2, "Depends on: 3\n"], [3, NONE]], ["Task 2: Depends on: names task 3; only earlier tasks are allowed"]],
+	["missing and later", [[1, NONE], [2, "Depends on: 9\n"]], ["Task 2: Depends on: names task 9; the plan has no task 9"]],
+	["two bad references", [[1, NONE], [2, NONE], [3, "Depends on: 1, 7, 3\n"]], [
+		"Task 3: Depends on: names task 7; the plan has no task 7",
+		"Task 3: Depends on: names task 3; only earlier tasks are allowed",
+	]],
+	["fenced line only", [[1, NONE], [2, "```\nDepends on: 1\n```\n"]], ["Task 2: no Depends on: line"]],
+	["fenced line and real line", [[1, NONE], [2, `${NONE}\`\`\`\nDepends on: 1\n\`\`\`\n`]], null],
+	["fenced heading before the line", [[1, NONE], [2, "```\n## Fake heading\n```\n**Depends on:** 1\n"]], null],
+	["fenced fixture plan", [[1, `${NONE}\`\`\`\n### Task 1: fake\n\nDepends on: 5\n\`\`\`\n`], [2, NONE]], null],
+	["repeated task number", [[1, NONE], [2, NONE], [2, NONE], [2, NONE]], ["Task 2: the number is used by more than one task"]],
+];
+for (const [name, blocks, expected] of DEPENDS_CASES) {
+	test(`check reads the Depends on line: ${name}`, () => {
+		const res = run(["check", planOf(blocks)]);
+		const defects = res.stdout.split("\n").filter((l) => l && !l.startsWith("Graph: "));
+		assert.equal(res.status, expected === null ? 0 : 1, res.stdout + res.stderr);
+		assert.deepEqual(defects, expected ?? []);
+	});
 }
 
 const MODEL_CASES = [

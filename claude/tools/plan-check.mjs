@@ -10,16 +10,25 @@ const STAGE_TOOL = path.join(path.dirname(fileURLToPath(import.meta.url)), "stag
 const MAX_MODELS_BYTES = 1_000_000;
 const PATH_ITEM = /^-\s+(Create|Modify|Test|Delete):\s*(.*)$/;
 
+/** Pairs each line with its code fence state; a fence marker line counts as fenced. */
+function fencedLines(lines) {
+	let inFence = false;
+	return lines.map((line) => {
+		if (line.startsWith("```")) inFence = !inFence;
+		return { line, fenced: inFence };
+	});
+}
+
 /** Splits the plan text into its `### Task N:` blocks. */
 function parseTasks(text) {
 	const tasks = [];
 	let current = null;
-	for (const line of text.split("\n")) {
-		const heading = line.match(/^### Task (\d+):\s*(.*?)\s*$/);
+	for (const { line, fenced } of fencedLines(text.split("\n"))) {
+		const heading = fenced ? null : line.match(/^### Task (\d+):\s*(.*?)\s*$/);
 		if (heading) {
 			current = { number: Number(heading[1]), title: heading[2], lines: [] };
 			tasks.push(current);
-		} else if (/^#{1,2} /.test(line)) {
+		} else if (!fenced && /^#{1,2} /.test(line)) {
 			current = null;
 		} else if (current) {
 			current.lines.push(line);
@@ -62,8 +71,12 @@ function describeTask(task) {
 	const noTest = [];
 	let model = null;
 	let review = null;
+	const depends = [];
 	let inFiles = false;
-	for (const line of task.lines) {
+	for (const { line, fenced } of fencedLines(task.lines)) {
+		if (fenced) continue;
+		const dependsLine = line.match(/^\**Depends on:\**\s*(.*)$/);
+		if (dependsLine) depends.push(dependsLine[1].trim());
 		const modelLine = line.match(/^\**Model:\**\s*(.*)$/);
 		if (modelLine) model = modelLine[1];
 		const reviewLine = line.match(/^\**Review:\**\s*(.*)$/);
@@ -86,19 +99,40 @@ function describeTask(task) {
 	const body = task.lines.join("\n");
 	const failingTest =
 		/Write the failing tests?/i.test(body) && /Expected: FAIL/.test(body);
-	return { model, review, files, tests, noTest, failingTest };
+	return { model, review, depends, files, tests, noTest, failingTest };
 }
 
 /** Tells whether the plan head, before the first task, holds a Checks: line with a command. */
 function hasChecksLine(text) {
-	let inFence = false;
-	for (const line of text.split("\n")) {
-		if (line.startsWith("```")) inFence = !inFence;
-		if (inFence) continue;
+	for (const { line, fenced } of fencedLines(text.split("\n"))) {
+		if (fenced) continue;
 		if (/^#+[ \t]+Task[ \t]+[0-9]+/.test(line)) return false;
 		if (/^\**Checks:\**[ \t]*`?[^`\s*]/.test(line)) return true;
 	}
 	return false;
+}
+
+/** Parses a Depends on value: [] for none, the task numbers of a list of distinct numbers, else null. */
+function parseDepends(value) {
+	if (/^none$/i.test(value)) return [];
+	if (!/^\d+(?:\s*,\s*\d+)*$/.test(value)) return null;
+	const numbers = value.split(",").map((n) => Number(n.trim()));
+	return new Set(numbers).size === numbers.length ? numbers : null;
+}
+
+function dependsDefects(label, number, depends, known) {
+	if (depends.length === 0) return [`${label}: no Depends on: line`];
+	if (depends.length > 1) return [`${label}: more than one Depends on: line`];
+	const numbers = parseDepends(depends[0]);
+	if (numbers === null)
+		return [`${label}: Depends on: value "${depends[0]}" is not none or a list of distinct task numbers`];
+	const defects = [];
+	for (const m of numbers) {
+		if (!known.has(m)) defects.push(`${label}: Depends on: names task ${m}; the plan has no task ${m}`);
+		else if (m >= number)
+			defects.push(`${label}: Depends on: names task ${m}; only earlier tasks are allowed`);
+	}
+	return defects;
 }
 
 /** Returns the defect lines and the No test lines of a plan. */
@@ -108,7 +142,17 @@ function checkPlan(text) {
 	if (!hasChecksLine(text))
 		defects.push("Plan head: no Checks: line with the local test command of the repo");
 	const reasons = [];
-	for (const task of parseTasks(text)) {
+	const tasks = parseTasks(text);
+	const known = new Set(tasks.map((t) => t.number));
+	const seen = new Set();
+	const repeated = new Set();
+	for (const { number } of tasks) {
+		if (seen.has(number)) repeated.add(number);
+		seen.add(number);
+	}
+	for (const number of repeated)
+		defects.push(`Task ${number}: the number is used by more than one task`);
+	for (const task of tasks) {
 		const info = describeTask(task);
 		const label = `Task ${task.number}`;
 		if (info.model === null) defects.push(`${label}: no Model: line`);
@@ -121,6 +165,7 @@ function checkPlan(text) {
 		}
 		if (info.review !== null && info.review !== "risky")
 			defects.push(`${label}: Review: line "${info.review}"; the only value is risky`);
+		defects.push(...dependsDefects(label, task.number, info.depends, known));
 		if (info.files.length === 0) defects.push(`${label}: no file list`);
 		for (const reason of info.noTest) reasons.push(`${label}: No test: ${reason}`);
 		const needsTest = info.files.some((f) => !f.toLowerCase().endsWith(".md"));

@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=project-profile.schema.json
 schema: 2
-verified_at: "bff2c26"
+verified_at: "b9215e9"
 name: harness
 description: Rules, hooks and scripts that run the development cycle of Claude Code on the machine of the developer.
 languages: [en]
@@ -22,7 +22,7 @@ components:
   hooks:             { kind: job, zone: machine, description: "Hooks of Claude Code: guards, reminders, session context." }
   skill-context:     { kind: job, zone: machine, description: The hook that names the stage rules files when a pipeline skill starts. }
   status-line:       { kind: job, zone: machine, description: "statusline-command.sh, the line that Claude Code shows under the prompt." }
-  tools:             { kind: job, zone: machine, description: "Scripts: report.py, task-done.sh, jev-check.mjs, public-scan.py." }
+  tools:             { kind: job, zone: machine, description: "Scripts: report.py, task-done.sh, jev-check.mjs, public-scan.py, plan-check.mjs. plan-check.mjs checks the format of a plan and prints the longest chain of dependent tasks." }
   push-scan:         { kind: job, zone: machine, description: ".githooks/pre-push: before git sends commits, it scans them for keys and personal text and refuses the push on a hit." }
   profile-check:     { kind: job, zone: machine, description: edge-questions.py and profile_check.py. They check the profile and select the edge-case questions. }
   cycle-stats:       { kind: job, zone: machine, description: "The script that sums the tokens, the active hours and the chain metrics of a cycle: peak context per stage, sub-agent dispatches, returned reports, owner questions on blocked tasks, dispatch prompts that match the issued prompt, the sub-agent outcome shares per agent and model, and the latest real drop of the golden set. It takes the start of the final review stage from the stage state." }
