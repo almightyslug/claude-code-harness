@@ -6,8 +6,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const STAGE_TOOL = path.join(path.dirname(fileURLToPath(import.meta.url)), "stage.py");
+const TOOLS_DIR = path.dirname(fileURLToPath(import.meta.url));
+const STAGE_TOOL = path.join(TOOLS_DIR, "stage.py");
+const PRACTICES_TOOL = path.join(TOOLS_DIR, "practices-check.py");
 const MAX_MODELS_BYTES = 1_000_000;
+const MAX_RECORD_BYTES = 1_000_000;
 const PATH_ITEM = /^-\s+(Create|Modify|Test|Delete):\s*(.*)$/;
 
 /** Pairs each line with its code fence state; a fence marker line counts as fenced. */
@@ -68,6 +71,8 @@ function allowedModelWords() {
 function describeTask(task) {
 	const files = [];
 	const tests = [];
+	const modified = [];
+	const analyzers = [];
 	const noTest = [];
 	let model = null;
 	let review = null;
@@ -81,6 +86,9 @@ function describeTask(task) {
 		if (modelLine) model = modelLine[1];
 		const reviewLine = line.match(/^\**Review:\**\s*(.*)$/);
 		if (reviewLine) review = reviewLine[1].trim();
+		const analyzersLine = line.match(/^\**Analyzers:\**\s*(.*)$/);
+		if (analyzersLine)
+			analyzers.push(...analyzersLine[1].split(",").map((a) => a.trim()).filter(Boolean));
 		if (/^\*\*Files:\*\*/.test(line)) {
 			inFiles = true;
 			continue;
@@ -92,6 +100,7 @@ function describeTask(task) {
 			const paths = itemPaths(item[2]);
 			files.push(...paths);
 			if (item[1] === "Test") tests.push(...paths);
+			if (item[1] === "Modify") modified.push(...paths);
 		} else if (inFiles && !/^-\s+Run:/.test(line) && line.trim() !== "") {
 			inFiles = false;
 		}
@@ -99,17 +108,18 @@ function describeTask(task) {
 	const body = task.lines.join("\n");
 	const failingTest =
 		/Write the failing tests?/i.test(body) && /Expected: FAIL/.test(body);
-	return { model, review, depends, files, tests, noTest, failingTest };
+	return { model, review, depends, files, tests, modified, analyzers, noTest, failingTest };
 }
 
-/** Tells whether the plan head, before the first task, holds a Checks: line with a command. */
-function hasChecksLine(text) {
+/** Returns the command of the Checks: line in the plan head, without backticks, or null. */
+export function checksCommand(text) {
 	for (const { line, fenced } of fencedLines(text.split("\n"))) {
 		if (fenced) continue;
-		if (/^#+[ \t]+Task[ \t]+[0-9]+/.test(line)) return false;
-		if (/^\**Checks:\**[ \t]*`?[^`\s*]/.test(line)) return true;
+		if (/^#+[ \t]+Task[ \t]+[0-9]+/.test(line)) return null;
+		const match = line.match(/^\**Checks:\**[ \t]*`?([^`\s*].*)$/);
+		if (match) return match[1].split("`")[0].trim();
 	}
-	return false;
+	return null;
 }
 
 /** Parses a Depends on value: [] for none, the task numbers of a list of distinct numbers, else null. */
@@ -135,11 +145,103 @@ function dependsDefects(label, number, depends, known) {
 	return defects;
 }
 
-/** Returns the defect lines and the No test lines of a plan. */
-function checkPlan(text) {
+function gitOutput(args, cwd) {
+	const done = spawnSync("git", args, { cwd, encoding: "utf8" });
+	return done.status === 0 ? done.stdout.trim() : null;
+}
+
+/** Tells whether the spec record of the plan holds the owner approval no-analyzers. */
+function analyzersDeclined(planPath) {
+	const common = gitOutput(
+		["rev-parse", "--path-format=absolute", "--git-common-dir"],
+		path.dirname(path.resolve(planPath)),
+	);
+	if (common === null) return false;
+	const stem = path.basename(planPath, ".md");
+	const record = path.join(path.dirname(common), ".superpowers", "stages", stem, "spec.json");
+	try {
+		if (statSync(record).size > MAX_RECORD_BYTES) return false;
+		const approvals = JSON.parse(readFileSync(record, "utf8"))?.approvals;
+		return (
+			approvals !== null && typeof approvals === "object" && Object.hasOwn(approvals, "no-analyzers")
+		);
+	} catch {
+		return false;
+	}
+}
+
+const CONFIG_LINE = /^missing (\S+) \(configuration\): [^:]*: .+$/;
+const COMMAND_LINE =
+	/^missing (\S+) \(command\): [^:]*: add (.+) to the check command; the command calls (.+)$/;
+const NO_CALLED_FILE = "no repository file";
+
+/** Turns the exit-1 lines of practices-check.py into defects. */
+function missingItemDefects(lines, task) {
+	const defects = [];
+	for (const line of lines) {
+		const config = line.match(CONFIG_LINE);
+		const command = line.match(COMMAND_LINE);
+		if (!config && !command) {
+			defects.push(`practices-check: unexpected output: ${line}`);
+			continue;
+		}
+		const id = (config ?? command)[1];
+		if (command && command[3] === NO_CALLED_FILE) {
+			defects.push(`Checks: does not run ${command[2]}; add it to the Checks: line`);
+			continue;
+		}
+		if (!task.analyzers.includes(id))
+			defects.push(`Task 1: Analyzers: does not name the missing item ${id}`);
+		if (!command) continue;
+		for (const file of command[3].split(", ")) {
+			if (!task.modified.includes(file))
+				defects.push(
+					`Task 1: Modify: does not name ${file}, which the Checks: command calls for ${id}`,
+				);
+		}
+	}
+	return defects;
+}
+
+/** Runs practices-check.py for the plan; returns its defects and whether the owner may decline them. */
+function analyzerDefects(planPath, checks, task) {
+	const root = gitOutput(["rev-parse", "--show-toplevel"], path.dirname(path.resolve(planPath)));
+	if (root === null)
+		return {
+			defects: ["Plan head: the plan is not inside a git repository; the analyzer check needs one"],
+			skippable: false,
+		};
+	const done = spawnSync("python3", [PRACTICES_TOOL, root, "--checks", checks], {
+		encoding: "utf8",
+		stdio: ["ignore", "pipe", "inherit"],
+	});
+	const out = (done.stdout ?? "").replace(/\n$/, "");
+	const lines = out.split("\n").filter(Boolean);
+	if (done.status === 0) return { defects: [], skippable: false };
+	if (done.status === 2 && out !== "") return { defects: [out], skippable: false };
+	if (done.status === 1 && lines.length > 0)
+		return { defects: missingItemDefects(lines, task), skippable: true };
+	return {
+		defects: [`practices-check: unexpected output: exit ${done.status ?? done.signal ?? "none"}`],
+		skippable: false,
+	};
+}
+
+function specPathOf(text) {
+	for (const { line, fenced } of fencedLines(text.split("\n"))) {
+		if (fenced) continue;
+		const match = line.match(/^\**Spec:\**\s*`?([^`\s]+)`?/);
+		if (match) return match[1];
+	}
+	return "<spec>";
+}
+
+/** Returns the defects, the skip line, the No test lines and the decline flag of a plan. */
+function checkPlan(text, planPath) {
 	const allowed = allowedModelWords();
 	const defects = [];
-	if (!hasChecksLine(text))
+	const checks = checksCommand(text);
+	if (checks === null)
 		defects.push("Plan head: no Checks: line with the local test command of the repo");
 	const reasons = [];
 	const tasks = parseTasks(text);
@@ -174,6 +276,15 @@ function checkPlan(text) {
 		if (needsTest && !info.failingTest && info.noTest.length === 0)
 			defects.push(`${label}: no failing test`);
 	}
+	let skip = null;
+	const declined = checks !== null && analyzersDeclined(planPath);
+	if (checks !== null && !declined) {
+		const taskOne = infos[tasks.findIndex((t) => t.number === 1)] ?? { analyzers: [], modified: [] };
+		const found = analyzerDefects(planPath, checks, taskOne);
+		defects.push(...found.defects);
+		if (found.skippable && found.defects.length > 0)
+			skip = `Analyzers: to skip the analyzer check for this cycle, the owner runs python3 ~/.claude/tools/stage.py spec approve no-analyzers --spec ${specPathOf(text)}`;
+	}
 	const graph =
 		defects.length === 0
 			? graphLine(
@@ -184,7 +295,7 @@ function checkPlan(text) {
 					})),
 				)
 			: null;
-	return { defects, reasons, graph };
+	return { defects, skip, reasons, declined, graph };
 }
 
 /** Describes the longest chain of dependent tasks, or returns null for an empty plan. */
@@ -226,8 +337,14 @@ function setPlanStep(value, planPath) {
 
 function runCheck(planPath) {
 	setPlanStep("check", planPath);
-	const { defects, reasons, graph } = checkPlan(readFileSync(planPath, "utf8"));
-	const lines = [...defects, ...reasons];
+	const { defects, skip, reasons, declined, graph } = checkPlan(
+		readFileSync(planPath, "utf8"),
+		planPath,
+	);
+	const lines = [...defects];
+	if (skip) lines.push(skip);
+	lines.push(...reasons);
+	if (declined) lines.push("Analyzers: declined by the owner for this cycle");
 	if (!defects.length && graph) lines.push(graph);
 	if (lines.length) process.stdout.write(`${lines.join("\n")}\n`);
 	if (defects.length) process.exit(1);
