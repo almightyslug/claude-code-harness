@@ -3,6 +3,17 @@
 Only large work items go here: one paragraph for each, with the decision and
 the next step.
 
+## Two job fields in the profile schema
+
+Found on 2026-11-28 in the Hamn product. Slice 1.4 added two optional fields
+of a component to the product copy of `project-profile.schema.json`:
+`schedule` ("For a component of the kind job: a cron expression of five
+fields, in UTC, at whose minutes the job runs.", string) and `before_start`
+("For a component of the kind job: true when the job runs before the
+services start.", boolean). `edge-questions.py stale` refuses a copy that
+differs from the harness schema, so `schema` removed them from the product
+copy in slice 1.5. Add both fields to the harness schema.
+
 ## Short path for a small change of a guard file
 
 Decided on 2026-11-27. A change of a guard file (hooks, settings, the stage
@@ -68,6 +79,13 @@ Decided on 2026-11-24. The reconnaissance and the coverage ledger of the
 zone as their first units; the ledger counts surface, boundary and attack
 class. The reconnaissance agents check and extend the profile. The export of
 the profile to the Threagile format is part of that cycle.
+
+Decided on 2026-11-28. The full audit runs once per release, because a run on
+the whole repository costs too much for each cycle. The first run covers the
+whole repository; each next run covers only the changes since the last audited
+release. The cycle decides what a release is in a project, where the report
+goes and how its findings get to work. It is a separate cycle after the cycle
+of the coding practices.
 
 ## Parallel execution of independent plan tasks
 
