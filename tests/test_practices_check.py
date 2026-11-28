@@ -299,8 +299,56 @@ class PracticesCheckTest(unittest.TestCase):
         practices_check.with_progress(lambda: None, 5.0, fast, repo)
         self.assertEqual(fast.getvalue(), "")
 
-    def test_called_texts_returns_the_command(self):
-        self.assertEqual(practices_check.called_texts(Path("."), "make test", set()), ("make test", []))
+    def ruff_format_line(self, cp: subprocess.CompletedProcess) -> str:
+        return next(line for line in cp.stdout.splitlines() if line.startswith("missing python-ruff-format "))
+
+    def test_command_resolution_variants(self):
+        lint = '{"scripts": {"lint": "mypy ."}}'
+        script = {"scripts/check.sh": "mypy .\n"}
+        rows = [
+            (script, "./scripts/check.sh", "scripts/check.sh"),
+            ({"package.json": lint}, "npm run lint", "package.json"),
+            ({"package.json": '{"scripts": {"test": "mypy ."}}'}, "npm test", "package.json"),
+            ({"package.json": lint}, "pnpm lint", "package.json"),
+            ({"package.json": lint}, "pnpm run lint", "package.json"),
+            ({"package.json": lint}, "yarn lint", "package.json"),
+            ({"package.json": lint}, "yarn run lint", "package.json"),
+            ({"Makefile": "check: types\ntypes:\n\tmypy .\n"}, "make check", "Makefile"),
+            ({"Makefile": ".PHONY: all\nall:\n\tmypy .\n"}, "make", "Makefile"),
+            ({"Makefile": "t:\n\tmypy .\n"}, "make -j4 t", "Makefile"),
+            ({"justfile": "check: types\ntypes:\n    mypy .\n"}, "just check", "justfile"),
+            ({"justfile": "check:\n    mypy .\n"}, "just", "justfile"),
+            ({"Justfile": "check:\n    mypy .\n"}, "just check", "Justfile"),
+            ({"package.json": lint, "Makefile": "t:\n\truff check .\n"},
+             "CI=1 npm run lint && make t", "package.json, Makefile"),
+            (script, "pytest -q\n./scripts/check.sh", "scripts/check.sh"),
+            (script, "pytest || ./scripts/check.sh | cat", "scripts/check.sh"),
+            (script, "pytest; ./scripts/check.sh", "scripts/check.sh"),
+            (script, "./scripts/check.sh && ./scripts/check.sh", "scripts/check.sh"),
+        ]
+        for files, checks, called in rows:
+            with self.subTest(checks=checks):
+                cp = run(self.repo({"a.py": "x = 1\n", **files}), checks)
+                self.assertNotIn("python-mypy", self.missing_ids(cp), cp.stdout)
+                self.assertTrue(self.ruff_format_line(cp).endswith(f"the command calls {called}"), cp.stdout)
+
+    def test_one_level_only(self):
+        files = {"a.py": "x = 1\n", "Makefile": "t:\n\tnpm run lint\n",
+                 "package.json": '{"scripts": {"lint": "mypy ."}}'}
+        cp = run(self.repo(files), "make t")
+        self.assertIn("python-mypy", self.missing_ids(cp), cp.stdout)
+        self.assertTrue(self.ruff_format_line(cp).endswith("the command calls Makefile"), cp.stdout)
+
+    def test_script_after_first_word_not_called(self):
+        files = {"a.py": "x = 1\n", "scripts/lint.sh": "mypy .\n", "scripts/check.sh": "ruff check .\n"}
+        cp = run(self.repo(files), "bash scripts/lint.sh && ./scripts/check.sh")
+        self.assertIn("python-mypy", self.missing_ids(cp), cp.stdout)
+        self.assertTrue(self.ruff_format_line(cp).endswith("the command calls scripts/check.sh"), cp.stdout)
+
+    def test_bad_called_file_exit_2(self):
+        cp = run(self.repo({"a.py": "x = 1\n", "package.json": "{"}), "npm run lint")
+        self.assertEqual((cp.returncode, cp.stdout.splitlines()),
+                         (2, ["practices-check: package.json: not valid JSON at line 1"]), cp.stderr)
 
 
 if __name__ == "__main__":

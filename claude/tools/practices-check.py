@@ -8,7 +8,9 @@ from __future__ import annotations
 import argparse
 import configparser
 import json
+import posixpath
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -37,9 +39,137 @@ class ConfigError(Exception):
     """An error whose text is the full message for stdout."""
 
 
+_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+_MAKE_RULE = re.compile(r"([^\s:#=][^:=]*):(?!=)(.*)")
+_JUST_RECIPE = re.compile(r"@?([A-Za-z_][\w-]*)[^:=\n]*:(?!=)(.*)")
+_NODE_RUNNERS = ("npm", "pnpm", "yarn")
+
+
+def _simple_commands(checks: str) -> list[list[str]]:
+    commands: list[list[str]] = []
+    for line in checks.split("\n"):
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+        current: list[str] = []
+        try:
+            for token in lexer:
+                if all(char in lexer.punctuation_chars for char in token):
+                    commands.append(current)
+                    current = []
+                else:
+                    current.append(token)
+        except ValueError:
+            current = []
+        commands.append(current)
+    result = []
+    for words in commands:
+        while words and _ASSIGNMENT.match(words[0]):
+            words = words[1:]
+        if words:
+            result.append(words)
+    return result
+
+
+def _script_name(runner: str, args: list[str]) -> str | None:
+    words = [word for word in args if not word.startswith("-")]
+    if not words:
+        return None
+    if words[0] in ("run", "run-script"):
+        return words[1] if len(words) > 1 else None
+    if runner == "npm":
+        return "test" if words[0] == "test" else None
+    return words[0]
+
+
+def _package_script(repo: Repo, name: str | None) -> tuple[str, str] | None:
+    text = repo.read_text("package.json")
+    if text is None:
+        return None
+    data = parse_jsonc("package.json", text)
+    scripts = data.get("scripts") if isinstance(data, dict) else None
+    script = scripts.get(name) if isinstance(scripts, dict) and name else None
+    return "package.json", script if isinstance(script, str) else ""
+
+
+def _rule_text(lines: list[str], header: re.Pattern[str], is_body: Callable[[str], bool], wanted: list[str]) -> str:
+    """Return the body lines of the wanted rules and of their prerequisites; the first rule when none is wanted."""
+    order: list[str] = []
+    needs: dict[str, list[str]] = {}
+    bodies: dict[str, list[str]] = {}
+    current: list[str] = []
+    for line in lines:
+        match = None if not line or line[0] in " \t" else header.fullmatch(line)
+        if match:
+            current = match[1].split() if header is _MAKE_RULE else [match[1]]
+            prerequisites = match[2].split("|")[0].split("#")[0]
+            for name in current:
+                if name not in needs:
+                    order.append(name)
+                needs.setdefault(name, []).extend(re.findall(r"[A-Za-z_.][\w.-]*", prerequisites))
+                bodies.setdefault(name, [])
+        elif is_body(line):
+            for name in current:
+                bodies[name].append(line.strip())
+        elif line.strip():
+            current = []
+    if not wanted:
+        wanted = [next((name for name in order if not name.startswith(".")), "")]
+    chosen: list[str] = []
+    pending = [name for name in wanted if name in needs]
+    while pending:
+        name = pending.pop(0)
+        if name not in chosen:
+            chosen.append(name)
+            pending.extend(needs[name])
+    return "\n".join(line for name in chosen for line in bodies[name])
+
+
+def _make_text(repo: Repo, args: list[str]) -> tuple[str, str] | None:
+    text = repo.read_text("Makefile")
+    if text is None:
+        return None
+    targets = [word for word in args if not word.startswith("-") and not _ASSIGNMENT.match(word)]
+    return "Makefile", _rule_text(text.splitlines(), _MAKE_RULE, lambda line: line.startswith("\t"), targets)
+
+
+def _is_indented(line: str) -> bool:
+    return line[:1] in (" ", "\t") and bool(line.strip())
+
+
+def _just_text(repo: Repo, args: list[str]) -> tuple[str, str] | None:
+    for rel in ("justfile", "Justfile"):
+        text = repo.read_text(rel) if rel in repo.tracked else None
+        if text is not None:
+            recipes = [word for word in args if not word.startswith("-")]
+            return rel, _rule_text(text.splitlines(), _JUST_RECIPE, _is_indented, recipes)
+    return None
+
+
+def _called(repo: Repo, tracked: set[str], words: list[str]) -> tuple[str, str] | None:
+    first, args = words[0], words[1:]
+    rel = posixpath.normpath(first)
+    if rel in tracked:
+        text = repo.read_text(rel)
+        return None if text is None else (rel, text)
+    if first in _NODE_RUNNERS:
+        return _package_script(repo, _script_name(first, args))
+    if first == "make":
+        return _make_text(repo, args)
+    if first == "just":
+        return _just_text(repo, args)
+    return None
+
+
 def called_texts(repo: Path, checks: str, tracked: set[str]) -> tuple[str, list[str]]:
-    """Return the text that the command items search and the repository files that the command calls."""
-    return checks, []
+    """Return the command joined with the text of each called file, and the called files in the order found."""
+    reader = Repo(repo, tracked, sys.stderr)
+    texts, files = [checks], []
+    for words in _simple_commands(checks):
+        called = _called(reader, tracked, words)
+        if called:
+            texts.append(called[1])
+            if called[0] not in files:
+                files.append(called[0])
+    return "\n".join(texts), files
 
 
 def with_progress(work: Callable[[], T], seconds: float, stream: TextIO, repo: Path) -> T:
