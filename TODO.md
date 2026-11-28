@@ -3,16 +3,31 @@
 Only large work items go here: one paragraph for each, with the decision and
 the next step.
 
-## Two job fields in the profile schema
+## A project extends the profile schema with its own fields
 
-Found on 2026-11-28 in the Hamn product. Slice 1.4 added two optional fields
-of a component to the product copy of `project-profile.schema.json`:
-`schedule` ("For a component of the kind job: a cron expression of five
-fields, in UTC, at whose minutes the job runs.", string) and `before_start`
-("For a component of the kind job: true when the job runs before the
-services start.", boolean). `edge-questions.py stale` refuses a copy that
-differs from the harness schema, so `schema` removed them from the product
-copy in slice 1.5. Add both fields to the harness schema.
+Found on 2026-11-28 in the Hamn product; the owner decided the same day that
+a project may have its own schema ("let us explain to the harness that a
+project can have its own schema"). Slice 1.4 of Hamn added two optional fields of a
+component to the product copy of `project-profile.schema.json`: `schedule`
+("For a component of the kind job: a cron expression of five fields, in UTC,
+at whose minutes the job runs.", string) and `before_start` ("For a
+component of the kind job: true when the job runs before the services
+start.", boolean). The product code reads its copy as a contract, so 4 Rust
+tests of the manifest fail without them. `edge-questions.py` compares the
+copy byte by byte with the harness schema (`_copy_defect`), and `schema`
+overwrites the copy, so each spec stage removes the two fields again; the
+execution stage of Hamn slice 1.5 had to restore them by hand. Class: the
+harness treats the project copy of the schema as a mirror, while the project
+uses it as its own contract. Candidates: (1) the copy may be a superset: the
+copy check accepts a copy that keeps every definition of the harness schema
+and only adds optional properties; `schema` merges a new harness schema into
+the copy and keeps the additions; the profile check of the project uses the
+project copy (recommended: the project keeps one schema file, which its code
+already reads); (2) a separate extension file of the project that the tools
+merge with the harness schema (runner-up: the product code would have to
+merge two files too). Next step: a design of candidate 1 in this repository,
+with tests for a copy that adds a field, changes a harness field (refused),
+removes one (refused), and survives a `schema` run.
 
 ## Short path for a small change of a guard file
 
