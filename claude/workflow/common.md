@@ -36,6 +36,12 @@ file that matches the diff:
   `AI-AND-LLM.md`.
 - `install.sh`, `export.sh`, CI, dependencies, plugins, skills from outside:
   `SUPPLY-CHAIN-AND-RELEASE.md`.
+- Data of several tenants or owners, object links, exports, deletion:
+  `DATA-ISOLATION-AND-LIFECYCLE.md`.
+- `unsafe` code, calls into C: `MEMORY-SAFETY-AND-BINARY.md`.
+- HTTP handlers, sessions, sign-in: `WEB-PROTOCOL-AND-AUTH.md`.
+- Limits, queues, timeouts: `RESOURCE-EXHAUSTION-AND-AVAILABILITY.md`.
+- Code that runs in a browser: `CLIENT-SIDE.md`.
 - Any other risky diff: the one block of `ATTACK-CLASSES.md` whose title
   matches the changed code. That file has no such sections, so the prompt
   carries the block only.

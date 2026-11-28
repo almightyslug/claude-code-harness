@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import fnmatch
+import glob
 import hashlib
 import json
 import os
@@ -125,13 +126,30 @@ def marker_path(session_id: str, root: str) -> str:
     return os.path.join(STATE_DIR, f"{session_id}__{digest}")
 
 
+def spec_records(root: str) -> list[str]:
+    """Return the real paths of the existing spec records of the main repository of root."""
+    main = main_repo_root(root)
+    if main is None:
+        return []
+    pattern = os.path.join(glob.escape(main), ".superpowers", "stages", "*", "spec.json")
+    return [os.path.realpath(path) for path in sorted(glob.glob(pattern))]
+
+
 def guard_roots(root: str) -> list[str]:
-    """Return the real paths of the guard folder and the four settings files for a project root."""
+    """Return the real paths of the guard folder, the four settings files and the spec records for a project root."""
     claude_home = os.path.join(HOME, ".claude")
     paths = [os.path.join(claude_home, "hooks")]
     for folder in (claude_home, os.path.join(root, ".claude")):
         paths += [os.path.join(folder, "settings.json"), os.path.join(folder, "settings.local.json")]
-    return [os.path.realpath(path) for path in paths]
+    return [os.path.realpath(path) for path in paths] + spec_records(root)
+
+
+def ungranted_guards(session_id: str, root: str, guards: list[str]) -> list[str]:
+    """Return the guard paths that the stage grant of the session does not cover: all, or the spec records."""
+    if not has_grant(session_id):
+        return guards
+    records = {record.lower() for record in spec_records(root)}
+    return [guard for guard in guards if guard.lower() in records]
 
 
 def guard_hits(real: str, root: str) -> list[str]:
@@ -190,8 +208,7 @@ def guard_asks(
     a guard file whose prompt is open, else None. With an open prompt no claim of
     this call stays.
     """
-    if has_grant(session_id):
-        return [], None
+    guards = ungranted_guards(session_id, root, guards)
     asks: list[tuple[str, bool]] = []
     claimed: list[str] = []
     for guard in guards:

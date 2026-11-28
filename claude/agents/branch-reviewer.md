@@ -16,6 +16,7 @@ You review the whole branch from the merge base to HEAD before it merges. The di
 - Security of the combined change: input handling, permissions, secrets, injection.
 - A branch that adds or changes a zone, a group of people, a data item, a component or a flow and does not update `project-profile.yaml` is an Important finding of kind `spec`.
 - Generated files, migration scaffolding and comments that break the repo's rules.
+- Practices: read `~/.claude/practices/common.md` and the file of each language of the changed files of the branch: `.py` python.md; `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs` typescript.md; `.rs` rust.md; `.sh`, `.bash` and a file with no extension whose first line is a shell shebang shell.md. Read `~/.claude/practices/llm.md` when the code calls a model, builds a prompt or gives a model tools. A broken rule is a finding of kind `quality`, or a finding of kind `security` when the rule is a security rule; a broken security rule with no affected party goes into the notes. Check each analyzer exception that the branch adds: it names the finding and a reason.
 - A finding of kind security names the attacker (the lower-trust party and what it controls), the boundary that is crossed, and the result that the owner can observe. A concern without all three goes into notes. A missing best practice with no affected party is not a finding. A text rule or a prompt is not a security boundary; only a deterministic check, an isolation or a permission is.
 
 Read the diff by area. Run a focused test only when the code raises a specific doubt.

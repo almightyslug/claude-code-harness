@@ -21,6 +21,7 @@ import task_driver  # noqa: E402
 
 CMD = "python3 ~/.claude/tools/stage.py task"
 IMPL = "agent-impl"
+PRACTICES = " Practices: read ~/.claude/practices/common.md before you start."
 REVIEWER = "agent-rev"
 CONTINUE = "message: Continue task 1 with the answers that follow."
 ACCEPT = lambda n: f"command: {CMD} answer --plan {PLAN_REL} --accept {n}"  # noqa: E731
@@ -280,7 +281,8 @@ class AnswerChecksTest(unittest.TestCase):
         task = state(d)["tasks"]["1"]
         self.assertEqual((task["phase"], task["round"]), ("fix", 1))
         self.assertEqual(lines(cp), [
-            f"task 1 of {total}: fix", "action: resume", "agent: implementer", f"agent_id: {IMPL}", f"message: {fix}",
+            f"task 1 of {total}: fix", "action: resume", "agent: implementer", f"agent_id: {IMPL}",
+            f"message: {fix}{PRACTICES}",
         ])
 
     def test_checks_codes(self):

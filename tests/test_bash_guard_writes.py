@@ -115,6 +115,27 @@ class BashGuardWritesTest(unittest.TestCase):
         command = "node ~/.claude/tools/harness.mjs add --kind memory note"
         self.assertEqual(self.decision(self.call(command))[0], "ask")
 
+    def test_spec_record_write_asks(self):
+        record = self.repo / ".superpowers" / "stages" / "c" / "spec.json"
+        record.parent.mkdir(parents=True)
+        record.write_text("{}")
+        (record.parent / "driver.json").write_text("{}")
+        grants = self.home / ".claude" / "state" / "stage-grants"
+        grants.mkdir(parents=True)
+        (grants / "G").write_text("")
+        rows = [
+            ("redirect", "echo x > .superpowers/stages/c/spec.json", "A1", "ask"),
+            ("redirect under grant", "echo x > .superpowers/stages/c/spec.json", "G", "ask"),
+            ("glob", "echo x > .superpowers/stages/*/spec.json", "A2", "ask"),
+            ("folder above", "mv .superpowers/stages .superpowers/old", "A3", "ask"),
+            ("driver record", "echo x > .superpowers/stages/c/driver.json", "A", None),
+            ("driver record under grant", "echo x > .superpowers/stages/c/driver.json", "G", None),
+        ]
+        for name, command, session, expected in rows:
+            with self.subTest(name):
+                out = self.call(command, session=session)
+                self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

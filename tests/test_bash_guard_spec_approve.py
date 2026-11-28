@@ -67,6 +67,8 @@ class BashGuardSpecApproveTest(unittest.TestCase):
             ("logic-review", approve("logic-review"),
              "this records that you decided the findings that are open after round 2 of the "
              "logic review of 2026-10-19-x." + TAIL),
+            ("no-analyzers", approve("no-analyzers"),
+             "this records that the plan check of 2026-10-19-x skips the analyzer check for this cycle." + TAIL),
             ("unreadable spec", approve("contract", "nowhere/2026-10-19-y-design.md"),
              "this records your approval of the contract of 2026-10-19-y: ? items." + TAIL),
             ("no kind", f"python3 stage.py {APPROVE}", "this records an approval of the spec stage." + TAIL),

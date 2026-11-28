@@ -66,6 +66,49 @@ class ConfigGateTest(unittest.TestCase):
         out = self.call("PreToolUse", work / ".claude" / "settings.json", session="N", cwd=work)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
 
+    def spec_record(self, name: str = "spec.json") -> Path:
+        record = self.repo / ".superpowers" / "stages" / "c" / name
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text("{}")
+        return record
+
+    def grant(self, session: str) -> None:
+        grants = self.home / ".claude" / "state" / "stage-grants"
+        grants.mkdir(parents=True, exist_ok=True)
+        (grants / session).write_text("")
+
+    def decision(self, out: dict) -> str | None:
+        return out.get("hookSpecificOutput", {}).get("permissionDecision")
+
+    def test_spec_record_write_asks(self):
+        work = self.worktree()
+        record = self.spec_record()
+        driver = self.spec_record("driver.json")
+        settings = self.repo / ".claude" / "settings.json"
+        rows = [
+            ("main checkout", record, self.repo, False, "ask"),
+            ("worktree to main record", record, work, False, "ask"),
+            ("main checkout under grant", record, self.repo, True, "ask"),
+            ("worktree under grant", record, work, True, "ask"),
+            ("driver record", driver, self.repo, False, None),
+            ("driver record under grant", driver, self.repo, True, None),
+            ("settings under grant", settings, self.repo, True, None),
+            ("settings without grant", settings, self.repo, False, "ask"),
+        ]
+        for index, (name, target, cwd, granted, expected) in enumerate(rows):
+            session = f"S{index}"
+            if granted:
+                self.grant(session)
+            with self.subTest(name):
+                self.assertEqual(self.decision(self.call("PreToolUse", target, session=session, cwd=cwd)), expected)
+
+    def test_spec_record_approval_holds_under_grant(self):
+        record = self.spec_record()
+        self.grant("G")
+        self.assertEqual(self.decision(self.call("PreToolUse", record, session="G")), "ask")
+        self.call("PostToolUse", record, session="G")
+        self.assertEqual(self.call("PreToolUse", record, session="G"), {})
+
 
 if __name__ == "__main__":
     unittest.main()

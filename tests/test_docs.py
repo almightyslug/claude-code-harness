@@ -316,6 +316,11 @@ class DocsTest(unittest.TestCase):
         self.assertIn("project-profile.yaml", reviewer)
         self.assertIn("a zone, a group of people, a data item, a component or a flow", reviewer)
 
+    def test_plan_names_analyzers_rule(self):
+        plan = joined(text("workflow/plan.md"))
+        for needle in ("Analyzers: <item id>, ...", "practices-check.py", "`CLAUDE.md` or `AGENTS.md`"):
+            self.assertIn(needle, plan)
+
 
 if __name__ == "__main__":
     unittest.main()

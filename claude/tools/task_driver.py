@@ -21,7 +21,9 @@ sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS.parent / "hooks"))
 import _models  # noqa: E402
 import _reports  # noqa: E402
+from _languages import LANGUAGES, language_of  # noqa: E402
 from _paths import STAGE_SESSION_VAR, main_repo_root  # noqa: E402
+from _plan_files import task_files  # noqa: E402
 from _state import load_json, replace_json, state_lock  # noqa: E402
 from report import fix_block, log_entry, read_log, stopped_classes, workspace_script  # noqa: E402
 from spec_steps import Refusal, Usage, run_tool  # noqa: E402
@@ -36,7 +38,10 @@ RISKY_NOTE = (
     ' Before the review, read in ~/.claude/skills/security-audit/ the sections "Core discipline" and '
     '"Validation rules" of the file that matches the diff: AI-AND-LLM.md for hooks, agent files, sub-agent prompts, '
     'tools that read model output and MCP; SUPPLY-CHAIN-AND-RELEASE.md for install.sh, export.sh, CI, dependencies, '
-    'plugins and skills from outside; for any other risky diff, the one block of ATTACK-CLASSES.md whose title '
+    'plugins and skills from outside; DATA-ISOLATION-AND-LIFECYCLE.md for data of several tenants or owners, '
+    'object links, exports and deletion; MEMORY-SAFETY-AND-BINARY.md for unsafe code and calls into C; '
+    'WEB-PROTOCOL-AND-AUTH.md for HTTP handlers, sessions and sign-in; RESOURCE-EXHAUSTION-AND-AVAILABILITY.md '
+    'for limits, queues and timeouts; CLIENT-SIDE.md for code that runs in a browser; for any other risky diff, the one block of ATTACK-CLASSES.md whose title '
     'matches the changed code. A diff that matches two rows gets both.'
 )
 SPEC_LINE = re.compile(r"\*\*Spec:\*\*[^`]*`([^`]+)`")
@@ -396,6 +401,14 @@ def decision_lines(text: str) -> list[str]:
     return found
 
 
+def practices_sentence(block: str, root: Path) -> str:
+    """Return the sentence that names the practice files of the languages of the task files."""
+    found = {language_of(root / path) for kind, path in task_files(block) if kind != "Delete"}
+    names = ["common"] + [language for language in LANGUAGES if language in found]
+    paths = ", ".join(f"~/.claude/practices/{name}.md" for name in names)
+    return f" Practices: read {paths} before you start."
+
+
 def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: dict) -> list[str]:
     """Return the action of the phase of the current task and do its mechanical steps."""
     number, phase, rnd = state["task"], task["phase"], task["round"]
@@ -405,6 +418,8 @@ def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: 
     plan = ctx.plan_arg
     block = task_block(plan_text, number)
     brief = task["files"]["brief"]
+    top = Path(run_script("git", ["git", "rev-parse", "--show-toplevel"], ctx.cwd).strip())
+    practices = practices_sentence(block, top)
     reset, task["reset"] = task["reset"], False
     fix_file = workspace_file(ctx, number, f"fix-round-{rnd}.md")
     tail = f" Start with git status and the commits in {task['base']}..HEAD." if reset else ""
@@ -415,7 +430,7 @@ def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: 
         word = model_word(ctx, models, block, number)
         if word == "orchestrator":
             return head + ["action: self", f"brief: {brief}", f"command: {CMD} checks --plan {plan}"]
-        return issue(state, head, "dispatch", "implementer", word, f"Implement the task in {brief}.{tail}")
+        return issue(state, head, "dispatch", "implementer", word, f"Implement the task in {brief}.{practices}{tail}")
     if phase == "review":
         package = review_package(ctx, task, number, task["base"], [("report.py check", check)])
         if package is None:
@@ -423,19 +438,19 @@ def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: 
         risky = block_value(block, REVIEW_LINE) == "risky"
         model = _models.role_model(models, "task-reviewer-risky" if risky else "task-reviewer-default")
         prompt = f"Review task {number} with the brief {brief} and the review package {package}."
-        return issue(state, head, "dispatch", "task-reviewer", model, prompt + (RISKY_NOTE if risky else ""))
+        return issue(state, head, "dispatch", "task-reviewer", model, prompt + practices + (RISKY_NOTE if risky else ""))
     if phase == "fix":
         if task["fix_base"] is None:
             task["fix_base"] = git_head(ctx)
             ctx.ledger.append(f"Task {number}: fix round {rnd}/2")
         if rnd == 1 and not reset:
-            return issue(state, head, "resume", "implementer", None, str(fix_file), task["implementer"])
+            return issue(state, head, "resume", "implementer", None, f"{fix_file}{practices}", task["implementer"])
         if rnd == 1:
             word = model_word(ctx, models, block, number)
-            return issue(state, head, "dispatch", "implementer", word, f"Implement the task in {brief}.{tail}")
+            return issue(state, head, "dispatch", "implementer", word, f"Implement the task in {brief}.{practices}{tail}")
         prompt = (
             f"Fix the findings of {fix_file} for the task in {brief}. The base is {task['base']}; "
-            f"the first report is {workspace_file(ctx, number, 'report.json')}.{tail}"
+            f"the first report is {workspace_file(ctx, number, 'report.json')}.{practices}{tail}"
         )
         return issue(state, head, "dispatch", "implementer", _models.role_model(models, "implementer-integration"), prompt)
     if phase == "re-review":

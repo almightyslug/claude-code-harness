@@ -35,7 +35,7 @@ CHANGE_LINE = re.compile(r"^User-visible change: (yes|no)\s*$", re.M)
 COUNTS_LINE = re.compile(r"^covered (\d+), missing (\d+), added (\d+), errors (\d+)$")
 SKIP_PREFIX = "jev-check skipped:"
 JEV_ERROR_PREFIX = "jev-check: "
-APPROVAL_KINDS = ("contract", "coverage", "no-ux", "logic-review")
+APPROVAL_KINDS = ("contract", "coverage", "no-ux", "logic-review", "no-analyzers")
 ADDED_NOTE = 'note: act on each added flag as the contract skill says, section "4. Act on each flag"'
 
 ACTION_PROFILE = (
@@ -497,6 +497,9 @@ def refuse_approval(cycle: SpecCycle, record: dict, kind: str) -> None:
             current = False
         if not (current and count(jev, "missing") == 0 and (count(jev, "errors") or 0) > 0):
             raise Refusal("the coverage check has no open error")
+    elif kind == "no-analyzers":
+        if "contract" not in as_dict(record.get("approvals")):
+            raise Refusal("the cycle has no approved contract")
     elif kind == "no-ux":
         match = CHANGE_LINE.search(cycle.spec.read_text(encoding="utf-8", errors="replace")) if cycle.spec.is_file() else None
         if not match or match.group(1) != "no":

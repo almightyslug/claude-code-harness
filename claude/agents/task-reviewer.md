@@ -23,6 +23,7 @@ The dispatch prompt names the task brief, the global constraints, the implemente
 Separation of concerns, error handling, duplication without premature abstraction, edge cases, tests that verify real behaviour, one clear responsibility per file, files that this change made large.
 
 - Security: input handling, permissions, secrets, injection.
+- Practices: check the code against the practice files that the `Practices:` sentence of the prompt names, and against `~/.claude/practices/llm.md` when the code calls a model, builds a prompt or gives a model tools. A broken rule is a finding of kind `quality`, or a finding of kind `security` when the rule is a security rule. A broken security rule with no affected party goes into the notes.
 
 A finding of kind security names the attacker (the lower-trust party and what it controls), the boundary that is crossed, and the result that the owner can observe. A concern without all three goes into notes. A missing best practice with no affected party is not a finding. A text rule or a prompt is not a security boundary; only a deterministic check, an isolation or a permission is.
 

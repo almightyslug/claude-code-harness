@@ -51,7 +51,7 @@ try:
     from _paths import (  # noqa: E402
         FOLDER_TEXT, GUARD_TEXT, HOME, REPEAT_TEXT, SEPARATE_TEXT, STAGE_SESSION_VAR, STATE_DIR, approve_guards,
         cleanup, focus_allows, focus_file, guard_asks, guard_hits, has_grant, is_protected, load_focus,
-        main_repo_root, marker_path, marker_root, release_prompt,
+        main_repo_root, marker_path, marker_root, release_prompt, ungranted_guards,
     )
     from _shell import TMP_MARKER, ParseError, Segment, command_word, expand, parse, substitutions  # noqa: E402
     _PARSER_READY = True
@@ -67,7 +67,7 @@ _GIT_OPTIONS_WITH_ARG = {"-c", "--git-dir", "--work-tree", "--namespace"}
 _HEREDOC_MESSAGE = re.compile(r"\$\(\s*cat\s*<<-?\s*(['\"]?)(\w+)\1[ \t]*\n(.*?)\n[ \t]*\2[ \t]*\n?\s*\)", re.S)
 _SHORT_MESSAGE_FLAGS = re.compile(r"-[a-zA-Z]*m")
 _SPEC_APPROVE = re.compile(r"spec\s+approve\b")
-_SPEC_APPROVE_KIND = re.compile(r"spec\s+approve\s+(contract|coverage|no-ux|logic-review)\b")
+_SPEC_APPROVE_KIND = re.compile(r"spec\s+approve\s+(contract|coverage|no-ux|logic-review|no-analyzers)\b")
 _SPEC_OPTION = re.compile(r"--spec\s+(\S+)")
 _SPEC_APPROVE_TEXTS = {
     "contract": "this records your approval of the contract of {name}: {count} items. Declining records nothing.",
@@ -82,6 +82,10 @@ _SPEC_APPROVE_TEXTS = {
     "logic-review": (
         "this records that you decided the findings that are open after round 2 of the logic review "
         "of {name}. Declining records nothing."
+    ),
+    "no-analyzers": (
+        "this records that the plan check of {name} skips the analyzer check for this cycle. "
+        "Declining records nothing."
     ),
 }
 _SPEC_APPROVE_GENERIC = "this records an approval of the spec stage. Declining records nothing."
@@ -864,13 +868,13 @@ def _post_tool_use(command: str, cwd: str, root: str, session_id: str | None) ->
     targets, unknown, _ = _resolved_targets(command, cwd)
     guards, label = _config_targets(command, targets, unknown, cwd, root)
     session = session_id or "no-session"
-    if (not guards and label is None) or has_grant(session):
+    if not guards and label is None:
         return
     os.makedirs(STATE_DIR, exist_ok=True)
     cleanup()
     mark_root = marker_root(cwd)
-    approve_guards(session, mark_root, root, guards)
-    if label is not None:
+    approve_guards(session, mark_root, root, ungranted_guards(session, root, guards))
+    if label is not None and not has_grant(session):
         with open(marker_path(session, mark_root), "w") as fh:
             fh.write(root + "\n")
 

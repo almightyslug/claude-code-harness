@@ -3,6 +3,17 @@
 Only large work items go here: one paragraph for each, with the decision and
 the next step.
 
+## Two job fields in the profile schema
+
+Found on 2026-11-28 in the Hamn product. Slice 1.4 added two optional fields
+of a component to the product copy of `project-profile.schema.json`:
+`schedule` ("For a component of the kind job: a cron expression of five
+fields, in UTC, at whose minutes the job runs.", string) and `before_start`
+("For a component of the kind job: true when the job runs before the
+services start.", boolean). `edge-questions.py stale` refuses a copy that
+differs from the harness schema, so `schema` removed them from the product
+copy in slice 1.5. Add both fields to the harness schema.
+
 ## Short path for a small change of a guard file
 
 Decided on 2026-11-27. A change of a guard file (hooks, settings, the stage
@@ -69,6 +80,13 @@ zone as their first units; the ledger counts surface, boundary and attack
 class. The reconnaissance agents check and extend the profile. The export of
 the profile to the Threagile format is part of that cycle.
 
+Decided on 2026-11-28. The full audit runs once per release, because a run on
+the whole repository costs too much for each cycle. The first run covers the
+whole repository; each next run covers only the changes since the last audited
+release. The cycle decides what a release is in a project, where the report
+goes and how its findings get to work. It is a separate cycle after the cycle
+of the coding practices.
+
 ## Parallel execution of independent plan tasks
 
 Decided on 2026-10-18, changed on 2026-11-28. Each plan task has a
@@ -97,3 +115,23 @@ adapted copy in `claude/agents/`: it reads only the vendor documentation, backs
 each value with the page URL, and puts each value that it cannot back under
 `Unverified`. Add rate limits, pagination, webhooks and their signature check,
 error codes, sandbox and SDK version.
+
+## Minor findings
+
+- Statement-position conditional expression hides a loop body (2026-11-28-coding-practices): Line 312 is a conditional expression used as a statement (`selected.update(...) if isinstance(values, list) else None`). Test line 600 uses the same form for os.mkfifo. A normal `if` is clearer. Where: claude/tools/practices-check.py:312; tests/test_practices_check.py:600.
+- Tests that restate a constant and a placeholder (2026-11-28-coding-practices): test_languages_order asserts the literal value of LANGUAGES. test_called_texts_returns_the_command pins a stub that Task 2 replaces. Where: tests/test_practices_check.py:614; tests/test_practices_check.py:807.
+- Non-list extends value ends in an unexpected-error exit (2026-11-28-coding-practices): `for value in [extends] if isinstance(extends, str) else extends` raises TypeError when `extends` is a number or an object. The exit-2 line then reads 'unexpected error: TypeError'. Where: claude/tools/practices-check.py:250.
+- The refusal test repeats the loop body of test_refusals and adds a redundant assertion (2026-11-28-coding-practices): test_no_analyzers_needs_contract repeats the body of the test_refusals table (build_spec_cycle, read the bytes before, approve, assert (4, '', error), assert the bytes are unchanged). A row ('no contract approval', 2, None, 'no-analyzers', 'stage.py: the cycle has no approved contract\n') in test_refusals gives the same coverage. The last assertion, assertNotIn('no-analyzers', ...), cannot fail when the byte comparison above it passes. Plan-mandated: the brief names a separate test with this name. Where: tests/test_spec_approve.py:143.
+- Skip line is offered when the exit-1 output holds only unreadable lines (2026-11-28-coding-practices): When the script exits 1, analyzerDefects returns skippable true for every exit-1 output. checkPlan then prints the skip line when `found.defects.length > 0`. Those defects can be only `practices-check: unexpected output: <line>` entries. The brief prints the skip line only when the missing-item rule gives at least one defect. With the current code, an exit 1 that prints only lines in an unknown form still gets the line that invites the owner to decline the check. Where: claude/tools/plan-check.mjs:204; claude/tools/plan-check.mjs:255.
+- Exit 0 with stdout lines passes (2026-11-28-coding-practices): `if (done.status === 0) return { defects: [], skippable: false };` ignores stdout. Exit 0 with stdout lines counts as a pass. The brief says: "The check never passes on an output that it cannot read." The real script prints nothing when it exits 0, so only a changed or replaced script reaches this path. Where: claude/tools/plan-check.mjs:202.
+- The test for an unknown output line does not assert the exit status (2026-11-28-coding-practices): The test "check fails on a practices-check line that matches no form" checks only the stdout line. It does not assert `res.status === 1`, although its title says that the check fails. Where: tests/plan-check.test.mjs:555.
+- git rev-parse runs on every phase_action call (2026-11-28-coding-practices): The git top-level lookup and practices_sentence run for every phase, including decision, ruling, checks and complete, which do not use the sentence. A failure of git in these phases now raises a Refusal. Where: claude/tools/task_driver.py:198.
+- Over-long RISKY_NOTE source line (2026-11-28-coding-practices): The line with 'for limits, queues and timeouts; CLIENT-SIDE.md ... ATTACK-CLASSES.md whose title' is much longer than its neighbours. The brief mandates the text, not the line break. Where: claude/tools/task_driver.py:159.
+- A tracked binary or large script as the first word of the Checks command stops the plan check with a wrong instruction (2026-11-28-coding-practices): A tracked file that is the first word of a simple command must pass the configuration file rules. A tracked binary gives exit 2 'cannot read: the file is not UTF-8 text; check the file permissions', and a tracked script over 1 MB gives 'the file is larger than 1 MB'. The same wrong permissions advice also applies to a configuration file that is not UTF-8. Part of this is plan-mandated: the plan says that a called file passes the configuration rules. Where: claude/tools/practices-check.py:150-152; claude/tools/practices-check.py:229-236.
+- Analyzer ids in backticks are not read (2026-11-28-coding-practices): The values of the Analyzers: line are split at commas and trimmed. Backticks are not removed. A plan writer who writes ids in backticks, as plans write paths in the Modify lines next to it, gets 'does not name the missing item <id>' for every id that the line does name. Where: claude/tools/plan-check.mjs:89-91.
+- tsconfig extends a package subpath: resolved more narrowly than tsc does (2026-11-28-coding-practices): For extends values that do not end in .json, the code reads only node_modules/<value>/tsconfig.json. For 'pkg/sub', tsc also tries node_modules/pkg/sub.json, and for a bare package it reads the tsconfig or exports field of package.json. When node_modules exists, these forms give 'extends <value>: the file does not exist' and a missing typescript-tsconfig-strict item. Plan-mandated: the plan gives this rule. Where: claude/tools/practices-check.py:337.
+- Subprocess calls without a timeout break the practice rule that the branch adds (2026-11-28-coding-practices): spawnSync of git and of practices-check.py, and subprocess.run of git ls-files, have no timeout. The branch adds the rule 'Every external call has a timeout' (common.md), and python.md shows timeout=30. _paths.main_repo_root already uses timeout=5. Where: claude/tools/plan-check.mjs:335.
+- Subprocess calls without a timeout break the practice rule that the branch adds (2026-11-28-coding-practices): spawnSync of git and of practices-check.py, and subprocess.run of git ls-files, have no timeout. The branch adds the rule 'Every external call has a timeout' (common.md), and python.md shows timeout=30. _paths.main_repo_root already uses timeout=5. Where: claude/tools/plan-check.mjs:149; claude/tools/plan-check.mjs:214; claude/tools/practices-check.py:474.
+- Analyzer exception without a reason (2026-11-28-coding-practices): '# type: ignore[return-value]' names the code but gives no reason. The ignore exists only because _parsed is typed dict[..., object]. Typing the cache as dict[tuple[str, str], dict | None] removes the need for it. Where: claude/tools/practices-check.py:243.
+- Implementer step order puts the practice reading after the code step (2026-11-28-coding-practices): Step 2 says to write the failing test and then the code. Step 3 then says 'Before the first code, read the practice files'. In a numbered sequence, this tells the agent to read the files after it has written the code. Where: claude/agents/implementer.md:18-19.
+- Plan Task 2 rule still says empty text when the script is absent (2026-11-28-coding-practices): The fix deviates from the plan sentence 'its text is scripts.<name> (empty when absent)'. No test pins the old reading. With empty text no analyzer is found either way, so the only observable difference is the called-file tail, and the new reading is the correct one for the symptom. The plan file is untracked scratch, so only its wording is stale. Where: docs/superpowers/plans/2026-11-28-coding-practices.md:188.

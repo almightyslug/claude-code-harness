@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=project-profile.schema.json
 schema: 2
-verified_at: "b9215e9"
+verified_at: "8343cd9"
 name: harness
 description: Rules, hooks and scripts that run the development cycle of Claude Code on the machine of the developer.
 languages: [en]
@@ -23,7 +23,7 @@ components:
   skill-context:     { kind: job, zone: machine, description: The hook that names the stage rules files when a pipeline skill starts. }
   status-line:       { kind: job, zone: machine, description: "statusline-command.sh, the line that Claude Code shows under the prompt." }
   tools:             { kind: job, zone: machine, description: "Scripts: report.py, task-done.sh, jev-check.mjs, public-scan.py, plan-check.mjs. plan-check.mjs checks the format of a plan and prints the longest chain of dependent tasks." }
-  push-scan:         { kind: job, zone: machine, description: ".githooks/pre-push: before git sends commits, it scans them for keys and personal text and refuses the push on a hit." }
+  push-scan:         { kind: job, zone: machine, description: ".githooks/pre-push: before git sends commits, it scans them for keys and personal text and refuses the push on a hit. .githooks/commit-msg: it refuses a commit whose subject does not start with a Conventional Commits type." }
   profile-check:     { kind: job, zone: machine, description: edge-questions.py and profile_check.py. They check the profile and select the edge-case questions. }
   cycle-stats:       { kind: job, zone: machine, description: "The script that sums the tokens, the active hours and the chain metrics of a cycle: peak context per stage, sub-agent dispatches, returned reports, owner questions on blocked tasks, dispatch prompts that match the issued prompt, the sub-agent outcome shares per agent and model, and the latest real drop of the golden set. It takes the start of the final review stage from the stage state." }
   install:           { kind: job, zone: machine, description: install.sh and export.sh of this repository. }
@@ -44,6 +44,7 @@ components:
   golden-work:    { kind: datastore, zone: machine, transactional: false, description: "Temporary work folders of the items: the review files and the work tree of an implementer item." }
   golden-session: { kind: llm, zone: machine, description: "A claude -p session that dispatches one harness agent on one golden item." }
   launchd:        { kind: external, zone: machine, description: "macOS launchd: it starts golden.py on Saturday." }
+  practices-check: { kind: job, zone: machine, description: "practices-check.py: it finds the languages of a project repository (Python, TypeScript and JavaScript, Rust, shell), checks that the repository configures the analyzers of each language with the required rules and that the check command of the plan runs them, and prints each missing item. plan-check.mjs runs it and refuses a plan whose first task does not add the missing analyzers." }
 
 flows:
   hook-events:        { from: claude-code, to: hooks, writes: [harness-state, repo-files] }
@@ -56,7 +57,7 @@ flows:
   run-profile-check:  { from: developer, to: profile-check, writes: [repo-files] }
   run-cycle-stats:    { from: developer, to: cycle-stats, writes: [harness-state] }
   run-install:        { from: developer, to: install, writes: [home-config] }
-  run-push-scan:      { from: developer, to: push-scan, description: A git push of the developer starts the hook. }
+  run-push-scan:      { from: developer, to: push-scan, description: A git push or a git commit of the developer starts the hooks. }
   run-context-budget: { from: developer, to: context-budget }
   run-stage:          { from: developer, to: stage-runner, writes: [harness-state, repo-files] }
   stage-call:         { from: stage-runner, to: stage-session }
@@ -69,3 +70,4 @@ flows:
   run-golden:      { from: developer, to: golden, writes: [harness-state, golden-items, golden-work] }
   golden-call:     { from: golden, to: golden-session, carries: [golden-tasks] }
   golden-notice:   { from: golden, to: developer, description: "A desktop notification of a real drop." }
+  run-practices-check: { from: developer, to: practices-check, description: "The plan stage session or the developer runs it on a project repository. It reads the files of the repository and writes nothing." }

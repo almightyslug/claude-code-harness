@@ -159,11 +159,11 @@ The status line then shows the reasoning effort (effort high) and, as its last
 segment, the stage of the newest cycle of the repository with its step, for
 example spec 4/8 contract approval or execution 3/12.
 
-`--link <dir>` makes `<dir>` use the harness copy: it creates 17 symlinks
+`--link <dir>` makes `<dir>` use the harness copy: it creates 18 symlinks
 (`CLAUDE.md`, `RTK.md`, `RULES.md`, `STYLE.md`, `WORKFLOW.md`, `workflow`,
 `settings.json`, `statusline-command.sh`, `skills-lock.json`, `hooks`, `tools`,
-`skills`, `agents`, `.agents`, `harness`, `gates`, `plugins`). Account files and runtime
-state in `<dir>` stay untouched. A real file or folder with the name of a linked
+`skills`, `agents`, `.agents`, `harness`, `gates`, `plugins`, `practices`).
+Account files and runtime state in `<dir>` stay untouched. A real file or folder with the name of a linked
 entry is saved first to `~/.claude/backups/pre-restore-<time>-link.tar.gz`.
 `HARNESS_SKIP_DEPS=1` skips the `rtk` install and the dependency checks.
 
