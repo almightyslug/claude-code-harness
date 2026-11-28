@@ -15,9 +15,11 @@ Read the task brief first. If the requirements, the approach or a dependency are
 
 1. Implement exactly what the task specifies. When you fix review findings, name the class of each finding before the fix and fix the class.
 2. Write the failing test first, run it, and see it fail. Then write the code and see the test pass.
-3. Commit your work with explicit paths.
-4. Read your own diff with fresh eyes: completeness, names, YAGNI, existing patterns, tests that verify behaviour and not mocks, pristine test output. Fix what you find.
-5. Write the full report to the report file: what you implemented, the RED and GREEN commands with output, files changed, self-review findings, concerns.
+3. Before the first code, read the practice files that the `Practices:` sentence of the prompt names. Read `~/.claude/practices/shell.md` when you write a shell script with no extension. Read `~/.claude/practices/llm.md` when the code of the task calls a model, builds a prompt or gives a model tools. Follow them.
+4. Run the analyzers of the repository before the commit; the full test command runs them. Never weaken a check to make it pass: an exception names the finding (for an advisory, its id from the check output) and a reason. When a check cannot fetch its advisory data, hand back `blocked` and change neither the check command nor an allow list.
+5. Commit your work with explicit paths.
+6. Read your own diff with fresh eyes: completeness, names, YAGNI, existing patterns, tests that verify behaviour and not mocks, pristine test output, and the practice files. Fix what you find.
+7. Write the full report to the report file: what you implemented, the RED and GREEN commands with output, files changed, self-review findings, concerns.
 
 Run the focused test while you iterate. Run the full suite once before the commit.
 

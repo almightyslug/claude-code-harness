@@ -110,6 +110,26 @@ class AgentFilesTest(unittest.TestCase):
             read_agent("task-reviewer")[1],
         )
 
+    def test_implementer_reads_practices(self):
+        body = read_agent("implementer")[1]
+        for needle in (
+            "Practices:",
+            "~/.claude/practices/shell.md",
+            "~/.claude/practices/llm.md",
+            "hand back `blocked` and change neither the check command nor an allow list",
+        ):
+            self.assertIn(needle, body)
+
+    def test_reviewers_read_practices(self):
+        task = read_agent("task-reviewer")[1]
+        branch = read_agent("branch-reviewer")[1]
+        for needle in ("Practices:", "llm.md"):
+            self.assertIn(needle, task)
+        for needle in ("~/.claude/practices/common.md", "llm.md", "shebang"):
+            self.assertIn(needle, branch)
+        for body in (task, branch):
+            self.assertIn("a finding of kind `security` when the rule is a security rule", body)
+
     def test_security_context_sources_exist(self):
         common = (REPO / "claude" / "workflow" / "common.md").read_text(encoding="utf-8")
         sectioned = ("AI-AND-LLM.md", "SUPPLY-CHAIN-AND-RELEASE.md", "DATA-ISOLATION-AND-LIFECYCLE.md",
