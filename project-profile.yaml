@@ -44,6 +44,7 @@ components:
   golden-work:    { kind: datastore, zone: machine, transactional: false, description: "Temporary work folders of the items: the review files and the work tree of an implementer item." }
   golden-session: { kind: llm, zone: machine, description: "A claude -p session that dispatches one harness agent on one golden item." }
   launchd:        { kind: external, zone: machine, description: "macOS launchd: it starts golden.py on Saturday." }
+  practices-check: { kind: job, zone: machine, description: "practices-check.py: it finds the languages of a project repository (Python, TypeScript and JavaScript, Rust, shell), checks that the repository configures the analyzers of each language with the required rules and that the check command of the plan runs them, and prints each missing item. plan-check.mjs runs it and refuses a plan whose first task does not add the missing analyzers." }
 
 flows:
   hook-events:        { from: claude-code, to: hooks, writes: [harness-state, repo-files] }
@@ -69,3 +70,4 @@ flows:
   run-golden:      { from: developer, to: golden, writes: [harness-state, golden-items, golden-work] }
   golden-call:     { from: golden, to: golden-session, carries: [golden-tasks] }
   golden-notice:   { from: golden, to: developer, description: "A desktop notification of a real drop." }
+  run-practices-check: { from: developer, to: practices-check, description: "The plan stage session or the developer runs it on a project repository. It reads the files of the repository and writes nothing." }
