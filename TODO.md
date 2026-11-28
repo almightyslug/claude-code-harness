@@ -16,7 +16,10 @@ start.", boolean). The product code reads its copy as a contract, so 4 Rust
 tests of the manifest fail without them. `edge-questions.py` compares the
 copy byte by byte with the harness schema (`_copy_defect`), and `schema`
 overwrites the copy, so each spec stage removes the two fields again; the
-execution stage of Hamn slice 1.5 had to restore them by hand. Class: the
+execution stage of Hamn slice 1.5 had to restore them by hand. On
+2026-11-28 both fields were added to the harness schema (commit 43a6fe7),
+so the Hamn copy is equal again; the next field of a project brings the
+problem back. Class: the
 harness treats the project copy of the schema as a mirror, while the project
 uses it as its own contract. Candidates: (1) the copy may be a superset: the
 copy check accepts a copy that keeps every definition of the harness schema
