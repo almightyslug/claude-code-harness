@@ -4,6 +4,8 @@
 
 **Model:** sonnet
 
+**Depends on:** none
+
 **Files:**
 - Modify: `~/.claude/settings.json`
 

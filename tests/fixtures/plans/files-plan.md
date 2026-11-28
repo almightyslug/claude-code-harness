@@ -6,12 +6,16 @@
 
 **Model:** sonnet
 
+**Depends on:** none
+
 **Files:**
 - Modify: `docs/other.md`
 
 ### Task 2: Add the module
 
 **Model:** sonnet
+
+**Depends on:** none
 
 **Files:**
 - Create: `src/a.py:10-20`
@@ -23,6 +27,8 @@
 ### Task 3: Edit the live hook
 
 **Model:** sonnet
+
+**Depends on:** none
 
 **Files:**
 - Modify: `~/.claude/hooks/x.py`

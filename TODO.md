@@ -11,14 +11,34 @@ full local test command passes, an independent reviewer approves the diff,
 and the owner approves the full diff in a prompt. `short-path.py` is itself a
 guard file, so this change takes one full cycle.
 
-## Gaps that an outside review of the guards found
+## Cycle: gaps that an outside review of the guards found
 
-Found on 2026-11-27. `claude/hooks/bash_guard.py` takes the target of `cp` and
-`install` as a folder also when it is a file: with the focus `src/a.txt`, the
-command `cp other/x.txt src/a.txt` is denied with the wrong path
-`src/a.txt/x.txt`. The deny is false and opens nothing. The focus guard does
-not see writes through `git apply`, `patch -p1 < p.diff`,
-`git checkout main -- other/x.txt` and `git mv`.
+Found on 2026-11-27; one full cycle, because each change is a guard file.
+
+1. `claude/hooks/bash_guard.py` takes the target of `cp` and `install` as a
+   folder also when it is a file: with the focus `src/a.txt`, the command
+   `cp other/x.txt src/a.txt` is denied with the wrong path `src/a.txt/x.txt`.
+   The deny is false and opens nothing.
+2. The focus guard does not see writes through `git mv` and
+   `git checkout <ref> -- <path>`; check their target paths like any write.
+   `git apply` and `patch` take their paths from the diff file; while a focus
+   is active, ask the owner.
+3. A deletion that does not look like `rm` passes: `rsync --delete`,
+   `git branch -D`, `eval "rm -rf ..."` and a command name from a variable
+   (`X=rm; $X -rf`). Treat the explicit commands as dangerous commands, and
+   `eval` and a command name from a variable as an unknown command. Code inside
+   an interpreter (`shutil.rmtree` in `python3 -c`) stays open; see the sandbox
+   item.
+
+## Research: the sandbox of Claude Code under the hooks
+
+The built-in Bash sandbox (Seatbelt on macOS) closes writes and deletions
+outside the working folder for every child process, which the hooks cannot.
+It is a layer under the hooks: the Edit and Write tools run outside it, and it
+allows everything inside the working folder. `stage.py`, the task driver and
+`claude -p` write to `~/.claude`, which the sandbox always denies. Start with
+one trial session with `--settings '{"sandbox":{"enabled":true}}'` and list
+what breaks.
 
 ## One real product cycle as an example
 
@@ -51,13 +71,16 @@ the profile to the Threagile format is part of that cycle.
 
 ## Parallel execution of independent plan tasks
 
-Decided on 2026-10-18. `plan-check.mjs` splits a plan into waves of tasks that
-share no file and use no output of an unfinished task. The orchestrator runs a
-wave in separate git worktrees, at most N tasks at once, where N follows the
-remaining 5-hour and weekly limits. Each task keeps its own review. Merges into
-the plan branch go in task order; a merge conflict sends the task back to
-sequential execution. Limit in this repository: tasks edit the shared live
-`~/.claude`.
+Decided on 2026-10-18, changed on 2026-11-28. Each plan task has a
+`Depends on:` line, and `plan-check.mjs check` adds an edge between two
+tasks that share a file. A task starts when all the tasks that it depends
+on are done, so independent tasks run at the same time in separate git
+worktrees. Each task keeps its own review, and one final review reads the
+whole branch. Merges into the plan branch go in task order; a merge
+conflict sends the task back to sequential execution. Limit in this
+repository: tasks edit the shared live `~/.claude`. A later cycle decides
+on the scheduler from the `Graph:` line of the plan check on the plan of
+the fourth cycle.
 
 ## A queue of cycles for overnight work
 
