@@ -301,7 +301,7 @@ def differing_paths(change_diff: str, reverse_diff: str) -> list[str]:
 
 
 def _patch_id(root: Path, diff: str) -> str:
-    out = _git(root, "patch-id", "--stable", stdin=diff).split()
+    out = _git(root, "patch-id", "--verbatim", stdin=diff).split()
     return out[0] if out else ""
 
 
@@ -326,12 +326,21 @@ def revert_state(root: Path, env: dict[str, str]) -> Revert | None:
     return Revert(short, plain, differing_paths(change, reverses[0]))
 
 
+def _has_local_attributes(root: Path) -> bool:
+    path = root / _git(root, "rev-parse", "--git-path", "info/attributes").strip()
+    return path.is_file() and bool(path.read_text(encoding="utf-8", errors="replace").strip())
+
+
 def generated_paths(root: Path, paths: list[str], attribute: str) -> set[str]:
-    """Return the paths that the .gitattributes of HEAD marks with the attribute."""
-    if not paths:
+    """Return the paths that the .gitattributes of HEAD marks with the attribute; none while info/attributes has text."""
+    if not paths or _has_local_attributes(root):
         return set()
     stdin = "".join(f"{path}\0" for path in paths)
-    fields = _git(root, "check-attr", "--source=HEAD", "-z", "--stdin", attribute, stdin=stdin).split("\0")
+    # check-attr also reads info/attributes, core.attributesFile and the system file; only HEAD may count.
+    fields = _git(
+        root, "-c", "core.attributesFile=/dev/null", "check-attr", "--source=HEAD", "-z", "--stdin", attribute,
+        env={**os.environ, "GIT_ATTR_NOSYSTEM": "1"}, stdin=stdin,
+    ).split("\0")
     return {fields[i] for i in range(0, len(fields) - 2, 3) if fields[i + 2] in ("set", "true")}
 
 

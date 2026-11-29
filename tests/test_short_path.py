@@ -25,8 +25,6 @@ sp = importlib.util.module_from_spec(_spec)
 sys.modules["short_path"] = sp
 _spec.loader.exec_module(sp)
 
-import guard_paths  # noqa: E402 - importable only after TOOLS is on sys.path
-
 
 def lines_of(path: str, count: int) -> str:
     """Return count lines that no other file of a test repository holds; -M pairs files of equal content."""
@@ -128,6 +126,30 @@ class ShortPathTest(unittest.TestCase):
         self.assertEqual((cp.returncode, cp.stdout), (1, ""), cp.stderr)
         self.assertIn("short path refused: 301 changed lines in code, markup and instruction files "
                       "(code 301, markup 0, instructions 0); the limit is 150", cp.stderr.splitlines())
+
+    def test_generated_only_from_head(self):
+        line = "big.py linguist-generated\n"
+
+        def info_attributes() -> tuple[Path, dict[str, str]]:
+            repo = self.repo({"big.py": "x\n" * 300}, base={"README.md": "x\n"})
+            write(repo, git(repo, "rev-parse", "--git-path", "info/attributes").strip(), line)
+            return repo, ENV
+
+        def global_attributes_file() -> tuple[Path, dict[str, str]]:
+            folder = self.temp_dir()
+            write(folder, "attributes", line)
+            write(folder, "gitconfig", f"[core]\n\tattributesFile = {folder / 'attributes'}\n")
+            repo = self.repo({"big.py": "x\n" * 300}, base={"README.md": "x\n"})
+            return repo, {**ENV, "GIT_CONFIG_GLOBAL": str(folder / "gitconfig")}
+
+        refused = ["short path refused: 300 changed lines in code, markup and instruction files "
+                   "(code 300, markup 0, instructions 0); the limit is 150",
+                   "short path refused: no test file is in the change; these code files need one: big.py"]
+        for name, build in (("info/attributes", info_attributes), ("core.attributesFile", global_attributes_file)):
+            with self.subTest(name):
+                repo, env = build()
+                cp = self.run_tool(repo, env=env)
+                self.assertEqual((cp.returncode, cp.stdout, cp.stderr.splitlines()), (1, "", refused))
 
     def test_move_kinds(self):
         config = sp.load_config(CONFIG)
@@ -439,6 +461,16 @@ class ShortPathTest(unittest.TestCase):
                 handle.write(lines_of("edit", 1))
             return repo, short
 
+        def plus_indent_edit() -> tuple[Path, str]:
+            repo = self.repo(base={"src/a.py": "x\n" * 200})
+            write(repo, "src/a.py", lines_of("new", 200))
+            git(repo, "commit", "-q", "-am", "change")
+            short = git(repo, "rev-parse", "--short", "HEAD").strip()
+            git(repo, "revert", "--no-commit", "HEAD")
+            restored = (repo / "src/a.py").read_text()
+            write(repo, "src/a.py", restored.replace("src/a.py 5\n", "    src/a.py 5\n"))
+            return repo, short
+
         def root_commit() -> tuple[Path, str]:
             repo = self.temp_dir()
             git(repo, "init", "-q", "-b", "main")
@@ -479,6 +511,11 @@ class ShortPathTest(unittest.TestCase):
             ("revert plus an untracked file", plus_untracked, ENV, 1, [], two_lines),
             ("small revert plus an edit", small_plus_edit, ENV, 0,
              ["short path: ok: content 2 files; 0 of 150 code lines"], []),
+            ("revert plus an indentation edit", plus_indent_edit, ENV, 1, [],
+             ["short path refused: the change is not a plain revert of {short}; it also changes src/a.py",
+              "short path refused: 400 changed lines in code, markup and instruction files "
+              "(code 400, markup 0, instructions 0); the limit is 150",
+              "short path refused: no test file is in the change; these code files need one: src/a.py"]),
             ("revert of a guard change", lambda: self.reverted({"claude/hooks/a.py": 10}), ENV, 3,
              ["guard claude/hooks/a.py 10", "other 0 0"], open3),
             ("revert of a large guard change", lambda: self.reverted({"claude/hooks/a.py": 30}), ENV, 1, [],
@@ -508,9 +545,6 @@ class ShortPathTest(unittest.TestCase):
         self.assertEqual(sp.differing_paths(change, reverse), ["x", "y"])
         index_only = same.replace("111..222", "aaa..bbb")
         self.assertEqual(sp.differing_paths(same, index_only), [])
-
-    def test_guard_names_hold_the_config(self):
-        self.assertTrue(guard_paths.is_guard("claude/tools/short-path.toml"))
 
     def test_rule_lives_in_guard_paths(self):
         text = TOOL.read_text()

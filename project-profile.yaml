@@ -52,6 +52,7 @@ flows:
   status-refresh:     { from: claude-code, to: status-line }
   status-text:        { from: status-line, to: developer, description: The text of the status line. }
   run-tools:          { from: developer, to: tools, writes: [harness-state, repo-files] }
+  hooks-run-tools:    { from: hooks, to: tools, description: "bash_guard.py runs short-path.py and text-lint.mjs as a subprocess. They read the git state and the files of the project repository." }
   tools-github:       { from: tools, to: github, auth: token }
   tools-jev:          { from: tools, to: jev, auth: token, carries: [api-keys] }
   run-profile-check:  { from: developer, to: profile-check, writes: [repo-files] }
