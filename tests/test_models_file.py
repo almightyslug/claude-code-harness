@@ -24,7 +24,7 @@ ROLES = {
     "re-reviewer": ("re-reviewer", "sonnet"),
     "spec-logic-reviewer": ("spec-logic-reviewer", "opus"),
     "spec-ux-reviewer": ("spec-ux-reviewer", "opus"),
-    "plan-sandbox-reviewer": ("plan-sandbox-reviewer", "opus"),
+    "plan-reviewer": ("plan-reviewer", "opus"),
     "branch-reviewer": ("branch-reviewer", "opus"),
     "implementer-fallback": ("implementer", "opus"),
     "task-reviewer-fallback": ("task-reviewer", "opus"),

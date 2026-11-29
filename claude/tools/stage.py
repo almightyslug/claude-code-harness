@@ -483,7 +483,7 @@ PROMPT_HEAD = (
 PROMPT_SCOPE = {
     "plan": (
         "Run the plan stage of plan.md: write the plan to {plan}, then run the plan check, "
-        "the plan sandbox review and its fix rounds. "
+        "the plan review and its fix rounds. "
     ),
     "execution": (
         "Run the execution stage: run python3 ~/.claude/tools/stage.py task next --plan {plan}, "

@@ -105,7 +105,7 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual(defects(["src/b.py:4"]), [])
         self.assertTrue(defects("src/b.py:4"))
         self.assertTrue(defects(["src/b.py"]))
-        self.assertTrue(defects(["src/b.py:4"], "plan", "plan-sandbox-reviewer"))
+        self.assertTrue(defects(["src/b.py:4"], "plan", "plan-reviewer"))
 
     def test_two_open_findings_of_one_class_merge(self):
         report = reviewer(findings=[finding(id="F1", **{"class": "x-y"}),
@@ -185,7 +185,7 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual(defects("quality", "src/a.py:3"), [])
         self.assertEqual(defects("spec", "spec section 5"), [])
         for kind in ("spec", "quality", "security"):
-            self.assertEqual(defects(kind, "Task 3", "plan", "plan-sandbox-reviewer"), [], kind)
+            self.assertEqual(defects(kind, "Task 3", "plan", "plan-reviewer"), [], kind)
 
     def test_scope_must_match_agent(self):
         self.assertTrue(check(reviewer(scope="plan"), "task-reviewer"))

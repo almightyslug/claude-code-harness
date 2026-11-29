@@ -28,10 +28,10 @@ A repo's own CLAUDE.md wins on conflict.
    names the command that lists the exceptions in `CLAUDE.md` or `AGENTS.md`.
 3. Plan check: run `node ~/.claude/tools/plan-check.mjs check <plan>` first.
    Fix every reported defect and read every `No test:` reason. When the check
-   exits 0, dispatch `subagent_type: plan-sandbox-reviewer` on Opus 5.5 (opus)
-   before Task 1. It builds the plan. Save its JSON report and run
+   exits 0, dispatch `subagent_type: plan-reviewer` on Opus 5.5 (opus)
+   before Task 1. It reads the plan against the spec. Save its JSON report and run
    `report.py route` with `--round 0` and without `--task` (see "Reports and
    checks" in `~/.claude/workflow/common.md`). Amend the plan from `plan-fix-round.md`; a second round, at most,
    follows the same steps with `--round 1` and `--round 2` for the re-reviews;
-   its dispatch prompt names `plan-fix-round.md`, and the reviewer builds only
+   its dispatch prompt names `plan-fix-round.md`, and the reviewer reads only
    the amended tasks and the tasks that share a file with them.

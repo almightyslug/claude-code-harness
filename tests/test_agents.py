@@ -79,13 +79,12 @@ class AgentFilesTest(unittest.TestCase):
         for name in ("task-reviewer", "re-reviewer", "branch-reviewer"):
             self.assertNotIn("report file", read_agent(name)[1], name)
 
-    def test_sandbox_rules_match_its_steps(self):
-        body = read_agent("plan-sandbox-reviewer")[1]
-        for text in ("never network", "planner agent", "<plan-basename>-review-N.md"):
+    def test_plan_reviewer_reads_only(self):
+        fields, body = read_agent("plan-reviewer")
+        self.assertEqual(fields["tools"], "Read, Glob, Grep")
+        for text in ("worktree", "code blocks", "plan-review-<N>.md"):
             self.assertNotIn(text, body)
-        for text in (".superpowers/sdd/<plan-basename>/plan-review-<N>.md", "plan-fix-round.md",
-                     "Build only the tasks that this file names"):
-            self.assertIn(text, body)
+        self.assertIn("plan-fix-round.md", body)
 
     def test_implementer_test_evidence_line(self):
         self.assertNotIn("Reviewers do not re-run tests", read_agent("implementer")[1])
