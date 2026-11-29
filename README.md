@@ -92,9 +92,13 @@ The harness has three layers:
   or with questions to the owner.
 
 A small change takes the short path: a test first, the change, the full test
-command, then `python3 claude/tools/short-path.py`. The tool refuses the short
-path for more than 5 changed files outside the tests, for a change with no
-test (text files excepted), and for a change to a guard file.
+command, then `python3 claude/tools/short-path.py`. The tool gives each changed
+file one kind from `claude/tools/short-path.toml`: guard, test, generated,
+instructions, markup, content or code. Code, markup and instruction files
+together may change at most 150 lines, and a change of code needs a test file;
+tests, generated files and content have no limit. A change of at most 3 guard
+files and 20 guard lines needs an approve verdict of a reviewer and the
+owner's approval in a prompt. A plain revert of a commit passes at any size.
 
 `claude/tools/cycle-stats.py close` records the tokens, the hours, the peak
 context and the owner questions of each cycle in

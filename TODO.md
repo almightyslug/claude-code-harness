@@ -32,14 +32,6 @@ merge two files too). Next step: a design of candidate 1 in this repository,
 with tests for a copy that adds a field, changes a harness field (refused),
 removes one (refused), and survives a `schema` run.
 
-## Short path for a small change of a guard file
-
-Decided on 2026-11-27. A change of a guard file (hooks, settings, the stage
-tools) skips the full cycle when it changes at most 3 files and 20 lines, the
-full local test command passes, an independent reviewer approves the diff,
-and the owner approves the full diff in a prompt. `short-path.py` is itself a
-guard file, so this change takes one full cycle.
-
 ## Cycle: gaps that an outside review of the guards found
 
 Found on 2026-11-27; one full cycle, because each change is a guard file.

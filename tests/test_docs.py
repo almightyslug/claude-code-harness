@@ -321,6 +321,12 @@ class DocsTest(unittest.TestCase):
         for needle in ("Analyzers: <item id>, ...", "practices-check.py", "`CLAUDE.md` or `AGENTS.md`"):
             self.assertIn(needle, plan)
 
+    def test_short_path_guarded_entry_steps(self):
+        body = joined(text("CLAUDE.md"))
+        for needle in ("Exit 3:", "python3 ~/.claude/tools/short-path.py approve", "reviewer sub-agent",
+                       "the full cycle, or a change of the diff and a new run"):
+            self.assertIn(needle, body)
+
 
 if __name__ == "__main__":
     unittest.main()
