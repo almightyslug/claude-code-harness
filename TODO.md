@@ -50,6 +50,11 @@ Found on 2026-11-27; one full cycle, because each change is a guard file.
    `eval` and a command name from a variable as an unknown command. Code inside
    an interpreter (`shutil.rmtree` in `python3 -c`) stays open; see the sandbox
    item.
+4. A guard file can import a file that is not a guard path: `stage.py` imports
+   `spec_steps.py`, `task_driver.py` imports `_models.py`, `_reports.py` and
+   `_paths.py`. A short-path change of such a module changes the guard without
+   the owner prompt. `GUARD_NAMES` in `claude/tools/guard_paths.py` is a
+   hand-kept list; derive the guard set from the imports of the guard files.
 
 ## Research: the sandbox of Claude Code under the hooks
 
