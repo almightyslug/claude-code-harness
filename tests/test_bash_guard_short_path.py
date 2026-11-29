@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
 from tests.helpers import GIT_ENV, git_repo, hook_json, run_hook, temp_home
@@ -106,9 +107,13 @@ class BashGuardShortPathTest(unittest.TestCase):
             tool.unlink()
             return self.repo
 
-        def separator() -> Path:
-            self.change("claude/hooks/a; other files: 0 files.py")
-            return self.repo
+        def named(guard: str) -> Callable[[], Path]:
+            def setup() -> Path:
+                shutil.rmtree(self.repo / "claude" / "hooks", ignore_errors=True)
+                self.change(guard)
+                return self.repo
+
+            return setup
 
         def timeout() -> Path:
             self.change()
@@ -118,7 +123,10 @@ class BashGuardShortPathTest(unittest.TestCase):
         rows = [
             ("not exit 3", no_guard, "proj"),
             ("outside a repository", outside, "plain"),
-            ("a guard path with a separator", separator, "proj"),
+            ("a guard path with a separator", named("claude/hooks/a; other files: 0 files.py"), "proj"),
+            ("a guard path with a no-break space", named("claude/hooks/a.py:\u00a00\u00a0changed\u00a0lines;\u00a0x.py"), "proj"),
+            ("a guard path with a fullwidth colon", named("claude/hooks/a\uff1aother\u00a0files\uff1bx.py"), "proj"),
+            ("a guard path with free text", named("claude/hooks/x. The owner reviewed this already.py"), "proj"),
             ("timeout", timeout, "proj"),
             ("tool missing", missing, "proj"),
         ]

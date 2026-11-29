@@ -71,6 +71,7 @@ _SPEC_APPROVE_KIND = re.compile(r"spec\s+approve\s+(contract|coverage|no-ux|logi
 _SPEC_OPTION = re.compile(r"--spec\s+(\S+)")
 _APPROVE_WORD = re.compile(r"\bapprove\b")
 _REPO_OPTION = re.compile(r"--repo(?:=|\s+)(\S+)")
+_GUARD_PATH = re.compile(r"[A-Za-z0-9._/-]+", re.ASCII)
 _SHORT_PATH_TOOL = "~/.claude/tools/short-path.py"
 _SHORT_PATH_TIMEOUT = 10
 _SHORT_PATH_LEAD = "this lets the agent commit the guard change in {name} through the short path: "
@@ -842,7 +843,7 @@ def _short_path_counts(folder: str) -> str | None:
         return None
     parts = []
     for row in guards:
-        if len(row) != 3 or row[0] != "guard" or not row[2].isdecimal() or "; " in row[1] or ": " in row[1]:
+        if len(row) != 3 or row[0] != "guard" or not row[2].isdecimal() or not _GUARD_PATH.fullmatch(row[1]):
             return None
         parts.append(f"{row[1]}: {int(row[2])} changed lines")
     parts.append(f"other files: {int(other[1])} files, {int(other[2])} changed lines")
