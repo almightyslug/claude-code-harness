@@ -179,7 +179,7 @@ class ReportRouteTest(unittest.TestCase):
 
     def test_plan_review_round_two_logs_open_after_cap(self) -> None:
         res = self.route(self.report([finding("I1", where="Task 3")], scope="plan"), "--round", "2",
-                         agent_type="plan-sandbox-reviewer")
+                         agent_type="plan-reviewer")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("logged: 1", res.stdout)
         self.assertIn("fix-round: none", res.stdout)
@@ -201,7 +201,7 @@ class ReportRouteTest(unittest.TestCase):
         self.assertTrue(self.fix_file("final-fix-round.md").exists())
         res = self.route(self.report([finding("I1", where="Task 3"), finding("M1", severity="minor", where="Task 3")],
                                  scope="plan"),
-                         agent_type="plan-sandbox-reviewer")
+                         agent_type="plan-reviewer")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertTrue(self.fix_file("plan-fix-round.md").exists())
         self.assertIn("- Source: plan review (minor)\n", self.log.read_text())
@@ -212,7 +212,7 @@ class ReportRouteTest(unittest.TestCase):
         for route, expected in (
             (lambda: self.task_route(self.report([finding("I1")])), "review"),
             (lambda: self.route(self.report([finding("I1", where="Task 3")], scope="plan"),
-                                agent_type="plan-sandbox-reviewer"), "fix"),
+                                agent_type="plan-reviewer"), "fix"),
         ):
             state.write_text(json.dumps({"status": "running", "step": "review"}))
             res = route()
@@ -349,10 +349,10 @@ class ReportRouteTest(unittest.TestCase):
 
     def test_plan_re_review_class_stop(self) -> None:
         self.route(self.report([finding("F1", where="Task 1", **{"class": "a-b"})], scope="plan"),
-                   "--round", "0", agent_type="plan-sandbox-reviewer")
+                   "--round", "0", agent_type="plan-reviewer")
         res = self.route(self.report([finding("F1", where="Task 1", state="not_addressed",
                                               **{"class": "a-b"})], scope="plan"),
-                         "--round", "1", agent_type="plan-sandbox-reviewer")
+                         "--round", "1", agent_type="plan-reviewer")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("class-stop: ", res.stdout)
         self.assertTrue(self.fix_file("plan-fix-round.md").read_text().startswith("# Class stop"))

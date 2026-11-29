@@ -23,7 +23,7 @@ from _paths import main_repo_root, repo_key  # noqa: E402
 GAP_LIMIT_SECONDS = 15 * 60
 REVIEWER_TYPES = {
     "task-reviewer", "re-reviewer", "branch-reviewer",
-    "plan-sandbox-reviewer", "spec-logic-reviewer", "spec-ux-reviewer",
+    "plan-reviewer", "spec-logic-reviewer", "spec-ux-reviewer",
 }
 DISPATCH_TOOLS = ("Agent", "Task")
 HOOK_REFUSAL = "PreToolUse:"

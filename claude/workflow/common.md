@@ -79,7 +79,7 @@ dispatched.
 `stage.py task next` and `stage.py task accept` do the file names, the checks
 and the round count of a plan task.
 
-The plan sandbox review and the final review run `report.py route` without
+The plan review and the final review run `report.py route` without
 `--task` and with `--round <R>`. `<R>` is 0 for the first review and 1 or 2 for
 the re-review after fix round 1 or 2. Their fix-round files are
 `plan-fix-round.md` and `final-fix-round.md`. `route` refuses a re-review that

@@ -78,7 +78,7 @@ The harness has three layers:
      contract. A logic review and, for a change that a user sees, a UX review
      follow.
   2. **Plan.** Each task starts with a failing test. `plan-check.mjs` checks
-     the plan format. A reviewer builds the plan in a separate worktree before
+     the plan format. A reviewer reads the plan against the spec before
      execution starts.
   3. **Execution.** Each task runs in its own session. The driver runs the
      failing test at the base of the task and makes sure that it fails before

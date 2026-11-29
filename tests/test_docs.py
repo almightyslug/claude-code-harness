@@ -131,7 +131,7 @@ class DocsTest(unittest.TestCase):
             "TaskStop",
             "--agent-type",
             "subagent_type: task-reviewer",
-            "subagent_type: plan-sandbox-reviewer",
+            "subagent_type: plan-reviewer",
         ):
             self.assertIn(needle, workflow)
 

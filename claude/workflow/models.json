@@ -67,10 +67,10 @@
       "use": "Spec UX review"
     },
     {
-      "role": "plan-sandbox-reviewer",
-      "agent": "plan-sandbox-reviewer",
+      "role": "plan-reviewer",
+      "agent": "plan-reviewer",
       "model": "opus",
-      "use": "Plan sandbox reviewer"
+      "use": "Plan review"
     },
     {
       "role": "branch-reviewer",

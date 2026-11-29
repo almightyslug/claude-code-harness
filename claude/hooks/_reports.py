@@ -147,7 +147,7 @@ SCHEMA_AGENTS = {
     "task-reviewer": ("reviewer", "task"),
     "re-reviewer": ("reviewer", "re-review"),
     "branch-reviewer": ("reviewer", "branch"),
-    "plan-sandbox-reviewer": ("reviewer", "plan"),
+    "plan-reviewer": ("reviewer", "plan"),
 }
 
 SCHEMA_TEXT = {
