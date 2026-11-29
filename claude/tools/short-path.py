@@ -9,6 +9,10 @@ Exit 2: the repository or the configuration file cannot be read.
 Exit 3: a small change of guard files; the guarded entry is open. Stdout lists each guard file and
 the count of the other files. The change needs the review of the full diff and then
 `short-path.py approve`, which exits 0 while the change still goes through the guarded entry.
+
+A change that is the plain revert of a commit (`git revert --no-commit`, REVERT_HEAD exists) needs no
+code line limit and no test file; the guard limits stay. A change that adds more than the revert
+refuses with the paths that it adds.
 """
 from __future__ import annotations
 
@@ -45,6 +49,8 @@ SUMMARY_ORDER = ("code", "instructions", "markup", "test", "generated", "content
 LINE_KINDS = ("code", "markup", "instructions")
 COUNT_ONLY_KINDS = ("generated", "content")
 LIMITS = ("code_lines", "guard_files", "guard_lines")
+DIFF_OPTIONS = ("--no-ext-diff", "--no-textconv", "--no-color", "--binary", "--src-prefix=a/", "--dst-prefix=b/")
+DIFF_HEADER = "diff --git "
 MIN_GIT = (2, 40)
 GIT_TIMEOUT = 120
 PROGRESS_SECONDS = 3.0
@@ -212,6 +218,15 @@ def classify(paths: tuple[str, ...], lines: int, config: Config, generated: set[
     return Entry(paths=paths, lines=lines, kind=kind, base=base)
 
 
+@dataclass(frozen=True)
+class Revert:
+    """The commit that REVERT_HEAD names; plain tells whether the change is its revert and nothing more."""
+
+    short: str
+    plain: bool
+    extra: list[str]
+
+
 def _git(root: Path, *args: str, env: dict[str, str] | None = None, stdin: str | None = None) -> str:
     try:
         proc = subprocess.run(
@@ -267,6 +282,50 @@ def numstat(root: Path, env: dict[str, str]) -> list[tuple[tuple[str, ...], int]
     return stats
 
 
+def _diff_parts(diff: str) -> dict[str, list[str]]:
+    parts: dict[str, list[str]] = {}
+    current: list[str] = []
+    for line in diff.splitlines():
+        if line.startswith(DIFF_HEADER):
+            current = parts.setdefault(line[len(DIFF_HEADER):], [])
+        elif not line.startswith("index "):
+            current.append(line)
+    return parts
+
+
+def differing_paths(change_diff: str, reverse_diff: str) -> list[str]:
+    """Return the sorted paths whose part differs between the two diffs or exists in one only."""
+    change, reverse = _diff_parts(change_diff), _diff_parts(reverse_diff)
+    headers = [h for h in change.keys() | reverse.keys() if change.get(h) != reverse.get(h)]
+    return sorted(h.rsplit(" b/", 1)[-1] for h in headers)
+
+
+def _patch_id(root: Path, diff: str) -> str:
+    out = _git(root, "patch-id", "--stable", stdin=diff).split()
+    return out[0] if out else ""
+
+
+def revert_state(root: Path, env: dict[str, str]) -> Revert | None:
+    """Describe the revert in progress, or return None when there is none or it names a foreign commit."""
+    head_file = root / _git(root, "rev-parse", "--git-path", "REVERT_HEAD").strip()
+    if not head_file.exists():
+        return None
+    commit = head_file.read_text(encoding="utf-8").strip()
+    try:
+        _git(root, "merge-base", "--is-ancestor", commit, "HEAD")
+    except OSError:
+        return None
+    short = _git(root, "rev-parse", "--short", commit).strip()
+    parents = _git(root, "rev-list", "--parents", "-n", "1", commit).split()[1:]
+    if not parents:
+        parents = [_git(root, "hash-object", "-t", "tree", "--stdin", stdin="").strip()]
+    change = _git(root, "diff", *DIFF_OPTIONS, "HEAD", env=env)
+    reverses = [_git(root, "diff", *DIFF_OPTIONS, commit, parent) for parent in parents]
+    change_id = _patch_id(root, change)
+    plain = bool(change_id) and any(change_id == _patch_id(root, reverse) for reverse in reverses)
+    return Revert(short, plain, differing_paths(change, reverses[0]))
+
+
 def generated_paths(root: Path, paths: list[str], attribute: str) -> set[str]:
     """Return the paths that the .gitattributes of HEAD marks with the attribute."""
     if not paths:
@@ -289,7 +348,7 @@ def _plural(count: int, word: str) -> str:
     return f"{count} {word}" if count == 1 else f"{count} {word}s"
 
 
-def evaluate(entries: list[Entry], config: Config) -> Result:
+def evaluate(entries: list[Entry], config: Config, revert: Revert | None) -> Result:
     """Turn the entries of a change into the answer of the short path."""
     if not entries:
         return Result(1, [], ["short path refused: there is no uncommitted change"])
@@ -304,15 +363,19 @@ def evaluate(entries: list[Entry], config: Config) -> Result:
         )
     lines = {kind: sum(e.lines for e in entries if e.kind == kind) for kind in LINE_KINDS}
     total = sum(lines.values())
-    if total > config.code_lines:
+    plain = revert is not None and revert.plain
+    if total > config.code_lines and not plain:
         reasons.append(
             f"{total} changed lines in code, markup and instruction files (code {lines['code']}, "
             f"markup {lines['markup']}, instructions {lines['instructions']}); the limit is {config.code_lines}"
         )
     need_test = sorted(e.path for e in entries if e.base == "code" and e.lines > 0)
-    if need_test and not any(e.kind == "test" and e.lines > 0 for e in entries):
+    if need_test and not plain and not any(e.kind == "test" and e.lines > 0 for e in entries):
         reasons.append(f"no test file is in the change; these code files need one: {', '.join(need_test)}")
     if reasons:
+        if revert is not None and not plain:
+            reasons.insert(0, f"the change is not a plain revert of {revert.short}; "
+                              f"it also changes {', '.join(revert.extra)}")
         return Result(1, [], [f"short path refused: {reason}" for reason in reasons])
     parts = []
     for kind in SUMMARY_ORDER:
@@ -328,6 +391,8 @@ def evaluate(entries: list[Entry], config: Config) -> Result:
         counted = sum(e.lines for e in others if e.kind != "generated")
         stdout = [f"guard {e.path} {e.lines}" for e in guards] + [f"other {len(others)} {counted}"]
         return Result(3, stdout, [OPEN_GUARDED])
+    if revert is not None and plain:
+        return Result(0, [f"short path: ok, revert of {revert.short}: {', '.join(parts)}"], [])
     return Result(0, [f"short path: ok: {', '.join(parts)}; {total} of {config.code_lines} code lines"], [])
 
 
@@ -342,11 +407,12 @@ def with_progress(work: Callable[[], T], seconds: float, stream: TextIO, files: 
         timer.cancel()
 
 
-def _entries(root: Path, config: Config) -> list[Entry]:
+def _change(root: Path, config: Config) -> tuple[list[Entry], Revert | None]:
     with temp_index(root) as env:
         stats = numstat(root, env)
+        revert = revert_state(root, env)
     generated = generated_paths(root, [path for paths, _ in stats for path in paths], config.attribute)
-    return [classify(paths, lines, config, generated) for paths, lines in stats]
+    return [classify(paths, lines, config, generated) for paths, lines in stats], revert
 
 
 def check(repo: Path) -> Result:
@@ -360,10 +426,10 @@ def check(repo: Path) -> Result:
         except OSError:
             raise OSError("the repository has no commit; commit once, then run short-path.py again") from None
         files = _status_count(root)
-        entries = with_progress(lambda: _entries(root, config), PROGRESS_SECONDS, sys.stderr, files)
+        entries, revert = with_progress(lambda: _change(root, config), PROGRESS_SECONDS, sys.stderr, files)
     except (OSError, ConfigError) as error:
         return Result(2, [], [f"short-path.py: {error}"])
-    return evaluate(entries, config)
+    return evaluate(entries, config, revert)
 
 
 def approval(result: Result) -> Result:

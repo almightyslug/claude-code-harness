@@ -406,6 +406,109 @@ class ShortPathTest(unittest.TestCase):
         time.sleep(0.2)
         self.assertEqual(buf.getvalue(), "")
 
+    def reverted(self, added: dict[str, int], *, base: dict[str, str] | None = None) -> tuple[Path, str]:
+        """Commit the added files (path -> line count) on top of a base, then revert that commit without a commit."""
+        repo = self.repo(base=base)
+        for path, count in added.items():
+            write(repo, path, lines_of(path, count))
+        git(repo, "add", "--", *added)
+        git(repo, "commit", "-q", "-m", "change")
+        short = git(repo, "rev-parse", "--short", "HEAD").strip()
+        git(repo, "revert", "--no-commit", "HEAD")
+        return repo, short
+
+    def test_revert(self):
+        open3 = ["short path: open through the guarded entry; send the full diff to the reviewer sub-agent, "
+                 "then run short-path.py approve for the owner's approval"]
+        big = {"src/big.py": 300, "tests/test_big.py": 20}
+        colour = self.temp_dir() / "gitconfig"
+        colour.write_text("[color]\n\tui = always\n[diff]\n\tmnemonicPrefix = true\n")
+        colour_env = {**ENV, "GIT_CONFIG_GLOBAL": str(colour)}
+
+        def plain() -> tuple[Path, str]:
+            return self.reverted(big)
+
+        def plus_untracked() -> tuple[Path, str]:
+            repo, short = self.reverted(big)
+            write(repo, "notes/x.py", lines_of("notes/x.py", 1))
+            return repo, short
+
+        def small_plus_edit() -> tuple[Path, str]:
+            repo, short = self.reverted({"notes/a.md": 5}, base={"README.md": "x\n" * 3})
+            with (repo / "README.md").open("a") as handle:
+                handle.write(lines_of("edit", 1))
+            return repo, short
+
+        def root_commit() -> tuple[Path, str]:
+            repo = self.temp_dir()
+            git(repo, "init", "-q", "-b", "main")
+            write(repo, "src/a.py", lines_of("src/a.py", 200))
+            git(repo, "add", "--", "src/a.py")
+            git(repo, "commit", "-q", "-m", "root")
+            short = git(repo, "rev-parse", "--short", "HEAD").strip()
+            (repo / "src/a.py").unlink()
+            (repo / git(repo, "rev-parse", "--git-path", "REVERT_HEAD").strip()).write_text(
+                git(repo, "rev-parse", "HEAD"))
+            return repo, short
+
+        def outside_history() -> tuple[Path, str]:
+            repo = self.repo(base={"README.md": "x\n"})
+            for path, count in big.items():
+                write(repo, path, lines_of(path, count))
+            tree_env = {**ENV, "GIT_INDEX_FILE": str(self.temp_dir() / "index")}
+
+            def tree_git(*args: str) -> str:
+                return subprocess.run(["git", *args], cwd=repo, env=tree_env, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            head_tree = git(repo, "rev-parse", "HEAD^{tree}").strip()
+            tree_git("read-tree", "HEAD")
+            tree_git("add", "--", *big)
+            with_files = tree_git("write-tree")
+            parent = git(repo, "commit-tree", with_files, "-p", "HEAD", "-m", "p").strip()
+            outside = git(repo, "commit-tree", head_tree, "-p", parent, "-m", "x").strip()
+            (repo / git(repo, "rev-parse", "--git-path", "REVERT_HEAD").strip()).write_text(outside + "\n")
+            return repo, outside
+
+        two_lines = ["short path refused: the change is not a plain revert of {short}; it also changes notes/x.py",
+                     "short path refused: 301 changed lines in code, markup and instruction files "
+                     "(code 301, markup 0, instructions 0); the limit is 150"]
+        plain_out = ["short path: ok, revert of {short}: code 1 file 300 lines, test 1 file 20 lines"]
+        rows = [
+            ("plain revert", plain, ENV, 0, plain_out, []),
+            ("revert plus an untracked file", plus_untracked, ENV, 1, [], two_lines),
+            ("small revert plus an edit", small_plus_edit, ENV, 0,
+             ["short path: ok: content 2 files; 0 of 150 code lines"], []),
+            ("revert of a guard change", lambda: self.reverted({"claude/hooks/a.py": 10}), ENV, 3,
+             ["guard claude/hooks/a.py 10", "other 0 0"], open3),
+            ("revert of a large guard change", lambda: self.reverted({"claude/hooks/a.py": 30}), ENV, 1, [],
+             ["short path refused: 30 changed lines in guard files; the limit of the guarded entry is 20"]),
+            ("REVERT_HEAD of a root commit", root_commit, ENV, 0,
+             ["short path: ok, revert of {short}: code 1 file 200 lines"], []),
+            ("colour and mnemonic prefixes on", plain, colour_env, 0, plain_out, []),
+            ("colour on, revert plus an untracked file", plus_untracked, colour_env, 1, [], two_lines),
+            ("REVERT_HEAD names a commit outside the history", outside_history, ENV, 1, [],
+             ["short path refused: 300 changed lines in code, markup and instruction files "
+              "(code 300, markup 0, instructions 0); the limit is 150"]),
+        ]
+        for name, build, env, code, out, err in rows:
+            with self.subTest(name):
+                repo, short = build()
+                cp = self.run_tool(repo, env=env)
+                self.assertEqual(
+                    (cp.returncode, cp.stdout.splitlines(), cp.stderr.splitlines()),
+                    (code, [line.format(short=short) for line in out], [line.format(short=short) for line in err]),
+                )
+
+    def test_differing_paths(self):
+        same = "diff --git a/z b/z\nindex 111..222 100644\n--- a/z\n+++ b/z\n@@ -1 +1 @@\n-a\n+b\n"
+        change = (same + "diff --git a/x b/x\nnew file mode 100644\nindex 0..1\n@@ -0,0 +1 @@\n+x\n"
+                  "diff --git a/y b/y\nindex 3..4 100644\n@@ -1 +1 @@\n-p\n+q\n")
+        reverse = same + "diff --git a/y b/y\nindex 3..4 100644\n@@ -1 +1 @@\n-p\n+r\n"
+        self.assertEqual(sp.differing_paths(change, reverse), ["x", "y"])
+        index_only = same.replace("111..222", "aaa..bbb")
+        self.assertEqual(sp.differing_paths(same, index_only), [])
+
     def test_guard_names_hold_the_config(self):
         self.assertTrue(guard_paths.is_guard("claude/tools/short-path.toml"))
 
