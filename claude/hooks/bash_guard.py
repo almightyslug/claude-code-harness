@@ -12,7 +12,7 @@ config_gate.py in a session and project asks, a parallel write of the same file
 while its prompt is open is denied, a guard folder asks on every run, and the
 first write to other agent configuration in a session and project asks. A
 session with a stage grant passes the guard paths. Every ask of one command
-shows in one joined prompt.
+shows in one joined prompt. `short-path.py approve` asks on every run, with the counts of the change.
 PostToolUse marks a released or deferred entry done and writes the approval marks
 that config_gate.py also reads: one per approved guard file, and the session marker
 for other configuration; PostToolUseFailure marks a released or deferred entry failed
@@ -69,6 +69,17 @@ _SHORT_MESSAGE_FLAGS = re.compile(r"-[a-zA-Z]*m")
 _SPEC_APPROVE = re.compile(r"spec\s+approve\b")
 _SPEC_APPROVE_KIND = re.compile(r"spec\s+approve\s+(contract|coverage|no-ux|logic-review|no-analyzers)\b")
 _SPEC_OPTION = re.compile(r"--spec\s+(\S+)")
+_APPROVE_WORD = re.compile(r"\bapprove\b")
+_REPO_OPTION = re.compile(r"--repo(?:=|\s+)(\S+)")
+_SHORT_PATH_TOOL = "~/.claude/tools/short-path.py"
+_SHORT_PATH_TIMEOUT = 10
+_SHORT_PATH_LEAD = "this lets the agent commit the guard change in {name} through the short path: "
+_SHORT_PATH_TAIL = " Declining keeps the change uncommitted."
+_SHORT_PATH_UNREAD = (
+    "?: ? changed lines; other files: ? files, ? changed lines."
+    + _SHORT_PATH_TAIL
+    + " The hook could not read the change. Decline, and ask the agent to run short-path.py again."
+)
 _SPEC_APPROVE_TEXTS = {
     "contract": "this records your approval of the contract of {name}: {count} items. Declining records nothing.",
     "coverage": (
@@ -814,6 +825,40 @@ def _spec_approve_reason(command: str, cwd: str) -> str:
     return _SPEC_APPROVE_TEXTS[kind.group(1)].format(name=name, count=shown)
 
 
+def _short_path_counts(folder: str) -> str | None:
+    """Return the counts text of the guarded change in folder, or None when the tool output is not exit 3 in full."""
+    try:
+        run = subprocess.run(
+            [sys.executable, os.path.expanduser(_SHORT_PATH_TOOL), "--repo", folder],
+            capture_output=True, text=True, timeout=_SHORT_PATH_TIMEOUT,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if run.returncode != 3:
+        return None
+    rows = [line.split(" ") for line in run.stdout.splitlines()]
+    *guards, other = rows if rows else [[]]
+    if not guards or len(other) != 3 or other[0] != "other" or not all(part.isdecimal() for part in other[1:]):
+        return None
+    parts = []
+    for row in guards:
+        if len(row) != 3 or row[0] != "guard" or not row[2].isdecimal() or "; " in row[1] or ": " in row[1]:
+            return None
+        parts.append(f"{row[1]}: {int(row[2])} changed lines")
+    parts.append(f"other files: {int(other[1])} files, {int(other[2])} changed lines")
+    return "; ".join(parts) + "."
+
+
+def _short_path_reason(command: str, cwd: str) -> str:
+    """Return the prompt text for short-path.py approve; an unreadable change shows ? in the counts."""
+    option = _REPO_OPTION.search(command)
+    folder = os.path.join(cwd, os.path.expanduser(option.group(1).strip("'\""))) if option else cwd
+    name = os.path.basename(main_repo_root(folder) or os.path.realpath(folder))
+    counts = _short_path_counts(folder)
+    lead = _SHORT_PATH_LEAD.format(name=name)
+    return lead + (counts + _SHORT_PATH_TAIL if counts else _SHORT_PATH_UNREAD)
+
+
 def _pre_tool_use(command: str, cwd: str, git_root: str | None, root: str, session_id: str | None) -> dict | None:
     targets, unknown, _ = _resolved_targets(command, cwd)
     current = default = None
@@ -842,6 +887,8 @@ def _pre_tool_use(command: str, cwd: str, git_root: str | None, root: str, sessi
         once.append(_grant_reason(command))
     if "stage.py" in command and _SPEC_APPROVE.search(command):
         once.append(_spec_approve_reason(command, cwd))
+    if "short-path.py" in command and _APPROVE_WORD.search(command):
+        once.append(_short_path_reason(command, cwd))
     installer = _installer_reason(command, cwd)
     if installer and not has_grant(session_id or "no-session"):
         once.append(installer)
