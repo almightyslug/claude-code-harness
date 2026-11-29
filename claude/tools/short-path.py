@@ -1,80 +1,361 @@
 #!/usr/bin/env python3
 """Tell whether the uncommitted change of a repository may skip the development cycle.
 
-Exit 0: the short path is open. Exit 1: refused, one reason per stderr line. Exit 2: the repository cannot be read.
+Each changed file gets one kind, and each kind has its own rule. The kinds and the limits
+come from short-path.toml next to this script.
+
+Exit 0: the short path is open. Exit 1: refused, one reason per stderr line.
+Exit 2: the repository or the configuration file cannot be read.
 """
 from __future__ import annotations
 
 import argparse
+import functools
+import os
 import re
+import shutil
 import subprocess
 import sys
-from pathlib import Path, PurePosixPath
+import tempfile
+import threading
+import tomllib
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TextIO, TypeVar
 
 from guard_paths import is_guard
 
-MAX_FILES = 5
-TEXT_SUFFIXES = {".md", ".txt"}
-TEST_DIRS = {"test", "tests", "__tests__", "spec", "fixtures"}
-TEST_NAME = re.compile(r"^test_|_test\.|\.test\.|\.spec\.")
+T = TypeVar("T")
+
+MATCH_ORDER = ("test", "generated", "instructions", "markup", "content")
+STRICTNESS = ("guard", "code", "instructions", "markup", "test", "generated", "content")
+SUMMARY_ORDER = ("code", "instructions", "markup", "test", "generated", "content")
+LINE_KINDS = ("code", "markup", "instructions")
+COUNT_ONLY_KINDS = ("generated", "content")
+LIMITS = ("code_lines", "guard_files", "guard_lines")
+MIN_GIT = (2, 40)
+GIT_TIMEOUT = 120
+PROGRESS_SECONDS = 3.0
+CONFIG_PATH = Path(__file__).with_name("short-path.toml")
 
 
-def changed_paths(repo: Path) -> list[str]:
-    """Return the staged, unstaged and untracked paths of the repository; both sides of a rename."""
-    proc = subprocess.run(
-        ["git", "status", "--porcelain", "-z", "--untracked-files=all"],
-        cwd=repo, capture_output=True, text=True, check=False,
+class ConfigError(Exception):
+    """The configuration file cannot be used; the text names the file and the problem."""
+
+
+@dataclass(frozen=True)
+class Config:
+    """The patterns of each kind, the attribute that marks generated files, and the limits."""
+
+    patterns: dict[str, tuple[str, ...]]
+    attribute: str
+    code_lines: int
+    guard_files: int
+    guard_lines: int
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One changed file, or the old and the new path of a move."""
+
+    paths: tuple[str, ...]
+    lines: int
+    kind: str
+    base: str
+
+    @property
+    def path(self) -> str:
+        """The new path of a move, else the only path."""
+        return self.paths[-1]
+
+
+@dataclass(frozen=True)
+class Result:
+    """The exit code and the output lines of one run."""
+
+    code: int
+    stdout: list[str]
+    stderr: list[str]
+
+
+def _table(value: object, key: str) -> dict[str, object]:
+    if not isinstance(value, dict):
+        raise ValueError(f"{key} must be a table")
+    return value
+
+
+def _require(table: dict[str, object], allowed: tuple[str, ...], prefix: str) -> None:
+    for key in table:
+        if key not in allowed:
+            raise ValueError(f"unknown key {prefix}{key}")
+    for key in allowed:
+        if key not in table:
+            raise ValueError(f"missing key {prefix}{key}")
+
+
+def _limit(value: object, key: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError(f"{key} must be a whole number of 0 or more")
+    return value
+
+
+def _patterns(value: object, key: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not value or not all(isinstance(p, str) and p for p in value):
+        raise ValueError(f"{key} must be a list of patterns")
+    return tuple(value)
+
+
+def _parse_config(text: str) -> Config:
+    if not text.strip():
+        raise ValueError("the file is empty")
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ValueError(f"not valid TOML: {error}") from error
+    _require(data, ("limits", "kinds"), "")
+    limits = _table(data["limits"], "limits")
+    kinds = _table(data["kinds"], "kinds")
+    _require(limits, LIMITS, "limits.")
+    for name in kinds:
+        if name not in MATCH_ORDER:
+            raise ValueError(f"unknown kind {name}")
+    patterns: dict[str, tuple[str, ...]] = {}
+    attribute = ""
+    for name in MATCH_ORDER:
+        if name not in kinds:
+            raise ValueError(f"missing key kinds.{name}")
+        kind = _table(kinds[name], f"kinds.{name}")
+        keys = ("patterns", "attribute") if name == "generated" else ("patterns",)
+        _require(kind, keys, f"kinds.{name}.")
+        patterns[name] = _patterns(kind["patterns"], f"kinds.{name}.patterns")
+        if name == "generated":
+            value = kind["attribute"]
+            if not isinstance(value, str) or not value:
+                raise ValueError("kinds.generated.attribute must be a string")
+            attribute = value
+    return Config(
+        patterns=patterns,
+        attribute=attribute,
+        **{key: _limit(limits[key], f"limits.{key}") for key in LIMITS},
     )
+
+
+def load_config(path: Path) -> Config:
+    """Read and check the configuration file; raise ConfigError on the first problem."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        problem = "the file does not exist"
+    except (OSError, UnicodeDecodeError) as error:
+        problem = f"the file cannot be read: {error}"
+    else:
+        try:
+            return _parse_config(text)
+        except ValueError as error:
+            problem = str(error)
+    raise ConfigError(f"{path}: {problem}. Fix the file, then run short-path.py again.")
+
+
+def _part_regex(part: str) -> str:
+    return "".join("[^/]*" if char == "*" else "[^/]" if char == "?" else re.escape(char) for char in part)
+
+
+@functools.lru_cache(maxsize=None)
+def _compile(pattern: str) -> re.Pattern[str]:
+    parts = pattern.split("/")
+    last = len(parts) - 1
+    regex = ""
+    for index, part in enumerate(parts):
+        if part == "**":
+            if index == 0:
+                regex += ".*" if index == last else "(?:[^/]+/)*"
+            else:
+                regex += "(?:/.*)?" if index == last else "/(?:[^/]+/)*"
+        else:
+            after_double = index > 0 and parts[index - 1] == "**"
+            regex += ("" if index == 0 or after_double else "/") + _part_regex(part)
+    return re.compile(regex)
+
+
+def glob_match(pattern: str, path: str) -> bool:
+    """Match a pattern with no / against the last path part, else against the whole path."""
+    subject = path if "/" in pattern else path.rsplit("/", 1)[-1]
+    return _compile(pattern).fullmatch(subject) is not None
+
+
+def base_kind(path: str, config: Config, generated: set[str]) -> str:
+    """Return the first kind of MATCH_ORDER that matches the path, else code; the guard status is ignored."""
+    for kind in MATCH_ORDER:
+        if kind == "generated" and path in generated:
+            return kind
+        if any(glob_match(pattern, path) for pattern in config.patterns[kind]):
+            return kind
+    return "code"
+
+
+def classify(paths: tuple[str, ...], lines: int, config: Config, generated: set[str]) -> Entry:
+    """Give the entry the strictest base kind of its paths, and the kind guard when a path is a guard."""
+    base = min((base_kind(path, config, generated) for path in paths), key=STRICTNESS.index)
+    kind = "guard" if any(is_guard(path) for path in paths) else base
+    return Entry(paths=paths, lines=lines, kind=kind, base=base)
+
+
+def _git(root: Path, *args: str, env: dict[str, str] | None = None, stdin: str | None = None) -> str:
+    try:
+        proc = subprocess.run(
+            ["git", *args], cwd=root, env=env, input=stdin, capture_output=True,
+            text=True, encoding="utf-8", errors="surrogateescape", timeout=GIT_TIMEOUT, check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise OSError(f"git {args[0]} took longer than {GIT_TIMEOUT} seconds") from error
     if proc.returncode != 0:
-        raise OSError(proc.stderr.strip() or "git status failed")
-    fields = proc.stdout.split("\0")
-    paths, index = [], 0
+        raise OSError(proc.stderr.strip() or f"git {args[0]} failed")
+    return proc.stdout
+
+
+def _check_git_version(repo: Path) -> None:
+    text = _git(repo, "--version")
+    match = re.search(r"(\d+)\.(\d+)[.\d]*", text)
+    if match is None:
+        raise OSError(f"cannot read the Git version from {text.strip()!r}")
+    if (int(match[1]), int(match[2])) < MIN_GIT:
+        raise OSError(f"Git {MIN_GIT[0]}.{MIN_GIT[1]} or later is needed (found {match[0]})")
+
+
+@contextmanager
+def temp_index(root: Path) -> Iterator[dict[str, str]]:
+    """Yield an environment whose index is a temporary copy with the untracked files as intent-to-add."""
+    index = root / _git(root, "rev-parse", "--git-path", "index").strip()
+    with tempfile.TemporaryDirectory() as folder:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(folder) / "index")}
+        if index.exists():
+            shutil.copyfile(index, env["GIT_INDEX_FILE"])
+        untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z", env=env)
+        if untracked:
+            _git(root, "--literal-pathspecs", "add", "--intent-to-add", "--pathspec-from-file=-",
+                 "--pathspec-file-nul", env=env, stdin=untracked)
+        yield env
+
+
+def numstat(root: Path, env: dict[str, str]) -> list[tuple[tuple[str, ...], int]]:
+    """Return the paths and the changed lines of each entry of the diff of HEAD against the working tree."""
+    fields = _git(root, "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "-M", "HEAD", env=env).split("\0")
+    stats: list[tuple[tuple[str, ...], int]] = []
+    index = 0
     while index < len(fields) and fields[index]:
-        status, path = fields[index][:2], fields[index][3:]
-        paths.append(path)
-        if "R" in status or "C" in status:
+        added, removed, path = fields[index].split("\t", 2)
+        if path:
+            paths: tuple[str, ...] = (path,)
             index += 1
-            paths.append(fields[index])
-        index += 1
-    return sorted(set(paths))
+        else:
+            paths = (fields[index + 1], fields[index + 2])
+            index += 3
+        lines = 0 if added == "-" else int(added) + int(removed)
+        stats.append((paths, lines))
+    return stats
 
 
-def is_test(path: str) -> bool:
-    parts = PurePosixPath(path).parts
-    return bool(TEST_DIRS & set(parts[:-1])) or bool(TEST_NAME.search(parts[-1]))
-
-
-def refusals(paths: list[str]) -> list[str]:
-    """Return the reasons that close the short path for the changed paths."""
+def generated_paths(root: Path, paths: list[str], attribute: str) -> set[str]:
+    """Return the paths that the .gitattributes of HEAD marks with the attribute."""
     if not paths:
-        return ["there is no uncommitted change"]
-    reasons = [f"{path} guards the owner's approval" for path in paths if is_guard(path)]
-    tests = [path for path in paths if is_test(path)]
-    others = [path for path in paths if not is_test(path)]
-    if len(others) > MAX_FILES:
-        reasons.append(f"{len(others)} files outside the tests; the limit is {MAX_FILES}")
-    text_only = all(PurePosixPath(path).suffix in TEXT_SUFFIXES for path in paths)
-    if not tests and not text_only:
-        reasons.append("no test file is in the change")
-    return reasons
+        return set()
+    stdin = "".join(f"{path}\0" for path in paths)
+    fields = _git(root, "check-attr", "--source=HEAD", "-z", "--stdin", attribute, stdin=stdin).split("\0")
+    return {fields[i] for i in range(0, len(fields) - 2, 3) if fields[i + 2] in ("set", "true")}
+
+
+def _status_count(root: Path) -> int:
+    fields = _git(root, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all").split("\0")
+    count, index = 0, 0
+    while index < len(fields) and fields[index]:
+        count += 1
+        index += 2 if {"R", "C"} & set(fields[index][:2]) else 1
+    return count
+
+
+def _plural(count: int, word: str) -> str:
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
+def evaluate(entries: list[Entry], config: Config) -> Result:
+    """Turn the entries of a change into the answer of the short path."""
+    if not entries:
+        return Result(1, [], ["short path refused: there is no uncommitted change"])
+    reasons = [
+        f"{path} guards the owner's approval"
+        for entry in entries if entry.kind == "guard" for path in entry.paths if is_guard(path)
+    ]
+    lines = {kind: sum(e.lines for e in entries if e.kind == kind) for kind in LINE_KINDS}
+    total = sum(lines.values())
+    if total > config.code_lines:
+        reasons.append(
+            f"{total} changed lines in code, markup and instruction files (code {lines['code']}, "
+            f"markup {lines['markup']}, instructions {lines['instructions']}); the limit is {config.code_lines}"
+        )
+    need_test = sorted(e.path for e in entries if e.base == "code" and e.lines > 0)
+    if need_test and not any(e.kind == "test" and e.lines > 0 for e in entries):
+        reasons.append(f"no test file is in the change; these code files need one: {', '.join(need_test)}")
+    if reasons:
+        return Result(1, [], [f"short path refused: {reason}" for reason in reasons])
+    parts = []
+    for kind in SUMMARY_ORDER:
+        group = [e for e in entries if e.kind == kind]
+        if not group:
+            continue
+        part = f"{kind} {_plural(len(group), 'file')}"
+        if kind not in COUNT_ONLY_KINDS:
+            part += f" {_plural(sum(e.lines for e in group), 'line')}"
+        parts.append(part)
+    return Result(0, [f"short path: ok: {', '.join(parts)}; {total} of {config.code_lines} code lines"], [])
+
+
+def with_progress(work: Callable[[], T], seconds: float, stream: TextIO, files: int) -> T:
+    """Run work; print one progress line to stream when it runs longer than seconds."""
+    timer = threading.Timer(seconds, lambda: print(f"short-path.py: counting the lines of {files} files",
+                                                   file=stream, flush=True))
+    timer.start()
+    try:
+        return work()
+    finally:
+        timer.cancel()
+
+
+def _entries(root: Path, config: Config) -> list[Entry]:
+    with temp_index(root) as env:
+        stats = numstat(root, env)
+    generated = generated_paths(root, [path for paths, _ in stats for path in paths], config.attribute)
+    return [classify(paths, lines, config, generated) for paths, lines in stats]
+
+
+def check(repo: Path) -> Result:
+    """Run the full check for the repository that holds the folder repo."""
+    try:
+        _check_git_version(repo)
+        config = load_config(CONFIG_PATH)
+        root = Path(_git(repo, "rev-parse", "--show-toplevel").strip())
+        try:
+            _git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+        except OSError:
+            raise OSError("the repository has no commit; commit once, then run short-path.py again") from None
+        files = _status_count(root)
+        entries = with_progress(lambda: _entries(root, config), PROGRESS_SECONDS, sys.stderr, files)
+    except (OSError, ConfigError) as error:
+        return Result(2, [], [f"short-path.py: {error}"])
+    return evaluate(entries, config)
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     args = parser.parse_args(argv)
-    try:
-        paths = changed_paths(args.repo)
-    except OSError as error:
-        print(f"short-path.py: {error}", file=sys.stderr)
-        return 2
-    reasons = refusals(paths)
-    for reason in reasons:
-        print(f"short path refused: {reason}", file=sys.stderr)
-    if reasons:
-        return 1
-    print(f"short path: ok ({len(paths)} files)")
-    return 0
+    result = check(args.repo)
+    for line in result.stdout:
+        print(line)
+    for line in result.stderr:
+        print(line, file=sys.stderr)
+    return result.code
 
 
 if __name__ == "__main__":
