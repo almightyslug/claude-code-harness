@@ -271,6 +271,14 @@
         "host": {
           "type": "string",
           "description": "For a component of the kind external: the DNS name that a call to this component goes to."
+        },
+        "schedule": {
+          "type": "string",
+          "description": "For a component of the kind job: a cron expression of five fields, in UTC, at whose minutes the job runs."
+        },
+        "before_start": {
+          "type": "boolean",
+          "description": "For a component of the kind job: true when the job runs before the services start."
         }
       }
     },

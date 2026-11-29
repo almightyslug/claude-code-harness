@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 GUARD_DIRS = {"hooks", ".github"}
 GUARD_NAMES = {
     "settings.json", "settings.local.json", "install.sh", "stage.py", "deferred.py",
-    "guard_paths.py", "task_driver.py", "short-path.py", "plan-check.mjs",
+    "guard_paths.py", "task_driver.py", "short-path.py", "short-path.toml", "plan-check.mjs",
 }
 
 

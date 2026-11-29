@@ -1,0 +1,25 @@
+[limits]
+code_lines = 150
+guard_files = 3
+guard_lines = 20
+
+[kinds.test]
+patterns = ["**/tests/**", "**/test/**", "**/__tests__/**", "**/spec/**", "**/fixtures/**",
+            "test_*.py", "*_test.py", "*_test.go", "*.test.*", "*.spec.*", "*.bats"]
+
+[kinds.generated]
+patterns = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock",
+            "uv.lock", "poetry.lock", "Pipfile.lock", "Cargo.lock", "go.sum"]
+attribute = "linguist-generated"
+
+[kinds.instructions]
+patterns = ["SKILL.md", "CLAUDE.md", "AGENTS.md", "RULES.md", "STYLE.md", "RTK.md", "WORKFLOW.md",
+            "LANGUAGES.md", "**/agents/*.md", "**/commands/*.md", "**/workflow/*.md", "**/skills/**/*.md",
+            "**/practices/*.md"]
+
+[kinds.markup]
+patterns = ["requirements*.txt", "CMakeLists.txt", "*.html", "*.htm", "*.css", "*.scss", "*.astro",
+            "*.svg", "*.json", "*.jsonc", "*.yaml", "*.yml", "*.toml"]
+
+[kinds.content]
+patterns = ["*.md", "*.mdx", "*.txt", "*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif"]
