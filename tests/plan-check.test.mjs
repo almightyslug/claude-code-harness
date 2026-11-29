@@ -536,3 +536,25 @@ test("check reports a plan outside git", () => {
 		/^Plan head: the plan is not inside a git repository; the analyzer check needs one$/m,
 	);
 });
+
+test("check reports an open TODO.md item for a file of the plan", () => {
+	const plan = fixture("good.md");
+	writeFileSync(
+		path.join(path.dirname(plan), "TODO.md"),
+		"## Minor findings\n\n- Parser drops a line (c1): text. Where: src/parser.py:3.\n",
+	);
+	const res = run(["check", plan]);
+	assert.equal(res.status, 1, res.stdout + res.stderr);
+	assert.match(res.stdout, /^Task 1: changes src\/parser\.py, named by the open TODO\.md item "Parser drops a line \(c1\)"/m);
+});
+
+test("check passes a plan whose head skips the open TODO.md item", () => {
+	const plan = fixture("good.md");
+	writeFileSync(plan, readFileSync(plan, "utf8").replace("## Pre-flight probes", "Skips TODO: Parser drops a line (c1): the plan does not touch that line\n\n## Pre-flight probes"));
+	writeFileSync(
+		path.join(path.dirname(plan), "TODO.md"),
+		"## Minor findings\n\n- Parser drops a line (c1): text. Where: src/parser.py:3.\n",
+	);
+	const res = run(["check", plan]);
+	assert.equal(res.status, 0, res.stdout + res.stderr);
+});

@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { openItems, planHead, todoDefects } from "./todo-check.mjs";
 
 const TOOLS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const STAGE_TOOL = path.join(TOOLS_DIR, "stage.py");
@@ -276,6 +277,8 @@ function checkPlan(text, planPath) {
 		if (needsTest && !info.failingTest && info.noTest.length === 0)
 			defects.push(`${label}: no failing test`);
 	}
+	const withFiles = tasks.map((task, i) => ({ ...task, files: infos[i].files }));
+	defects.push(...todoDefects(openItems(planPath), planHead(text), withFiles));
 	let skip = null;
 	const declined = checks !== null && analyzersDeclined(planPath);
 	if (checks !== null && !declined) {
