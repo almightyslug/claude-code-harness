@@ -6,6 +6,9 @@ come from short-path.toml next to this script.
 
 Exit 0: the short path is open. Exit 1: refused, one reason per stderr line.
 Exit 2: the repository or the configuration file cannot be read.
+Exit 3: a small change of guard files; the guarded entry is open. Stdout lists each guard file and
+the count of the other files. The change needs the review of the full diff and then
+`short-path.py approve`, which exits 0 while the change still goes through the guarded entry.
 """
 from __future__ import annotations
 
@@ -30,6 +33,13 @@ from guard_paths import is_guard
 T = TypeVar("T")
 
 MATCH_ORDER = ("test", "generated", "instructions", "markup", "content")
+OPEN_GUARDED = (
+    "short path: open through the guarded entry; send the full diff to the reviewer sub-agent, "
+    "then run short-path.py approve for the owner's approval"
+)
+NO_LONGER_GUARDED = (
+    "short path refused: the change no longer goes through the guarded entry; run short-path.py again"
+)
 STRICTNESS = ("guard", "code", "instructions", "markup", "test", "generated", "content")
 SUMMARY_ORDER = ("code", "instructions", "markup", "test", "generated", "content")
 LINE_KINDS = ("code", "markup", "instructions")
@@ -283,10 +293,15 @@ def evaluate(entries: list[Entry], config: Config) -> Result:
     """Turn the entries of a change into the answer of the short path."""
     if not entries:
         return Result(1, [], ["short path refused: there is no uncommitted change"])
-    reasons = [
-        f"{path} guards the owner's approval"
-        for entry in entries if entry.kind == "guard" for path in entry.paths if is_guard(path)
-    ]
+    reasons = []
+    guards = sorted((e for e in entries if e.kind == "guard"), key=lambda e: e.path)
+    guard_lines = sum(e.lines for e in guards)
+    if len(guards) > config.guard_files:
+        reasons.append(f"{len(guards)} guard files; the limit of the guarded entry is {config.guard_files}")
+    if guard_lines > config.guard_lines:
+        reasons.append(
+            f"{guard_lines} changed lines in guard files; the limit of the guarded entry is {config.guard_lines}"
+        )
     lines = {kind: sum(e.lines for e in entries if e.kind == kind) for kind in LINE_KINDS}
     total = sum(lines.values())
     if total > config.code_lines:
@@ -308,6 +323,11 @@ def evaluate(entries: list[Entry], config: Config) -> Result:
         if kind not in COUNT_ONLY_KINDS:
             part += f" {_plural(sum(e.lines for e in group), 'line')}"
         parts.append(part)
+    if guards:
+        others = [e for e in entries if e.kind != "guard"]
+        counted = sum(e.lines for e in others if e.kind != "generated")
+        stdout = [f"guard {e.path} {e.lines}" for e in guards] + [f"other {len(others)} {counted}"]
+        return Result(3, stdout, [OPEN_GUARDED])
     return Result(0, [f"short path: ok: {', '.join(parts)}; {total} of {config.code_lines} code lines"], [])
 
 
@@ -346,11 +366,23 @@ def check(repo: Path) -> Result:
     return evaluate(entries, config)
 
 
+def approval(result: Result) -> Result:
+    """Turn the result of a check into the answer of approve: ok only while the guarded entry is open."""
+    if result.code == 3:
+        return Result(0, ["short path: ok: guarded entry; commit the change now"], [])
+    if result.code == 2:
+        return result
+    return Result(1, result.stdout, [NO_LONGER_GUARDED, *result.stderr])
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", nargs="?", choices=["approve"])
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     args = parser.parse_args(argv)
     result = check(args.repo)
+    if args.action == "approve":
+        result = approval(result)
     for line in result.stdout:
         print(line)
     for line in result.stderr:

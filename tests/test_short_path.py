@@ -91,6 +91,9 @@ class ShortPathTest(unittest.TestCase):
             capture_output=True, text=True, env=env or ENV, timeout=60,
         )
 
+    def run_args(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, text=True, env=ENV, timeout=60)
+
     def assert_open(self, cp: subprocess.CompletedProcess, stdout: str) -> None:
         self.assertEqual((cp.returncode, cp.stderr, cp.stdout), (0, "", stdout + "\n"))
 
@@ -190,11 +193,6 @@ class ShortPathTest(unittest.TestCase):
             ("a moved test does not count", lambda: self.repo({"src/a.py": "x\n"}, base={"tests/t.py": "x\n" * 5},
                                                               mv=(("tests/t.py", "tests/u.py"),)),
              ["short path refused: no test file is in the change; these code files need one: src/a.py"]),
-            ("a hook", lambda: self.repo({"claude/hooks/x.py": "x\n", "tests/test_x.py": "x\n"}),
-             ["short path refused: claude/hooks/x.py guards the owner's approval"]),
-            ("a deleted hook", lambda: self.repo({"tests/test_x.py": "x\n"}, base={"hooks/gone.py": "x\n"},
-                                                 delete=("hooks/gone.py",)),
-             ["short path refused: hooks/gone.py guards the owner's approval"]),
             ("a large file", lambda: self.repo({"src/a.py": "x\n" * 10000, "tests/test_a.py": "x\n"}),
              ["short path refused: 10000 changed lines in code, markup and instruction files "
               "(code 10000, markup 0, instructions 0); the limit is 150"]),
@@ -204,6 +202,79 @@ class ShortPathTest(unittest.TestCase):
                 cp = self.run_tool(build())
                 self.assertEqual((cp.returncode, cp.stdout), (1, ""), cp.stderr)
                 self.assertEqual(cp.stderr.splitlines(), expected)
+
+    def test_guarded_entry(self):
+        def stage_fix() -> Path:
+            repo = self.repo({"tests/test_fix.py": "x\n"}, base={"claude/tools/stage.py": "x\n" * 10})
+            old = lines_of("claude/tools/stage.py", 10).splitlines(keepends=True)
+            write(repo, "claude/tools/stage.py", "".join(old[:8]) + "new 1\nnew 2\n")
+            return repo
+
+        open3 = ["short path: open through the guarded entry; send the full diff to the reviewer sub-agent, "
+                 "then run short-path.py approve for the owner's approval"]
+        rows = [
+            ("stage.py fix", stage_fix, 3, ["guard claude/tools/stage.py 4", "other 1 1"], open3),
+            ("settings needs no test", lambda: self.repo({"claude/settings.json": "x\n" * 3}), 3,
+             ["guard claude/settings.json 3", "other 0 0"], open3),
+            ("CI workflow", lambda: self.repo({".github/workflows/t.yml": "x\n" * 5, "README.md": "x\n"}), 3,
+             ["guard .github/workflows/t.yml 5", "other 1 1"], open3),
+            ("three guard files, 20 lines", lambda: self.repo({
+                "claude/hooks/a.py": "x\n" * 10, "claude/hooks/b.py": "x\n" * 5,
+                "claude/tools/stage.py": "x\n" * 5, "tests/test_a.py": "x\n"}), 3,
+             ["guard claude/hooks/a.py 10", "guard claude/hooks/b.py 5", "guard claude/tools/stage.py 5",
+              "other 1 1"], open3),
+            ("four guard files", lambda: self.repo({
+                **{f"claude/hooks/h{i}.py": "x\n" for i in range(4)}, "tests/test_a.py": "x\n"}), 1,
+             [], ["short path refused: 4 guard files; the limit of the guarded entry is 3"]),
+            ("21 guard lines", lambda: self.repo({"claude/hooks/a.py": "x\n" * 21, "tests/test_a.py": "x\n"}), 1,
+             [], ["short path refused: 21 changed lines in guard files; the limit of the guarded entry is 20"]),
+            ("guard code without a test", lambda: self.repo({"claude/hooks/bash_guard.py": "x\n", "src/a.py": "x\n"}),
+             1, [], ["short path refused: no test file is in the change; these code files need one: "
+                     "claude/hooks/bash_guard.py, src/a.py"]),
+            ("the config itself", lambda: self.repo({"claude/tools/short-path.toml": "x\n" * 2}), 3,
+             ["guard claude/tools/short-path.toml 2", "other 0 0"], open3),
+            ("a deleted hook", lambda: self.repo({"tests/test_x.py": "x\n"}, base={"hooks/gone.py": "x\n"},
+                                                 delete=("hooks/gone.py",)), 3,
+             ["guard hooks/gone.py 1", "other 1 1"], open3),
+            ("pure move of a hook", lambda: self.repo(base={"claude/hooks/a.py": "x\n" * 5},
+                                                      mv=(("claude/hooks/a.py", "claude/hooks/b.py"),)), 3,
+             ["guard claude/hooks/b.py 0", "other 0 0"], open3),
+            ("a lock file next to a guard change", lambda: self.repo({
+                "claude/settings.json": "x\n", "package-lock.json": "x\n" * 500, "README.md": "x\n" * 4}), 3,
+             ["guard claude/settings.json 1", "other 2 4"], open3),
+        ]
+        for name, build, code, out, err in rows:
+            with self.subTest(name):
+                cp = self.run_tool(build())
+                self.assertEqual((cp.returncode, cp.stdout.splitlines(), cp.stderr.splitlines()), (code, out, err))
+
+    def test_approve(self):
+        ok = "short path: ok: guarded entry; commit the change now\n"
+        no_longer = "short path refused: the change no longer goes through the guarded entry; run short-path.py again"
+        guarded = self.repo({"claude/settings.json": "x\n" * 3})
+        for name, args in (("action last", ("--repo", str(guarded), "approve")),
+                           ("action first", ("approve", "--repo", str(guarded)))):
+            with self.subTest(name):
+                cp = self.run_args(*args)
+                self.assertEqual((cp.returncode, cp.stdout, cp.stderr), (0, ok, ""))
+
+        with self.subTest("no guard file"):
+            repo = self.repo({"src/a.py": "x\n", "tests/test_a.py": "x\n"})
+            normal = self.run_tool(repo)
+            cp = self.run_args("approve", "--repo", str(repo))
+            self.assertEqual((cp.returncode, cp.stdout, cp.stderr.splitlines()), (1, normal.stdout, [no_longer]))
+
+        with self.subTest("21 guard lines"):
+            repo = self.repo({"claude/hooks/a.py": "x\n" * 21, "tests/test_a.py": "x\n"})
+            cp = self.run_args("approve", "--repo", str(repo))
+            self.assertEqual((cp.returncode, cp.stdout, cp.stderr.splitlines()), (1, "", [
+                no_longer,
+                "short path refused: 21 changed lines in guard files; the limit of the guarded entry is 20"]))
+
+        with self.subTest("outside a repository"):
+            cp = self.run_args("approve", "--repo", str(self.temp_dir()))
+            self.assertEqual((cp.returncode, cp.stdout), (2, ""))
+            self.assertTrue(cp.stderr.startswith("short-path.py:"), cp.stderr)
 
     def test_git_states(self):
         with self.subTest("subfolder"):
