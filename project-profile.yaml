@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=project-profile.schema.json
 schema: 2
-verified_at: "8343cd9"
+verified_at: "da810cd"
 name: harness
 description: Rules, hooks and scripts that run the development cycle of Claude Code on the machine of the developer.
 languages: [en]
