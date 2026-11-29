@@ -19,7 +19,7 @@ Warp plugin, the herdr hooks and the `keep_awake` hook. Read `claude/` and
 - Claude Code. The harness is tested with version 2.1.332. The hooks use
   recent hook events (`SubagentStart`, `UserPromptExpansion`,
   `PostToolUseFailure`); an older version can skip them with no error.
-- `python3`, `perl` and `node`.
+- `python3` 3.11 or later, `perl` and `node`.
 - The `superpowers` plugin. The spec, plan and execution skills of the cycle
   come from it. `install.sh` installs it with the other enabled plugins.
 - Optional: `rtk` (a shorter Bash output; `install.sh` installs it with
