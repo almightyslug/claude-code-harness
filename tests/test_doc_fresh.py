@@ -71,6 +71,12 @@ class DocFreshTest(unittest.TestCase):
         commit(self.repo, {"services/server/ARCHITECTURE.md": self.doc() + "More.\n"})
         self.assertEqual(self.stale().returncode, 0)
 
+    def test_a_change_of_another_living_document_keeps_it_fresh(self):
+        commit(self.repo, {"docs/ARCHITECTURE.md": self.doc("services/")})
+        commit(self.repo, {"services/server/ARCHITECTURE.md": self.doc()})
+        result = self.stale()
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+
     def test_bad_headers(self):
         rows = [
             ("<!-- describes: services/server/ -->\n", "the first line is not"),
