@@ -37,8 +37,11 @@ def living_documents(repo: Path) -> list[str]:
     return found
 
 
-def document_report(repo: Path, rel: str) -> list[str]:
-    """Return the lines for one document: none when fresh, else the cause and the changed paths."""
+def document_report(repo: Path, rel: str, documents: list[str]) -> list[str]:
+    """Return the lines for one document: none when fresh, else the cause and the changed code paths.
+
+    A change of a living document is no change of the code that a document describes.
+    """
     first = (repo / rel).read_text(encoding="utf-8").split("\n", 1)[0]
     header = HEADER.match(first)
     if not header:
@@ -51,7 +54,7 @@ def document_report(repo: Path, rel: str) -> list[str]:
         return [f"{rel}: verified_at: {commit or '<empty>'} is not a commit of this repository; run: "
                 f"python3 ~/.claude/tools/doc-fresh.py stamp {repo} {rel}"]
     diff = _git(repo, "diff", "--name-only", f"{commit}..HEAD", "--", *folders)
-    changed = [p for p in diff.stdout.splitlines() if p and p != rel]
+    changed = [p for p in diff.stdout.splitlines() if p and p not in documents]
     if not changed:
         return []
     return [f"{rel} is stale; changed since verified_at {commit}:", *(f"  {p}" for p in changed)]
@@ -72,7 +75,8 @@ def stamp(repo: Path, rel: str) -> str:
 def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[1] == "stale":
         repo = Path(argv[2])
-        lines = [line for rel in living_documents(repo) for line in document_report(repo, rel)]
+        documents = living_documents(repo)
+        lines = [line for rel in documents for line in document_report(repo, rel, documents)]
         for line in lines:
             print(line)
         return 1 if lines else 0
