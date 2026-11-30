@@ -14,7 +14,7 @@ The script is `~/.claude/tools/edge-questions.py`.
 Every text in quotes «...» below is fixed. Show it to the owner in the owner's
 language, translated as close to the text as the language permits.
 
-## 1. Profile freshness
+## 1. Profile and document freshness
 
 1. No profile in the project: draft `project-profile.yaml` from the code or
    from the content of the project, in the format of `profile-format.md`
@@ -54,6 +54,15 @@ language, translated as close to the text as the language permits.
      changed: tests/test_report.py, docs/usage.md, claude/tools/report.py,
      README.md. None of them adds or changes a zone, a group of people, data,
      a component or a flow.» The line names up to ten paths, then the rest as a count.
+4. Living documents: run `python3 ~/.claude/tools/doc-fresh.py stale <repo>`.
+   Exit 0 is fresh. Exit 1 prints each stale document with the changed paths
+   of its folders, or a defect of its first line. For each stale document,
+   read the changed files and the document, update the parts that no longer
+   describe the code, then run
+   `python3 ~/.claude/tools/doc-fresh.py stamp <repo> <document>`. Write one
+   freshness line per document at the top of the batch, for example
+   «services/server/ARCHITECTURE.md: since the last check 3 files changed in
+   services/server/; I updated the section on the store.»
 
 The frame comes first, before the profile confirmation and in plain words:
 what the design builds, one sentence per new or changed input with a plain
@@ -92,8 +101,8 @@ When the profile is new in the project, add this line to the project's
 components and flows. A change that adds or changes one of them updates it.
 Its format is `project-profile.schema.json`."
 
-Plan rules: the first plan task lists `project-profile.yaml` in its files and
-commits the profile change. The plan has one task that merges the zones,
+Plan rules: the first plan task lists `project-profile.yaml` and the stamped
+living documents in its files and commits their change. The plan has one task that merges the zones,
 people, data, components and flows of the design file into
 `project-profile.yaml`, with no `stamp`.
 

@@ -40,7 +40,7 @@ ADDED_NOTE = 'note: act on each added flag as the contract skill says, section "
 
 ACTION_PROFILE = (
     "Brainstorming: the builder check does not run. After the owner approves the design, "
-    "run the edge-cases skill, section 1 (profile freshness)."
+    "run the edge-cases skill, section 1 (profile and document freshness)."
 )
 ACTION_QUESTIONS = (
     "After the owner approves the design, run the edge-cases skill, sections 2 and 3: "
@@ -318,8 +318,10 @@ class Steps:
     def profile(self) -> OpenStep | None:
         if self.questions() is None:
             return None
-        stale = [sys.executable, str(TOOLS / "edge-questions.py"), "stale", str(self.cycle.root)]
-        if run_tool(stale, self.cycle.root).returncode == 0:
+        root = str(self.cycle.root)
+        profile = [sys.executable, str(TOOLS / "edge-questions.py"), "stale", root]
+        documents = [sys.executable, str(TOOLS / "doc-fresh.py"), "stale", root]
+        if all(run_tool(check, self.cycle.root).returncode == 0 for check in (profile, documents)):
             return None
         return OpenStep([], self.fill(ACTION_PROFILE))
 
