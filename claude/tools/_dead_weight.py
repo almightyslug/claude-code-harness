@@ -33,6 +33,7 @@ class ReviewerCounts:
     runs: int = 0
     changes: int = 0
     unreadable: int = 0
+    tokens: int = 0
 
 
 @dataclass
@@ -216,6 +217,7 @@ def scan(config_dir: str, reviewer_types: Iterable[str], guard_names: Iterable[s
             if assistant_times and start <= assistant_times[-1] < end:
                 counts = result.reviewers[agent_type]
                 counts.runs += 1
+                counts.tokens += _transcripts.message_tokens(e for _, e in events)
                 found = verdict(agent_type, report_text(agent_type, events))
                 if found is None:
                     counts.unreadable += 1
@@ -226,7 +228,8 @@ def scan(config_dir: str, reviewer_types: Iterable[str], guard_names: Iterable[s
 
 LOW_YIELD_MIN_RUNS = 10
 LEGEND = ("changes: runs that asked for changes; share: changes of the readable runs; "
-          "unreadable: runs still in progress or with a report the tool cannot read")
+          "unreadable: runs still in progress or with a report the tool cannot read; "
+          "tokens: input, cache and output tokens of all runs; per run: tokens divided by runs")
 
 
 def share_text(changes: int, readable: int) -> str:
@@ -259,10 +262,11 @@ def _reviewer_lines(result: ScanResult) -> list[str]:
     for name in sorted(result.reviewers):
         counts = result.reviewers[name]
         readable = counts.runs - counts.unreadable
+        per_run = f"{round(counts.tokens / counts.runs / 1000)}k" if counts.runs else "-"
         rows.append([name, str(counts.runs), str(counts.changes), share_text(counts.changes, readable),
-                     str(counts.unreadable)])
+                     str(counts.unreadable), f"{counts.tokens / 1e6:.1f}M", per_run])
         marks.append(_reviewer_mark(counts.changes, readable))
-    return _table(["reviewer", "runs", "changes", "share", "unreadable"], rows, marks)
+    return _table(["reviewer", "runs", "changes", "share", "unreadable", "tokens", "per run"], rows, marks)
 
 
 def _guard_lines(result: ScanResult, hooks: Hooks) -> list[str]:

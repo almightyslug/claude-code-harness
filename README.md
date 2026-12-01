@@ -107,8 +107,8 @@ against these numbers.
 
 `claude/tools/cycle-stats.py dead-weight [--days N]` prints, from the session
 logs of all projects in the last N days (default 30), the share of runs of
-each reviewer agent that asked for changes and the refusal count of each guard
-hook.
+each reviewer agent that asked for changes, the tokens of its runs, and the
+refusal count of each guard hook.
 
 ## One cycle, as the owner sees it
 

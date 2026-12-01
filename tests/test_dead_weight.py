@@ -260,7 +260,8 @@ REPORT_TYPES = {"branch-reviewer", "re-reviewer", "spec-logic-reviewer", "spec-u
 CHANGES_REPORT = '{"verdict": "changes_requested"}'
 APPROVE_REPORT = '{"verdict": "approve"}'
 LEGEND = ("changes: runs that asked for changes; share: changes of the readable runs; "
-          "unreadable: runs still in progress or with a report the tool cannot read")
+          "unreadable: runs still in progress or with a report the tool cannot read; "
+          "tokens: input, cache and output tokens of all runs; per run: tokens divided by runs")
 
 
 def settings(config, data):
@@ -299,6 +300,11 @@ class ReportTest(unittest.TestCase):
         self.runs("re-reviewer", 3, 2, "r")
         agent(self.config, "spec-ux-reviewer", [assistant(2, [handback("Report: x")])], "u0")
         self.runs("task-reviewer", 12, 1, "t")
+        usage = {"input_tokens": 1000, "cache_creation_input_tokens": 0,
+                 "cache_read_input_tokens": 2_399_000, "output_tokens": 600_000}
+        agent(self.config, "branch-reviewer",
+              [{"type": "assistant", "timestamp": at(2), "message": {"id": "u", "usage": usage, "content": []}},
+               assistant(2, [handback(APPROVE_REPORT)])], "b-cost")
         self.main_file(
             [
                 refusal(20, "x"),
@@ -318,12 +324,12 @@ class ReportTest(unittest.TestCase):
         expected = [
             "dead weight, last 30 days (2026-11-01 .. 2026-12-01), all projects, logs kept from 2026-11-11",
             "",
-            "reviewer             runs  changes  share  unreadable",
-            "branch-reviewer        10        1    10%           0",
-            "re-reviewer             3        2    67%           0  few runs",
-            "spec-logic-reviewer     0        0      -           0",
-            "spec-ux-reviewer        1        0      -           1",
-            "task-reviewer          12        1     8%           0  low yield",
+            "reviewer             runs  changes  share  unreadable  tokens  per run",
+            "branch-reviewer        11        1     9%           0    3.0M     273k  low yield",
+            "re-reviewer             3        2    67%           0    0.0M       0k  few runs",
+            "spec-logic-reviewer     0        0      -           0    0.0M        -",
+            "spec-ux-reviewer        1        0      -           1    0.0M       0k",
+            "task-reviewer          12        1     8%           0    0.0M       0k  low yield",
             LEGEND,
             "",
             "guard        refusals",
