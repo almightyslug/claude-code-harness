@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from datetime import datetime
+
+TOKEN_FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 
 
 def parse_time(value: object) -> float | None:
@@ -41,3 +44,17 @@ def agent_type(path: str) -> str | None:
     except (OSError, ValueError, AttributeError):
         return None
     return value if isinstance(value, str) else None
+
+
+def message_tokens(events: Iterable[dict]) -> int:
+    """Return the token total of the events; each message counts once, with the line of its largest output."""
+    largest: dict[object, dict] = {}
+    for event in events:
+        message = event.get("message")
+        use = message.get("usage") if isinstance(message, dict) else None
+        if not isinstance(use, dict):
+            continue
+        key = message.get("id") or object()
+        if key not in largest or (use.get("output_tokens") or 0) > (largest[key].get("output_tokens") or 0):
+            largest[key] = use
+    return sum(use.get(name) or 0 for use in largest.values() for name in TOKEN_FIELDS)
