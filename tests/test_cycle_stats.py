@@ -969,3 +969,45 @@ class CloseTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(err.count("Counting the session logs..."), 1)
         self.assertNotIn("Counting the session logs...", out)
+
+
+class DeadWeightCommandTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+        self.config = Path(self.folder) / "config"
+        self.work = Path(self.folder) / "work"
+        self.work.mkdir()
+
+    def run_tool(self, *args):
+        env = {**os.environ, "CLAUDE_CONFIG_DIR": str(self.config), "COLUMNS": "200"}
+        return subprocess.run(
+            [sys.executable, str(TOOLS / "cycle-stats.py"), *args],
+            cwd=self.work, env=env, capture_output=True, text=True, timeout=60,
+        )
+
+    def test_days_must_be_a_whole_number_above_zero(self):
+        for value in ["0", "-3", "abc", "1.5", ""]:
+            with self.subTest(value=value):
+                done = self.run_tool("dead-weight", f"--days={value}")
+                self.assertEqual(done.returncode, 2)
+                self.assertEqual(done.stdout, "")
+                self.assertEqual(done.stderr, "--days needs a whole number above 0, for example --days 30.\n")
+
+    def test_help_texts(self):
+        self.assertIn("print reviewer yield and guard refusals of all projects", self.run_tool("--help").stdout)
+        self.assertIn("number of days back from now, default 30", self.run_tool("dead-weight", "--help").stdout)
+
+    def test_report_outside_a_repository(self):
+        folder = self.config / "projects" / "p" / "s" / "subagents"
+        folder.mkdir(parents=True)
+        when = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        row = {"type": "assistant", "timestamp": when, "message": {"id": "m", "content": [
+            {"type": "tool_use", "name": "SubagentHandback", "input": {"message": '{"verdict": "approve"}'}}]}}
+        (folder / "agent-a.jsonl").write_text(json.dumps(row) + "\n")
+        (folder / "agent-a.meta.json").write_text(json.dumps({"agentType": "task-reviewer"}))
+        done = self.run_tool("dead-weight")
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(done.stderr, "Counting the session logs of all projects...\n")
+        self.assertTrue(done.stdout.startswith("dead weight, last 30 days ("))
+        self.assertIn("task-reviewer", done.stdout)
