@@ -56,6 +56,76 @@ def agent(config, agent_type, rows, agent_id):
         (folder / f"agent-{agent_id}.meta.json").write_text(json.dumps({"agentType": agent_type}))
 
 
+class HooksTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+
+    def read(self, content):
+        path = Path(self.folder) / "config.json"
+        path.write_text(content if isinstance(content, str) else json.dumps(content))
+        return dw.read_hooks(str(path))
+
+    def test_hook_name_variants(self):
+        cases = [
+            ("python3 /h/.claude/hooks/bash_guard.py", "bash_guard"),
+            ("bash '/h/.claude/hooks/gate_guard.sh'", "gate_guard"),
+            ("python3 /h/.claude/tools/deferred.py remind", "deferred"),
+            ("rtk hook claude", "rtk"),
+            ("bash '/h/my hooks/keep.sh'", "keep"),
+            ('python3 "/h/x/report_gate.py"', "report_gate"),
+            ("/h/run.sh --x", "run"),
+            ("node /h/x.mjs", "node"),
+            ("python3 '/h/a_guard.py", "a_guard"),
+        ]
+        for command, expected in cases:
+            with self.subTest(command=command):
+                self.assertEqual(dw.hook_name(command), expected)
+
+    def test_read_hooks_sorts_the_settings(self):
+        def entry(matcher, *commands):
+            return {"matcher": matcher, "hooks": [{"type": "command", "command": c} for c in commands]}
+
+        settings = {"hooks": {
+            "PreToolUse": [
+                entry("Bash", "rtk hook claude"),
+                entry("Edit", "python3 /h/focus_guard.py", "python3 /h/config_gate.py"),
+                entry("Bash", "python3 /h/bash_guard.py"),
+                entry("Agent", "python3 /h/agent_guard.py"),
+                entry("SubagentHandback", "python3 /h/report_gate.py"),
+                entry("Write", "python3 /h/config_gate.py"),
+                entry("X", "bash '/h/pre.sh'"),
+            ],
+            "Stop": [entry("", "bash '/h/gate_guard.sh'", "python3 /h/deferred.py remind")],
+            "PostToolUse": [entry("Bash", "python3 /h/bash_guard.py")],
+            "SessionStart": [entry("", "python3 /h/workflow_context.py")],
+        }}
+        expected = dw.Hooks(
+            guards=["agent_guard", "bash_guard", "config_gate", "focus_guard", "report_gate"],
+            stop=["deferred", "gate_guard"],
+            no_python=["pre", "rtk"],
+        )
+        self.assertEqual(self.read(settings), expected)
+
+    def test_unreadable_settings(self):
+        self.assertIsNone(dw.read_hooks(str(Path(self.folder) / "missing.json")))
+        self.assertIsNone(self.read("{not json"))
+        self.assertIsNone(self.read("[]"))
+
+    def test_malformed_parts_are_skipped(self):
+        malformed = {"hooks": {
+            "PreToolUse": [
+                {"hooks": [{"type": "prompt", "prompt": "x"}, "str", {"command": 5}]},
+                "bad",
+                {"matcher": "Bash"},
+            ],
+            "Stop": {"x": 1},
+        }}
+        for settings in (malformed, {"hooks": []}, {}):
+            with self.subTest(settings=settings):
+                self.assertEqual(self.read(settings), dw.Hooks([], [], []))
+
+
 class VerdictTest(unittest.TestCase):
     def test_json_reports(self):
         cases = [

@@ -5,6 +5,7 @@ import glob
 import json
 import os
 import re
+import shlex
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -18,6 +19,8 @@ SEPARATOR_LINE = re.compile(r"\|[\s:|-]*")
 VERDICT_LINE = re.compile(r"Verdict: (.+)")
 JSON_VERDICTS = {"approve": APPROVE, "changes_requested": CHANGES, "blocked": CHANGES}
 LINE_VERDICTS = {"Approve": APPROVE, "Approve with fixes": CHANGES, "Revise": CHANGES}
+
+SCRIPT_SUFFIXES = (".py", ".sh")
 
 Event = dict[str, Any]
 TimedEvent = tuple[float | None, Event]
@@ -37,6 +40,61 @@ class ScanResult:
     events_in_window: int = 0
     oldest: float | None = None
     skipped_lines: int = 0
+
+
+@dataclass(frozen=True)
+class Hooks:
+    guards: list[str]
+    stop: list[str]
+    no_python: list[str]
+
+
+def _words(command: str) -> list[str]:
+    try:
+        return shlex.split(command)
+    except ValueError:
+        return [word.replace("'", "").replace('"', "") for word in command.split()]
+
+
+def _key_word(words: list[str]) -> str:
+    return next((w for w in words if w.endswith(SCRIPT_SUFFIXES)), words[0] if words else "")
+
+
+def hook_name(command: str) -> str:
+    """Return the script name of a hook command without folder and extension."""
+    return os.path.splitext(os.path.basename(_key_word(_words(command))))[0]
+
+
+def _commands(entries: Any) -> list[str]:
+    if not isinstance(entries, list):
+        return []
+    commands: list[str] = []
+    for entry in entries:
+        hooks = entry.get("hooks") if isinstance(entry, dict) else None
+        for hook in hooks if isinstance(hooks, list) else []:
+            if isinstance(hook, dict) and isinstance(hook.get("command"), str):
+                commands.append(hook["command"])
+    return commands
+
+
+def read_hooks(settings_path: str) -> Hooks | None:
+    """Return the PreToolUse guards, the Stop hooks and the other PreToolUse hooks; None when unreadable."""
+    try:
+        with open(settings_path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    events = data.get("hooks")
+    events = events if isinstance(events, dict) else {}
+    guards: set[str] = set()
+    no_python: set[str] = set()
+    for command in _commands(events.get("PreToolUse")):
+        is_guard = _key_word(_words(command)).endswith(".py")
+        (guards if is_guard else no_python).add(hook_name(command))
+    stop = {hook_name(command) for command in _commands(events.get("Stop"))}
+    return Hooks(sorted(guards), sorted(stop), sorted(no_python))
 
 
 def _blocks(event: Event) -> list[Event]:
