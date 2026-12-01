@@ -40,6 +40,7 @@ import re
 import secrets
 import subprocess
 import sys
+import unicodedata
 
 Context = collections.namedtuple("Context", "prefix home chown root_uid")
 PREFIX = "install-root.sh: "
@@ -48,8 +49,9 @@ MANAGED_NAME = "managed-settings.json"
 COLIMA_NAME = "colima.yaml"
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 PLACEHOLDER = re.compile(r"__(HOME|HARNESS|USER_TEMP)__")
-# A control character other than a newline can move the cursor and hide a diff line.
-CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
+# A control (Cc) or format (Cf) character other than a newline can move the cursor or reorder
+# the text, and so hide or change a diff line on the terminal.
+HIDING_CATEGORIES = ("Cc", "Cf")
 LOCATION = re.compile(r"[ -]*location: /")
 SESSION_LINE = "start a new Claude Code session to load the sandbox settings."
 COLIMA_LINE = (
@@ -125,8 +127,10 @@ def split_lines(text):
 
 
 def control_line(text):
-    found = CONTROL.search(text)
-    return None if found is None else text.count("\n", 0, found.start()) + 1
+    for index, char in enumerate(text):
+        if char != "\n" and unicodedata.category(char) in HIDING_CATEGORIES:
+            return text.count("\n", 0, index) + 1
+    return None
 
 
 def rendered_source(text, values, encode):
