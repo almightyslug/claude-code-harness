@@ -22,6 +22,7 @@ from _paths import main_repo_root, repo_key  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import _dead_weight  # noqa: E402
+import _transcripts  # noqa: E402
 
 GAP_LIMIT_SECONDS = 15 * 60
 REVIEWER_TYPES = {
@@ -73,15 +74,6 @@ def transcript_folders(root: str, config: str) -> list[str]:
     return folders
 
 
-def _parse_time(text: str) -> float | None:
-    try:
-        if text.endswith("Z"):
-            text = text[:-1] + "+00:00"
-        return datetime.fromisoformat(text).timestamp()
-    except (ValueError, AttributeError):
-        return None
-
-
 def _skill_name(name: str) -> str:
     return name.strip().lstrip("/").rsplit(":", 1)[-1]
 
@@ -127,7 +119,7 @@ def _read_file(path: str, start: float, end: float) -> tuple[list[tuple[float, d
         except ValueError:
             damaged += 1
             continue
-        when = _parse_time(entry.get("timestamp")) if isinstance(entry, dict) else None
+        when = _transcripts.parse_time(entry.get("timestamp")) if isinstance(entry, dict) else None
         if when is not None and start <= when < end:
             events.append((when, entry))
     return events, (damaged if events else 0)
@@ -146,23 +138,6 @@ def _summary(tokens: dict[str, int], times: dict[str, list[float]], turns: dict[
     }
 
 
-def _result_text(content: object) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "\n".join(b["text"] for b in content if isinstance(b, dict) and isinstance(b.get("text"), str))
-    return ""
-
-
-def _blocks(events: list[tuple[float, dict]]) -> list[dict]:
-    found = []
-    for _, entry in events:
-        message = entry.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
-        found += [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
-    return found
-
-
 class _Chain:
     """Facts that span the events of the orchestrator files."""
 
@@ -178,9 +153,9 @@ class _Chain:
         A dispatch call that a PreToolUse hook refused started no sub-agent and is not counted.
         """
         task_calls: set[str] = set()
-        refused = {block.get("tool_use_id") for block in _blocks(events)
+        refused = {block.get("tool_use_id") for _, event in events for block in _transcripts.message_blocks(event)
                    if block.get("type") == "tool_result" and block.get("is_error") is True
-                   and _result_text(block.get("content")).startswith(HOOK_REFUSAL)} - {None}
+                   and _transcripts.result_text(block.get("content")).startswith(HOOK_REFUSAL)} - {None}
         pending: str | None = None
         for when, entry in events:
             message = entry.get("message")
@@ -194,7 +169,7 @@ class _Chain:
                     if isinstance(command, str) and "stage.py task" in command and block.get("id"):
                         task_calls.add(block["id"])
                 elif kind == "tool_result" and block.get("tool_use_id") in task_calls:
-                    pending = self._driver_output(_result_text(block.get("content")))
+                    pending = self._driver_output(_transcripts.result_text(block.get("content")))
                 elif kind == "tool_use" and block.get("name") in DISPATCH_TOOLS and block.get("id") not in refused:
                     pending = self._dispatch(block, when, pending)
 
@@ -236,7 +211,7 @@ def count(folders: list[str], start: float, end: float, final_review_start: floa
     for folder in folders:
         files += [(p, None, True) for p in sorted(glob.glob(os.path.join(folder, "*.jsonl")))]
         for path in sorted(glob.glob(os.path.join(folder, "*", "subagents", "agent-*.jsonl"))):
-            files.append((path, _agent_type(path), False))
+            files.append((path, _transcripts.agent_type(path), False))
 
     times: list[float] = []
     role_times: dict[str, list[float]] = {}
@@ -334,17 +309,7 @@ def _final_review_start(root: str, name: str) -> float | None:
             started = json.load(handle).get("started")
     except (OSError, ValueError, AttributeError):
         return None
-    return _parse_time(started) if isinstance(started, str) else None
-
-
-def _agent_type(path: str) -> str | None:
-    meta = path[: -len(".jsonl")] + ".meta.json"
-    try:
-        with open(meta, encoding="utf-8") as handle:
-            value = json.load(handle).get("agentType")
-    except (OSError, ValueError, AttributeError):
-        return None
-    return value if isinstance(value, str) else None
+    return _transcripts.parse_time(started) if isinstance(started, str) else None
 
 
 def _stage_starts(start, skill_starts, first_implementer, first_final_review) -> list[tuple[str, float]]:
@@ -384,7 +349,7 @@ def _local(when: float) -> str:
 
 
 def _time_arg(text: str) -> float:
-    when = _parse_time(text)
+    when = _transcripts.parse_time(text)
     if when is None:
         raise argparse.ArgumentTypeError(f"not an ISO 8601 time: {text}")
     return when
@@ -446,7 +411,7 @@ def _read_mark(path: str) -> float | None:
             value = json.load(handle).get("start")
     except (OSError, ValueError, AttributeError):
         return None
-    return _parse_time(value)
+    return _transcripts.parse_time(value)
 
 
 def _write_history(path: str, root: str, record: dict) -> list[dict]:
@@ -594,7 +559,7 @@ def _chain_cells(entry: dict) -> list[str]:
 
 def _past_row(entry: dict) -> tuple[float, list[str]] | None:
     try:
-        end = _parse_time(entry["end"])
+        end = _transcripts.parse_time(entry["end"])
         tokens = sum(entry["tokens"].values())
         hours = float(entry["hours"])
         if end is None:
@@ -679,8 +644,8 @@ def _close(args: argparse.Namespace, root: str) -> int:
     existing = next(
         (e for e in map(_json_object, _read_history(history)) if _same_cycle(e, root, name)), None
     )
-    existing_start = _parse_time(existing.get("start")) if existing else None
-    existing_end = _parse_time(existing.get("end")) if existing else None
+    existing_start = _transcripts.parse_time(existing.get("start")) if existing else None
+    existing_end = _transcripts.parse_time(existing.get("end")) if existing else None
     if args.start is not None:
         start, source = args.start, "argument"
     elif existing_start is not None:
