@@ -3,6 +3,7 @@
 # Usage: sudo ./install-root.sh    (shows a diff and asks before each install)
 #        ./install-root.sh --check (any user, writes nothing; exit 3 when a file is stale)
 # HARNESS_ROOT_PREFIX=<folder> puts the managed settings under <folder> and skips the root checks and chown.
+# With it, HARNESS_ROOT_UID=<uid> sets the owner that counts as root (default: the effective user).
 set -euo pipefail
 
 mode=install
@@ -239,8 +240,8 @@ def ask(question):
     return sys.stdin.readline().strip() in ("y", "Y")
 
 
-def approved(path, old, new):
-    if old == new:
+def approved(path, old, new, owner_is_root=True):
+    if old == new and owner_is_root:
         say(path + ": up to date")
         return False
     for line in difflib.unified_diff(split_lines(old or ""), split_lines(new), path, path):
@@ -288,7 +289,8 @@ def install_colima(ctx, block):
     try:
         old = read_at(dir_fd, COLIMA_NAME) or ""
         new = with_block(old, block)
-        if not approved(folder + "/" + COLIMA_NAME, old, new):
+        owner = os.stat(COLIMA_NAME, dir_fd=dir_fd, follow_symlinks=False).st_uid
+        if not approved(folder + "/" + COLIMA_NAME, old, new, owner == ctx.root_uid):
             return
         write_at(dir_fd, COLIMA_NAME, new, ctx.chown)
     finally:
@@ -321,7 +323,7 @@ def main(mode, script_dir, run_as):
         prefix=prefix,
         home=pwd.getpwnam(run_as).pw_dir if run_as else os.environ["HOME"],
         chown=not prefix,
-        root_uid=os.geteuid() if prefix else 0,
+        root_uid=int(os.environ.get("HARNESS_ROOT_UID", os.geteuid())) if prefix else 0,
     )
     harness = harness_path(script_dir, run_as)
     note = branch_note(script_dir, run_as)
