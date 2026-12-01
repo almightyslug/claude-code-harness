@@ -10,7 +10,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import GIT_ENV, HOOKS, REPO, TOOLS, git_repo, hook_json, run_hook, temp_home
+from tests.helpers import (
+    GIT_ENV, HOOKS, REPO, TOOLS, git_repo, hook_json, matching_root_prefix, run_hook, temp_home,
+)
 
 sys.path.insert(0, str(HOOKS))
 import _secrets  # noqa: E402
@@ -192,7 +194,9 @@ class InstallKeepsEnvironmentTest(unittest.TestCase):
         home.mkdir()
         target.mkdir()
         (target / "settings.json").write_text(json.dumps({"autoMode": {"environment": ["this machine"]}}))
-        env = {**os.environ, "HOME": str(home), "CLAUDE_DST": str(target), "HARNESS_SKIP_DEPS": "1"}
+        prefix = matching_root_prefix(home, root / "prefix")
+        env = {**os.environ, "HOME": str(home), "CLAUDE_DST": str(target), "HARNESS_SKIP_DEPS": "1",
+               "HARNESS_ROOT_PREFIX": str(prefix)}
         cp = subprocess.run(["bash", str(REPO / "install.sh"), "--no-plugins"], capture_output=True, text=True,
                             env=env)
         self.assertEqual(cp.returncode, 0, cp.stderr)
