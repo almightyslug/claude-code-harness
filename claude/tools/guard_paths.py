@@ -7,7 +7,7 @@ GUARD_DIRS = {"hooks", ".github"}
 GUARD_NAMES = {
     "settings.json", "settings.local.json", "install.sh", "stage.py", "deferred.py",
     "guard_paths.py", "task_driver.py", "short-path.py", "short-path.toml", "plan-check.mjs",
-    "todo-check.mjs",
+    "todo-check.mjs", "install-root.sh", "managed-settings.json", "colima-mounts.yaml",
 }
 
 
