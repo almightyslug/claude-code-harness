@@ -1,0 +1,191 @@
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from tests.helpers import TOOLS
+
+sys.path.insert(0, str(TOOLS))
+import _dead_weight as dw  # noqa: E402
+
+NOW = datetime(2026, 12, 1, 12, 0).timestamp()
+DAY = 86400
+TYPES = {"task-reviewer", "re-reviewer", "spec-ux-reviewer", "spec-logic-reviewer"}
+
+
+def at(days_ago):
+    when = datetime.fromtimestamp(NOW - days_ago * DAY, timezone.utc)
+    return when.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def assistant(days_ago, content, msg_id="m"):
+    return {"type": "assistant", "timestamp": at(days_ago), "message": {"id": msg_id, "content": content}}
+
+
+def handback(msg):
+    return {"type": "tool_use", "name": "SubagentHandback", "input": {"message": msg}}
+
+
+def text(t):
+    return {"type": "text", "text": t}
+
+
+def write(content):
+    return {"type": "tool_use", "name": "Write", "input": {"file_path": "r.md", "content": content}}
+
+
+def refusal(days_ago, content, is_error=True):
+    block = {"type": "tool_result", "is_error": is_error, "content": content}
+    return {"type": "user", "timestamp": at(days_ago), "message": {"content": [block]}}
+
+
+def with_times(events):
+    return [(NOW, event) for event in events]
+
+
+def agent(config, agent_type, rows, agent_id):
+    folder = Path(config) / "projects" / "p" / "s" / "subagents"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"agent-{agent_id}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    if agent_type is not None:
+        (folder / f"agent-{agent_id}.meta.json").write_text(json.dumps({"agentType": agent_type}))
+
+
+class VerdictTest(unittest.TestCase):
+    def test_json_reports(self):
+        cases = [
+            ('{"verdict": "approve"}', dw.APPROVE),
+            ('{"verdict": "changes_requested", "findings": []}', dw.CHANGES),
+            ('{"verdict": "blocked"}', dw.CHANGES),
+            ('{"verdict": "maybe"}', None),
+            ('{"findings": []}', None),
+            ("[1]", None),
+            ("not json", None),
+            (None, None),
+        ]
+        for report, expected in cases:
+            with self.subTest(report=report):
+                self.assertEqual(dw.verdict("task-reviewer", report), expected)
+
+    def test_logic_review_lines(self):
+        cases = [
+            ("Findings\n\nVerdict: Approve", dw.APPROVE),
+            ("x\nVerdict: Approve  \n\n", dw.APPROVE),
+            ("Verdict: Approve with fixes", dw.CHANGES),
+            ("a\nVerdict: Revise\n", dw.CHANGES),
+            ("Verdict: Approve\nmore text", None),
+            ("Verdict: Maybe", None),
+        ]
+        for report, expected in cases:
+            with self.subTest(report=report):
+                self.assertEqual(dw.verdict("spec-logic-reviewer", report), expected)
+
+    def test_ux_findings(self):
+        cases = [
+            ("# R\n\n## Findings\n| # | Finding |\n|---|---|\n| 1 | x |\n\n## Notes\n", dw.CHANGES),
+            ("## Findings\n| # | Finding |\n|---|---|\n\n## Notes\n| a | b |\n|---|---|\n| 1 | 2 |\n", dw.APPROVE),
+            ("## Findings\nNo findings.\n", dw.APPROVE),
+            ("Report: done", None),
+            ('{"verdict": "approve"}', None),
+        ]
+        for report, expected in cases:
+            with self.subTest(report=report):
+                self.assertEqual(dw.verdict("spec-ux-reviewer", report), expected)
+
+
+class ReportTextTest(unittest.TestCase):
+    def test_last_handback_wins(self):
+        events = with_times([
+            assistant(3, [handback("first")]),
+            assistant(2, [text("x")]),
+            assistant(1, [handback("second")]),
+            assistant(1, [text("closing")]),
+        ])
+        self.assertEqual(dw.report_text("task-reviewer", events), "second")
+
+    def test_falls_back_to_last_assistant_message(self):
+        events = with_times([
+            assistant(3, [text("a")], "m1"),
+            assistant(2, [text("b")], "m2"),
+            assistant(1, [text("c")], "m2"),
+        ])
+        self.assertEqual(dw.report_text("task-reviewer", events), "b\nc")
+        self.assertIsNone(dw.report_text("task-reviewer", with_times([refusal(1, "x")])))
+
+    def test_ux_uses_the_findings_write(self):
+        findings = "## Findings\n| # |\n|---|\n| 1 |\n"
+        events = with_times([
+            assistant(3, [write(findings)]),
+            assistant(2, [write("draft")]),
+            assistant(1, [handback("Report: x")]),
+        ])
+        self.assertEqual(dw.report_text("spec-ux-reviewer", events), findings)
+        self.assertEqual(dw.report_text("spec-ux-reviewer", events[1:]), "Report: x")
+
+
+class ScanTest(unittest.TestCase):
+    def setUp(self):
+        self.config = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.config, ignore_errors=True)
+
+    def scan(self, types=TYPES, names=()):
+        return dw.scan(self.config, types, names, NOW - 30 * DAY, NOW)
+
+    def test_reviewer_runs_in_the_window(self):
+        approve = '{"verdict": "approve"}'
+        agent(self.config, "task-reviewer", [assistant(2, [handback('{"verdict": "changes_requested"}')])], "a1")
+        agent(self.config, "task-reviewer", [assistant(3, [handback(approve)])], "a2")
+        agent(self.config, "task-reviewer", [assistant(40, [handback(approve)])], "a3")
+        agent(self.config, "task-reviewer", [assistant(31, [text("start")]), assistant(1, [text("working")])], "a4")
+        agent(self.config, "re-reviewer", [refusal(1, "x")], "a5")
+        agent(self.config, "implementer", [assistant(1, [handback(approve)])], "a6")
+        agent(self.config, None, [assistant(1, [handback(approve)])], "a7")
+        agent(self.config, "task-reviewer", [assistant(1, [handback(approve)])], "a8")
+        meta = Path(self.config) / "projects" / "p" / "s" / "subagents" / "agent-a8.meta.json"
+        meta.write_text("{not json")
+        result = self.scan()
+        self.assertEqual(result.reviewers["task-reviewer"], dw.ReviewerCounts(runs=3, changes=1, unreadable=1))
+        self.assertEqual(result.reviewers["re-reviewer"], dw.ReviewerCounts())
+        self.assertEqual(set(result.reviewers), TYPES)
+
+    def test_refusals_in_main_and_agent_transcripts(self):
+        rows = [
+            refusal(1, "PreToolUse:Agent hook error: agent_guard: no"),
+            refusal(2, "PreToolUse:Bash hook error: bash_guard: no"),
+            refusal(40, "PreToolUse:Bash hook error: bash_guard: old"),
+            refusal(1, "PreToolUse:Bash hook error: bash_guard: x", is_error=False),
+            refusal(1, "PostToolUse:Bash hook error: bash_guard: x"),
+            refusal(1, [text("PreToolUse:Agent hook error: agent_guard: y")]),
+        ]
+        main = Path(self.config) / "projects" / "p" / "s.jsonl"
+        main.parent.mkdir(parents=True)
+        main.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        agent(self.config, "implementer", [refusal(3, "PreToolUse:Bash hook error: bash_guard: z")], "b1")
+        result = self.scan(names=["agent_guard", "bash_guard", "config_gate"])
+        self.assertEqual(result.refusals, {"agent_guard": 2, "bash_guard": 2, "config_gate": 0})
+
+    def test_window_facts_and_damaged_lines(self):
+        folder = Path(self.config) / "projects" / "p"
+        folder.mkdir(parents=True)
+        event = lambda days: json.dumps({"type": "user", "timestamp": at(days)})  # noqa: E731
+        (folder / "a.jsonl").write_text(
+            "\n".join([event(50), "{not json", "[]", '"x"', event(5), '{"partial'])
+        )
+        (folder / "b.jsonl").write_text("\n".join([event(45), "{bad"]) + "\n")
+        result = self.scan()
+        self.assertEqual(result.oldest, NOW - 50 * DAY)
+        self.assertEqual(result.events_in_window, 1)
+        self.assertEqual(result.skipped_lines, 1)
+
+    def test_no_projects_folder(self):
+        result = self.scan()
+        self.assertEqual((result.events_in_window, result.oldest, result.skipped_lines), (0, None, 0))
+
+
+if __name__ == "__main__":
+    unittest.main()
