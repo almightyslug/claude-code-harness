@@ -231,6 +231,18 @@ class InstallRootTest(unittest.TestCase):
             ("managed list", managed_src, "[]", "invalid JSON: not an object"),
             ("mount line", mounts_src, "mount:\n", "invalid mounts block: "),
             ("control character", mounts_src, bad_mounts, "invalid text: control character at line 2"),
+            (
+                "C1 control U+009B",
+                managed_src,
+                '{\n  "a": "\u009b"\n}\n',
+                "invalid text: control character at line 2",
+            ),
+            (
+                "format character U+202E",
+                mounts_src,
+                "mounts:\n  - location: ‮__HOME__/repos\n    writable: true\n",
+                "invalid text: control character at line 2",
+            ),
         ]
         self.managed.parent.mkdir(parents=True)
         self.managed.write_text("{}")
@@ -238,7 +250,7 @@ class InstallRootTest(unittest.TestCase):
         for name, source, text, kind in cases:
             with self.subTest(name):
                 original = source.read_text()
-                source.write_text(text)
+                source.write_text(text, encoding="utf-8")
                 try:
                     cp = self.run_script()
                 finally:
