@@ -36,11 +36,10 @@ for f in "$SRC"/tools/*; do
 done
 
 # Skills. synced/ (account-synced) and the local-only skills stay behind.
-for s in contract edge-cases focus refine ux-spec-review impeccable; do copy "skills/$s"; done
+for s in contract edge-cases focus refine ux-spec-review; do copy "skills/$s"; done
 cp -RL "$SRC/skills/security-audit" "$DST/skills/security-audit"   # resolve the symlink into ~/.agents
 copy .agents/skills
 
-# Sub-agents. The impeccable skill spawns its own reviewers from here.
 copy agents
 
 # Continual harness: global entries only. Project entries and the rollback log stay behind.

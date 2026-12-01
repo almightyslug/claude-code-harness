@@ -32,9 +32,7 @@ ROLES = {
 }
 AGENTS = [
     "Explore", "Plan", "general-purpose", "claude", "claude-code-guide",
-    "web-fetch", "statusline-setup", "impeccable-asset-producer",
-    "impeccable-documenter", "impeccable-finish-reviewer",
-    "impeccable-manual-edit-applier",
+    "web-fetch", "statusline-setup",
 ]
 
 

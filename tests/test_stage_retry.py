@@ -41,7 +41,7 @@ class RetryCase(StartCase):
         self.addCleanup(os.chdir, before)
         os.chdir(self.repo)
         with mock.patch.dict(os.environ, env), mock.patch.object(stage, "now_utc", return_value=NOW), \
-                mock.patch.object(stage.time, "sleep", sleep), contextlib.redirect_stdout(out):
+                mock.patch.object(stage, "time", mock.Mock(wraps=time, sleep=sleep)), contextlib.redirect_stdout(out):
             code = stage.main(["start", "plan", "--spec", SPEC_REL])
         return code, out.getvalue()
 
