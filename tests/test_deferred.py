@@ -116,17 +116,17 @@ class DeferredTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, worktree.parent, ignore_errors=True)
         subprocess.run(["git", "worktree", "add", "-q", "-b", "feature", str(worktree)],
                        cwd=self.repo, env={**os.environ, **GIT_ENV}, check=True, capture_output=True)
-        self.hook("rm -rf src/old", cwd=worktree)
+        self.hook("terraform destroy", cwd=worktree)
         out = self.tool("list").stdout
-        self.assertIn(f"#1 deferred rm-recursive: cd '{worktree}' && rm -rf src/old", out)
+        self.assertIn(f"#1 deferred terraform-destroy: cd '{worktree}' && terraform destroy", out)
 
     def test_released_replay_from_other_folder_asks(self):
         pkg = self.repo / "pkg"
         pkg.mkdir()
-        self.hook("rm -rf src/old", cwd=pkg)
+        self.hook("terraform destroy", cwd=pkg)
         self.assertEqual(self.tool("release", "1").returncode, 0)
         line = self.tool("list").stdout.strip()
-        self.assertEqual(line, f"#1 released rm-recursive: cd '{pkg}' && rm -rf src/old")
+        self.assertEqual(line, f"#1 released terraform-destroy: cd '{pkg}' && terraform destroy")
         replay = line.split(": ", 1)[1]
         decision, reason = self.decision(self.hook(replay, cwd=self.repo))
         self.assertEqual(decision, "ask")
@@ -134,7 +134,7 @@ class DeferredTest(unittest.TestCase):
 
     def test_release_and_drop_by_store_key_from_other_folder(self):
         self.hook("git push --force")
-        self.hook("rm -rf src/old")
+        self.hook("terraform destroy")
         elsewhere = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
         key = self.store_key()
@@ -174,7 +174,7 @@ class DeferredTest(unittest.TestCase):
         self.hook("git push --force")
         self.assertEqual(self.remind(), {"systemMessage": REMINDER.format(n=1)})
         self.assertEqual(self.remind(), {})
-        self.hook("rm -rf src/old")
+        self.hook("terraform destroy")
         self.assertEqual(self.remind(), {"systemMessage": REMINDER.format(n=2)})
         self.assertEqual(self.remind(session="B"), {"systemMessage": REMINDER.format(n=2)})
 
@@ -242,11 +242,11 @@ class DeferredTest(unittest.TestCase):
         pkg = self.repo / "pkg"
         pkg.mkdir()
         force = "git push --force"
-        rm_head = DESTRUCTIVE_HEAD.replace("git-force-push", "rm-recursive")
+        rm_head = DESTRUCTIVE_HEAD.replace("git-force-push", "terraform-destroy")
         rows = [
             ("success", force, self.repo, force, DESTRUCTIVE_HEAD, "PostToolUse", "done"),
             ("failure", force, self.repo, force, DESTRUCTIVE_HEAD, "PostToolUseFailure", "failed"),
-            ("replay line from a subfolder", "rm -rf src/old", pkg, None, rm_head, "PostToolUse", "done"),
+            ("replay line from a subfolder", "terraform destroy", pkg, None, rm_head, "PostToolUse", "done"),
             ("rtk rewrite", force, self.repo, "rtk git push --force", DESTRUCTIVE_HEAD, "PostToolUse", "done"),
         ]
         for name, recorded, record_cwd, run, head, event, status in rows:

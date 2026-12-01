@@ -29,6 +29,11 @@ exit 1
 """
 
 
+FAKE_NOHUP = """#!/bin/sh
+exec "$@"
+"""
+
+
 def fake_caffeinate(log: Path, seconds: int) -> str:
     return f'#!/bin/sh\necho "$@" >> "{log}"\nsleep {seconds}\n'
 
@@ -42,6 +47,7 @@ class KeepAwakeTest(unittest.TestCase):
         self.log = self.bin / "caffeinate.log"
         self.install("ps", FAKE_PS)
         self.install("pgrep", FAKE_PGREP)
+        self.install("nohup", FAKE_NOHUP)
         self.install("caffeinate", fake_caffeinate(self.log, 0))
 
     def install(self, name: str, body: str) -> None:

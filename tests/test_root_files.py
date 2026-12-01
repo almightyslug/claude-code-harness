@@ -89,6 +89,7 @@ class ManagedSettingsTest(unittest.TestCase):
                 "__HOME__/.cargo/.package-cache",
                 "__HOME__/.cargo/.package-cache-mutate",
                 "__HOME__/.cargo/.global-cache",
+                "__USER_TEMP__",
             ],
         )
 
