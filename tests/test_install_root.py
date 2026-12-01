@@ -184,6 +184,21 @@ class InstallRootTest(unittest.TestCase):
                 self.assertEqual(self.colima.read_text(), expected)
                 self.assertIn(COLIMA_LINE, cp.stdout)
 
+    def test_colima_owner_not_root_is_offered_again(self) -> None:
+        self.run_script(tty_answer="y\n")
+        self.write_colima("cpu: 2\n" + self.rendered("colima-mounts.yaml"))
+        other_owner = {"HARNESS_ROOT_UID": str(os.geteuid() + 1)}
+        check = self.run_script("--check", env_extra=other_owner)
+        self.assertIn(f"WARNING: {self.colima}: is not owned by root.", check.stderr.splitlines())
+        self.assertIn(f"{PREFIX}{self.colima}: up to date", self.run_script().stdout.splitlines())
+        inode = self.colima.stat().st_ino
+        cp = self.run_script(tty_answer="y\n", env_extra=other_owner)
+        self.assertEqual(cp.returncode, 0, cp.stderr)
+        self.assertIn(f"{PREFIX}Install {self.colima}? [y/N] ", cp.stdout)
+        self.assertFalse(any(line.startswith("---") for line in cp.stdout.splitlines()), cp.stdout)
+        self.assertIn(COLIMA_LINE, cp.stdout)
+        self.assertNotEqual(self.colima.stat().st_ino, inode)
+
     def test_no_colima_profile(self) -> None:
         cp = self.run_script()
         line = (
