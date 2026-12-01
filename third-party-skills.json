@@ -20,12 +20,6 @@
     "commit": null,
     "sha256": "c7970d862af9b8bfd7601f31db6d3ea638c6e833f2f8bcf81293bcdb36f3f6f4"
   },
-  "claude/skills/impeccable": {
-    "kind": "third-party",
-    "source": "https://github.com/pbakaus/impeccable",
-    "commit": "8a0e198da34ebc5b936a9d5975fb7a3b1cf353b7",
-    "sha256": "3445b393c71bd5a1e138670a2579fbc2aa6a59883ba91d516c5371f00b89c611"
-  },
   "claude/.agents/skills/cavecrew": {
     "kind": "third-party",
     "source": "https://github.com/JuliusBrussee/caveman",

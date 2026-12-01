@@ -162,7 +162,7 @@ class ReportGateTest(unittest.TestCase):
 
     def test_json_from_agent_without_schema_skips_labels(self) -> None:
         self.edits("src/a.py")
-        self.assert_allowed(self.handback("impeccable-manual-edit-applier", json.dumps({"applied": 2})))
+        self.assert_allowed(self.handback("statusline-setup", json.dumps({"applied": 2})))
 
     def test_clean_handback_resets_count_and_deletes_defects(self) -> None:
         bad = json.dumps(implementer_report(status="x"))

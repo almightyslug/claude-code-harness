@@ -125,22 +125,6 @@
     {
       "agent": "statusline-setup",
       "models": ["sonnet", "haiku", "opus", "fable"]
-    },
-    {
-      "agent": "impeccable-asset-producer",
-      "models": ["sonnet", "haiku", "opus", "fable"]
-    },
-    {
-      "agent": "impeccable-documenter",
-      "models": ["sonnet", "haiku", "opus", "fable"]
-    },
-    {
-      "agent": "impeccable-finish-reviewer",
-      "models": ["sonnet", "haiku", "opus", "fable"]
-    },
-    {
-      "agent": "impeccable-manual-edit-applier",
-      "models": ["sonnet", "haiku", "opus", "fable"]
     }
   ]
 }
