@@ -20,6 +20,9 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "hooks"))
 from _paths import main_repo_root, repo_key  # noqa: E402
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import _dead_weight  # noqa: E402
+
 GAP_LIMIT_SECONDS = 15 * 60
 REVIEWER_TYPES = {
     "task-reviewer", "re-reviewer", "branch-reviewer",
@@ -395,6 +398,8 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     close.add_argument("--start", type=_time_arg)
     close.add_argument("--end", type=_time_arg)
     close.add_argument("--approx", action="store_true")
+    dead_weight = commands.add_parser("dead-weight", help="print reviewer yield and guard refusals of all projects")
+    dead_weight.add_argument("--days", default="30", help="number of days back from now, default 30")
     return parser.parse_args(argv)
 
 
@@ -755,12 +760,23 @@ def _close(args: argparse.Namespace, root: str) -> int:
     return 0
 
 
+def _dead_weight_command(args: argparse.Namespace) -> int:
+    if not re.fullmatch(r"[0-9]+", args.days) or int(args.days) == 0:
+        print("--days needs a whole number above 0, for example --days 30.", file=sys.stderr)
+        return 2
+    print("Counting the session logs of all projects...", file=sys.stderr)
+    print(_dead_weight.report(_config_dir(), REVIEWER_TYPES, int(args.days), time.time()))
+    return 0
+
+
 def main(argv: list[str]) -> int:
     """Run the command line; return the exit code."""
     try:
         args = _parse_args(argv)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
+    if args.command == "dead-weight":
+        return _dead_weight_command(args)
     root = main_repo_root(os.getcwd())
     if root is None:
         print("The current folder is not in a git repository. Run the command inside a repository.")

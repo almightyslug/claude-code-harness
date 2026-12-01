@@ -105,6 +105,11 @@ context and the owner questions of each cycle in
 `~/.claude/state/cycles.jsonl`. Changes to the cycle itself are measured
 against these numbers.
 
+`claude/tools/cycle-stats.py dead-weight [--days N]` prints, from the session
+logs of all projects in the last N days (default 30), the share of runs of
+each reviewer agent that asked for changes and the refusal count of each guard
+hook.
+
 ## One cycle, as the owner sees it
 
 The owner asks for a weekly check that shows when a model gets worse at

@@ -256,3 +256,83 @@ def scan(config_dir: str, reviewer_types: Iterable[str], guard_names: Iterable[s
                 elif found == CHANGES:
                     counts.changes += 1
     return result
+
+
+LOW_YIELD_MIN_RUNS = 10
+LEGEND = ("changes: runs that asked for changes; share: changes of the readable runs; "
+          "unreadable: runs still in progress or with a report the tool cannot read")
+
+
+def share_text(changes: int, readable: int) -> str:
+    """Return the whole percent of changes in the readable runs, half up; "-" without readable runs."""
+    if readable == 0:
+        return "-"
+    return f"{(200 * changes + readable) // (2 * readable)}%"
+
+
+def _table(header: list[str], rows: list[list[str]], marks: list[str]) -> list[str]:
+    widths = [max(len(row[i]) for row in [header, *rows]) for i in range(len(header))]
+    lines = []
+    for row, mark in zip([header, *rows], ["", *marks]):
+        cells = [row[0].ljust(widths[0])] + [cell.rjust(widths[i]) for i, cell in enumerate(row) if i]
+        lines.append(("  ".join(cells) + (f"  {mark}" if mark else "")).rstrip())
+    return lines
+
+
+def _reviewer_mark(changes: int, readable: int) -> str:
+    if readable == 0:
+        return ""
+    if readable < LOW_YIELD_MIN_RUNS:
+        return "few runs"
+    return "low yield" if changes * 10 < readable else ""
+
+
+def _reviewer_lines(result: ScanResult) -> list[str]:
+    rows: list[list[str]] = []
+    marks: list[str] = []
+    for name in sorted(result.reviewers):
+        counts = result.reviewers[name]
+        readable = counts.runs - counts.unreadable
+        rows.append([name, str(counts.runs), str(counts.changes), share_text(counts.changes, readable),
+                     str(counts.unreadable)])
+        marks.append(_reviewer_mark(counts.changes, readable))
+    return _table(["reviewer", "runs", "changes", "share", "unreadable"], rows, marks)
+
+
+def _guard_lines(result: ScanResult, hooks: Hooks) -> list[str]:
+    names = sorted(result.refusals)
+    rows = [[name, str(result.refusals[name])] for name in names]
+    marks = ["" if result.refusals[name] else "no refusal (ask decisions not counted)" for name in names]
+    lines = _table(["guard", "refusals"], rows, marks)
+    lines.append("Counts refusals only. An ask decision is not counted.")
+    if hooks.stop:
+        lines.append("not counted (Stop hooks: no refusal of theirs is found in the logs): " + ", ".join(hooks.stop))
+    if hooks.no_python:
+        lines.append("not counted (runs no Python file, so not a guard): " + ", ".join(hooks.no_python))
+    return lines
+
+
+def _date(when: float) -> str:
+    return datetime.fromtimestamp(when).strftime("%Y-%m-%d")
+
+
+def report(config_dir: str, reviewer_types: Iterable[str], days: int, now: float) -> str:
+    """Return the dead-weight report text of all projects of a config folder, without a final newline."""
+    settings_path = f"{config_dir}/settings.json"
+    hooks = read_hooks(settings_path)
+    start = now - days * 86400
+    result = scan(config_dir, reviewer_types, hooks.guards if hooks else [], start, now)
+    head = f"dead weight, last {days} days ({_date(start)} .. {_date(now)}), all projects"
+    if result.events_in_window == 0:
+        return f"{head}\nNo session logs in the last {days} days under {config_dir}/projects."
+    if result.oldest is not None and _date(result.oldest) > _date(start):
+        head += f", logs kept from {_date(result.oldest)}"
+    lines = [head, "", *_reviewer_lines(result), LEGEND, ""]
+    if hooks is None:
+        lines.append(f"settings not readable: {settings_path}. "
+                     "The file is missing or is not valid JSON; the guard table needs it.")
+    else:
+        lines.extend(_guard_lines(result, hooks))
+    if result.skipped_lines:
+        lines.append(f"Skipped damaged log lines: {result.skipped_lines}")
+    return "\n".join(lines)

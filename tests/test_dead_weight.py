@@ -256,6 +256,113 @@ class ScanTest(unittest.TestCase):
         result = self.scan()
         self.assertEqual((result.events_in_window, result.oldest, result.skipped_lines), (0, None, 0))
 
+REPORT_TYPES = {"branch-reviewer", "re-reviewer", "spec-logic-reviewer", "spec-ux-reviewer", "task-reviewer"}
+CHANGES_REPORT = '{"verdict": "changes_requested"}'
+APPROVE_REPORT = '{"verdict": "approve"}'
+LEGEND = ("changes: runs that asked for changes; share: changes of the readable runs; "
+          "unreadable: runs still in progress or with a report the tool cannot read")
+
+
+def settings(config, data):
+    Path(config, "settings.json").write_text(json.dumps(data))
+
+
+def hook_entry(*commands):
+    return {"matcher": "", "hooks": [{"type": "command", "command": c} for c in commands]}
+
+
+class ReportTest(unittest.TestCase):
+    def setUp(self):
+        self.config = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.config, ignore_errors=True)
+
+    def runs(self, agent_type, total, changes, prefix):
+        for number in range(total):
+            verdict = CHANGES_REPORT if number < changes else APPROVE_REPORT
+            agent(self.config, agent_type, [assistant(2, [handback(verdict)])], f"{prefix}{number}")
+
+    def main_file(self, rows, raw_lines=()):
+        path = Path(self.config) / "projects" / "p" / "s.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows) + "".join(f"{x}\n" for x in raw_lines))
+
+    def report(self, types=REPORT_TYPES):
+        return dw.report(self.config, types, 30, NOW)
+
+    def test_share_text(self):
+        for changes, readable, expected in [(1, 8, "13%"), (2, 3, "67%"), (1, 200, "1%"), (0, 5, "0%"), (0, 0, "-")]:
+            with self.subTest(changes=changes, readable=readable):
+                self.assertEqual(dw.share_text(changes, readable), expected)
+
+    def test_full_report(self):
+        self.runs("branch-reviewer", 10, 1, "b")
+        self.runs("re-reviewer", 3, 2, "r")
+        agent(self.config, "spec-ux-reviewer", [assistant(2, [handback("Report: x")])], "u0")
+        self.runs("task-reviewer", 12, 1, "t")
+        self.main_file(
+            [
+                refusal(20, "x"),
+                refusal(1, "PreToolUse:Agent hook error: agent_guard: no"),
+                refusal(1, "PreToolUse:Agent hook error: agent_guard: no"),
+                refusal(1, "PreToolUse:Bash hook error: bash_guard: no"),
+            ],
+            raw_lines=["{bad"],
+        )
+        settings(self.config, {"hooks": {
+            "PreToolUse": [
+                hook_entry("python3 /h/agent_guard.py", "python3 /h/bash_guard.py", "python3 /h/config_gate.py"),
+                hook_entry("rtk hook claude"),
+            ],
+            "Stop": [hook_entry("bash '/h/gate_guard.sh'", "python3 /h/deferred.py remind")],
+        }})
+        expected = [
+            "dead weight, last 30 days (2026-11-01 .. 2026-12-01), all projects, logs kept from 2026-11-11",
+            "",
+            "reviewer             runs  changes  share  unreadable",
+            "branch-reviewer        10        1    10%           0",
+            "re-reviewer             3        2    67%           0  few runs",
+            "spec-logic-reviewer     0        0      -           0",
+            "spec-ux-reviewer        1        0      -           1",
+            "task-reviewer          12        1     8%           0  low yield",
+            LEGEND,
+            "",
+            "guard        refusals",
+            "agent_guard         2",
+            "bash_guard          1",
+            "config_gate         0  no refusal (ask decisions not counted)",
+            "Counts refusals only. An ask decision is not counted.",
+            "not counted (Stop hooks: no refusal of theirs is found in the logs): deferred, gate_guard",
+            "not counted (runs no Python file, so not a guard): rtk",
+            "Skipped damaged log lines: 1",
+        ]
+        self.assertEqual(self.report(), "\n".join(expected))
+
+    def test_settings_not_readable(self):
+        self.runs("task-reviewer", 1, 0, "t")
+        lines = self.report({"task-reviewer"}).split("\n")
+        index = lines.index(LEGEND)
+        self.assertEqual(lines[index + 1:], [
+            "",
+            f"settings not readable: {self.config}/settings.json. "
+            "The file is missing or is not valid JSON; the guard table needs it.",
+        ])
+
+    def test_empty_window(self):
+        self.main_file([refusal(40, "x")])
+        expected = ("dead weight, last 30 days (2026-11-01 .. 2026-12-01), all projects\n"
+                    f"No session logs in the last 30 days under {self.config}/projects.")
+        self.assertEqual(self.report(), expected)
+        empty = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, empty, ignore_errors=True)
+        self.assertEqual(dw.report(empty, REPORT_TYPES, 30, NOW), expected.replace(self.config, empty))
+
+    def test_empty_not_counted_lines_are_omitted(self):
+        self.main_file([refusal(1, "x")])
+        settings(self.config, {"hooks": {"PreToolUse": [hook_entry("python3 /h/bash_guard.py")]}})
+        lines = self.report().split("\n")
+        self.assertFalse([line for line in lines if line.startswith("not counted")])
+        self.assertIn("bash_guard         0  no refusal (ask decisions not counted)", lines)
+
 
 if __name__ == "__main__":
     unittest.main()
