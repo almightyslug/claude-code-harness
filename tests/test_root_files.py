@@ -36,7 +36,7 @@ def sandbox() -> dict:
 class ManagedSettingsTest(unittest.TestCase):
     def test_sandbox_flags(self):
         data = json.loads((ROOT / "managed-settings.json").read_text())
-        self.assertEqual(set(data), {"sandbox"})
+        self.assertEqual(set(data), {"env", "sandbox"})
         box = data["sandbox"]
         self.assertIs(box["enabled"], True)
         self.assertIs(box["failIfUnavailable"], True)
@@ -54,6 +54,11 @@ class ManagedSettingsTest(unittest.TestCase):
                 "filesystem",
             },
         )
+
+    def test_pip_checks_certificates_without_trustd(self):
+        # pip 26 verifies TLS through the macOS trust service, which the sandbox closes.
+        data = json.loads((ROOT / "managed-settings.json").read_text())
+        self.assertEqual(data["env"], {"PIP_USE_DEPRECATED": "legacy-certs"})
 
     def test_network(self):
         net = sandbox()["network"]

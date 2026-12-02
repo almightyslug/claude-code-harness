@@ -1,4 +1,7 @@
 {
+  "env": {
+    "PIP_USE_DEPRECATED": "legacy-certs"
+  },
   "sandbox": {
     "enabled": true,
     "failIfUnavailable": true,
