@@ -38,6 +38,7 @@ components:
   credentials-files: { kind: datastore, zone: machine, transactional: false, keeps: [api-keys], description: The key files outside the repository. }
   github:            { kind: external, zone: internet, description: "Push, pull requests, checks." }
   jev:               { kind: external, zone: internet, description: The spec coverage check. }
+  anthropic-api:     { kind: external, zone: internet, description: "The Anthropic API at api.anthropic.com. The managed sandbox allowlist lets every sandboxed command reach it." }
   stage-session:     { kind: llm, zone: machine, description: A headless Claude Code session (claude -p) that runs one pipeline stage. }
   herdr:             { kind: external, zone: machine, description: The herdr terminal workspace manager. It shows the state of each agent pane. }
   herdr-rule:        { kind: job, zone: machine, description: "herdr-rule.py: it adds the background command rule to the local herdr detection manifest for Claude Code." }
@@ -66,6 +67,7 @@ flows:
   run-context-budget: { from: developer, to: context-budget }
   run-stage:          { from: developer, to: stage-runner, writes: [harness-state, repo-files] }
   stage-call:         { from: stage-runner, to: stage-session }
+  stage-session-api:  { from: stage-session, to: anthropic-api, auth: token, description: "The model calls of a stage session that a sandboxed command starts. They go through the sandbox proxy." }
   stage-jev:          { from: stage-runner, to: jev, auth: token, carries: [api-keys] }
   stage-report:       { from: stage-runner, to: developer, description: The result text of a stage. }
   stage-label:        { from: stage-runner, to: herdr, description: The stage name in the agent row while a stage runs. }
