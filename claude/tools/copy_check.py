@@ -19,7 +19,7 @@ import tempfile
 import threading
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path, PurePosixPath
 from types import TracebackType
@@ -52,6 +52,19 @@ JSCPD_FORMATS = "python,rust,javascript,typescript,tsx,bash"
 LIST_NAME = "known-copies.json"
 LIST_VERSION = 1
 MAP_NAME = "KNOWLEDGE.md"
+LOCK_NAME = "known-copies.json.lock"
+SETUP_HELP = """\
+Setup of a new project:
+1. Copy `~/.claude/tools/copy_check.py` into the project, and copy
+   `requirements-copy-check.txt` of the harness repository into the project
+   root.
+2. Install the Python packages with the command above.
+3. Add `package.json` with jscpd at the pinned version as the only
+   development dependency, run `npm ci`, and add `node_modules/` to
+   `.gitignore`.
+4. Add `python3 <path>/copy_check.py check` to the check command.
+5. Run `copy_check.py init` once, and commit `known-copies.json`.
+"""
 PROGRESS_SECONDS = 3.0
 KINDS = ("jscpd", "same-name")
 STATUSES = ("found", "kept")
@@ -782,13 +795,179 @@ def check_lines(repo: Path, entries: Sequence[Entry], scan: Scan) -> tuple[list[
     return lines, 1 if fresh or stale or findings else 0
 
 
+def _scan(repo: Path) -> Scan:
+    with Progress() as progress:
+        return scan(repo, progress)
+
+
 def _check(repo: Path) -> int:
     entries = load_list(repo)
-    with Progress() as progress:
-        result = scan(repo, progress)
-    lines, status = check_lines(repo, entries, result)
+    lines, status = check_lines(repo, entries, _scan(repo))
     print("\n".join(lines))
     return status
+
+
+class Refusal(CopyCheckError):
+    """A command that refuses to write; its text is the whole exit-1 line."""
+
+
+class ListLock:
+    """The lock file of the list; a second holder is refused."""
+
+    def __init__(self, repo: Path) -> None:
+        self._path = repo / LOCK_NAME
+
+    def __enter__(self) -> ListLock:
+        try:
+            os.close(os.open(self._path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        except FileExistsError as err:
+            raise Refusal(
+                f"{LIST_NAME} is being written by another run (lock file {LOCK_NAME}); "
+                "run the command again when it ends, or delete the lock file "
+                "when no other run is active"
+            ) from err
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self._path.unlink(missing_ok=True)
+
+
+def file_hashes(repo: Path) -> dict[str, str]:
+    """Return the SHA-256 of each code file of the repository."""
+    return {
+        rel: hashlib.sha256(read_source(repo, rel)).hexdigest() for rel in list_files(repo).code
+    }
+
+
+def _entry_data(entry: Entry) -> dict[str, object]:
+    data: dict[str, object] = {"id": entry.id, "kind": entry.kind, "files": list(entry.files)}
+    if entry.name is not None:
+        data["name"] = entry.name
+    data.update(status=entry.status, reason=entry.reason)
+    return data
+
+
+def write_list(repo: Path, entries: Sequence[Entry]) -> None:
+    """Replace the list of known copies in one atomic step."""
+    ordered = sorted(entries, key=lambda e: (e.files, e.kind, e.name or ""))
+    text = json.dumps(
+        {"version": LIST_VERSION, "entries": [_entry_data(e) for e in ordered]}, indent=2
+    )
+    with tempfile.NamedTemporaryFile(
+        "w", dir=repo, prefix="known-copies.", suffix=".tmp", delete=False, encoding="utf-8"
+    ) as temporary:
+        try:
+            temporary.write(text + "\n")
+            temporary.flush()
+            os.fsync(temporary.fileno())
+            os.replace(temporary.name, repo / LIST_NAME)
+        except BaseException:
+            Path(temporary.name).unlink(missing_ok=True)
+            raise
+
+
+def _save(repo: Path, hashes_at_start: dict[str, str], entries: Sequence[Entry]) -> None:
+    _require_unchanged(repo, hashes_at_start)
+    write_list(repo, entries)
+
+
+def _require_unchanged(repo: Path, hashes_at_start: dict[str, str]) -> None:
+    if file_hashes(repo) != hashes_at_start:
+        raise Refusal("files changed during the run; run the command again")
+
+
+def _as_entry(copy: Copy, status: str = "found", reason: str = "") -> Entry:
+    return Entry(copy.id, copy.kind, copy.files, copy.name, status, reason)
+
+
+def _init(repo: Path) -> str:
+    with ListLock(repo):
+        if (repo / LIST_NAME).exists():
+            raise Refusal(
+                f"{LIST_NAME} exists; init runs once per project; use keep, prune or move"
+            )
+        before = file_hashes(repo)
+        entries = [_as_entry(copy) for copy in _scan(repo).copies]
+        _save(repo, before, entries)
+    jscpd = sum(1 for e in entries if e.kind == "jscpd")
+    same_name = len(entries) - jscpd
+    return f"{LIST_NAME} written: {len(entries)} copies ({jscpd} jscpd, {same_name} same-name)"
+
+
+def _keep(repo: Path, copy_id: str, reason: str) -> str:
+    if reason.strip() == "":
+        raise Refusal("--reason is empty; write why the copies stay apart")
+    with ListLock(repo):
+        entries = load_list(repo)
+        before = file_hashes(repo)
+        result = _scan(repo)
+        kept = [e for e in entries if e.id == copy_id and e.status == "found"]
+        fresh = [c for c in new_copies(entries, result) if c.id == copy_id]
+        if kept:
+            entries = [
+                replace(e, status="kept", reason=reason) if e in kept else e for e in entries
+            ]
+        elif fresh:
+            entries = [*entries, _as_entry(fresh[0], "kept", reason)]
+        else:
+            raise Refusal(
+                f"no new copy and no found entry has the id {copy_id}; "
+                "run copy_check.py check for the ids"
+            )
+        _save(repo, before, entries)
+    return f"copy {copy_id} kept: {reason}"
+
+
+def _prune(repo: Path) -> str:
+    with ListLock(repo):
+        entries = load_list(repo)
+        before = file_hashes(repo)
+        stale = stale_entries(entries, _scan(repo))
+        _require_unchanged(repo, before)
+        if not stale:
+            return "no stale entry"
+        gone = {e.key for e in stale}
+        write_list(repo, [e for e in entries if e.key not in gone])
+    return f"removed {len(stale)} stale entries: {', '.join(e.id for e in stale)}"
+
+
+def _moved(entry: Entry, old: str, new: str) -> Entry:
+    first, second = sorted(new if file == old else file for file in entry.files)
+    files = (first, second)
+    return replace(entry, id=id_of(key_of(entry.kind, files, entry.name)), files=files)
+
+
+def _move(repo: Path, old: str, new: str) -> str:
+    with ListLock(repo):
+        entries = load_list(repo)
+        before = file_hashes(repo)
+        if not any(old in e.files for e in entries):
+            raise Refusal(f"no entry names {old}")
+        if new not in list_files(repo).code:
+            raise Refusal(f"{new} is not in the file list (missing, ignored or not a code file)")
+        moved = [(e, _moved(e, old, new)) if old in e.files else (e, e) for e in entries]
+        owners = {e.key: e for e in entries if old not in e.files}
+        for before_move, after in moved:
+            if before_move is after:
+                continue
+            owner = owners.setdefault(after.key, before_move)
+            if owner is not before_move:
+                raise Refusal(
+                    f"moving {old} to {new} gives entry {before_move.id} "
+                    f"the key of entry {owner.id}; "
+                    "run copy_check.py prune or edit the two entries"
+                )
+        for before_move, after in moved:
+            if after.files[0] == after.files[1]:
+                raise Refusal(f"moving {old} to {new} gives entry {before_move.id} one file twice")
+        _save(repo, before, [after for _, after in moved])
+    count = sum(1 for e in entries if old in e.files)
+    return f"moved {old} to {new} in {count} entries"
 
 
 def main(argv: list[str]) -> int:
@@ -799,14 +978,41 @@ def main(argv: list[str]) -> int:
         option.add_argument("--repo", metavar="PATH", default=default)
         return option
 
-    parser = argparse.ArgumentParser(prog="copy_check.py", parents=[repo_option(".")])
-    commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser(
-        "check", parents=[repo_option(argparse.SUPPRESS)], help="compare the copies with the list"
+    parser = argparse.ArgumentParser(
+        prog="copy_check.py",
+        parents=[repo_option(".")],
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=SETUP_HELP,
     )
+    commands = parser.add_subparsers(dest="command", required=True)
+    hidden = repo_option(argparse.SUPPRESS)
+    commands.add_parser("check", parents=[hidden], help="compare the copies with the list")
+    commands.add_parser("init", parents=[hidden], help="write the list with every copy found")
+    keep = commands.add_parser("keep", parents=[hidden], help="keep a copy, with a reason")
+    keep.add_argument("id")
+    keep.add_argument("--reason", required=True)
+    commands.add_parser("prune", parents=[hidden], help="remove the stale entries")
+    move = commands.add_parser("move", parents=[hidden], help="follow a file rename in the list")
+    move.add_argument("old_path")
+    move.add_argument("new_path")
     args = parser.parse_args(argv)
+    repo = Path(args.repo)
     try:
-        return _check(Path(args.repo))
+        if args.command == "check":
+            return _check(repo)
+        if args.command == "init":
+            message = _init(repo)
+        elif args.command == "keep":
+            message = _keep(repo, args.id, args.reason)
+        elif args.command == "prune":
+            message = _prune(repo)
+        else:
+            message = _move(repo, args.old_path, args.new_path)
+        print(message)
+        return 0
+    except Refusal as err:
+        print(err)
+        return 1
     except CopyCheckError as err:
         print(err)
     except Exception as err:  # noqa: BLE001  every failure ends in an exit-2 line
