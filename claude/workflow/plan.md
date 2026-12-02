@@ -14,7 +14,9 @@ A repo's own CLAUDE.md wins on conflict.
    before the task skips the task review. A task that fixes a class tests it
    with input variants. The plan head, before the first task, carries one
    line `Checks: <command>`: the full local test command of the repo. The
-   driver runs it after each task but the last.
+   driver runs it after each task but the last. A package that a task or
+   `Checks:` needs goes into the project (Python `.venv`, `npm ci`), and the
+   commands call it from there: the sandbox refuses a machine-wide install.
    Every task carries one line `Depends on: none` or `Depends on: <N>, <M>, ...`
    with the numbers of the tasks whose output the task uses. The line names
    only earlier tasks, that is, tasks with a lower number. Do not name a task

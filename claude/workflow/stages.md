@@ -14,7 +14,7 @@ Run `python3 ~/.claude/tools/stage.py cycle next --spec <spec>` and do the line 
 
 ## Run a stage
 
-- Run every `start` and `resume` with Bash `run_in_background` and `timeout: 7200000`. The exit notice of the command wakes the main session. Do not poll.
+- Run every `start` and `resume` with Bash `run_in_background` and `timeout: 7200000`, as its own Bash call, with nothing before or after it; write an answers file with a separate call. The exit notice of the command wakes the main session. Do not poll.
 - A stage can run longer than 2 hours. When the command ends by its timeout, run `stage.py show`. If it prints `state: running`, start a background wait with `run_in_background` and `timeout: 7200000`:
   `until ! python3 ~/.claude/tools/stage.py show <stage> --plan <plan> | grep -qx 'state: running'; do sleep 60; done`
   For the plan stage, use `--spec <spec>` in place of `--plan <plan>`. Start the wait again when it ends by its timeout and the state is still `running`.

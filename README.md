@@ -20,10 +20,11 @@ Warp plugin, the herdr hooks and the `keep_awake` hook. Read `claude/` and
   recent hook events (`SubagentStart`, `UserPromptExpansion`,
   `PostToolUseFailure`); an older version can skip them with no error.
 - `python3` 3.11 or later, `perl` and `node`.
-- The copy check of this repository needs
-  `python3 -m venv --system-site-packages .venv && .venv/bin/python -m pip install --require-hashes -r requirements-copy-check.txt`
+- The local checks of this repository need
+  `python3 -m venv --system-site-packages .venv && .venv/bin/python -m pip install --require-hashes -r requirements-copy-check.txt && .venv/bin/python -m pip install pytest==9.1.1 pytest-xdist==3.8.0`
   and `npm ci`. The full local check is
-  `.venv/bin/python -m unittest discover tests && node --test tests/ claude/tools/ && .venv/bin/python claude/tools/copy_check.py check`.
+  `.venv/bin/python -m pytest tests -q -p no:cacheprovider -n auto && node --test tests/ claude/tools/ && .venv/bin/python claude/tools/copy_check.py check`.
+  `-n auto` runs the Python tests on all cores, as CI does.
 - The `superpowers` plugin. The spec, plan and execution skills of the cycle
   come from it. `install.sh` installs it with the other enabled plugins.
 - Optional: `rtk` (a shorter Bash output; `install.sh` installs it with
