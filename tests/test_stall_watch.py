@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -190,6 +191,43 @@ class StallWatchTest(unittest.TestCase):
         )
         self.assertEqual(cp.returncode, 1)
         self.assertIn("stalled: a1", cp.stdout)
+
+    def loop_process(self, session=SESSION):
+        cmd = [
+            sys.executable, str(TOOLS / "stall-watch.py"),
+            "--projects", str(self.projects), "--session", session,
+            "--minutes", "15", "--loop", "0.2",
+        ]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(proc.communicate)
+        self.addCleanup(proc.kill)
+        return proc
+
+    def real_agent(self, agent_id):
+        stamp = (datetime.now(timezone.utc) - timedelta(minutes=30)).isoformat()
+        entry = {"type": "user", "timestamp": stamp, "message": {"content": "go"}}
+        path = self.session / "subagents" / f"agent-{agent_id}.jsonl"
+        path.write_text(json.dumps(entry) + "\n")
+
+    def test_loop_reports_each_stall_once(self):
+        self.real_agent("a1")
+        proc = self.loop_process()
+        time.sleep(1.5)
+        self.real_agent("a2")
+        time.sleep(1.5)
+        self.assertIsNone(proc.poll())
+        proc.kill()
+        out, err = proc.communicate()
+        stalled = [line.split()[1] for line in out.splitlines() if line.startswith("stalled:")]
+        self.assertEqual(sorted(stalled), ["a1", "a2"], err)
+
+    def test_loop_keeps_running_without_session_folder(self):
+        proc = self.loop_process(session="missing")
+        time.sleep(1)
+        self.assertIsNone(proc.poll())
+        proc.kill()
+        _, err = proc.communicate()
+        self.assertGreaterEqual(err.count("session folder not found: 'missing'"), 2, err)
 
 
 if __name__ == "__main__":

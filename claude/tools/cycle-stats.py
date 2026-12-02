@@ -18,9 +18,12 @@ import time
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "hooks"))
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import _sandbox_hint  # noqa: E402
+
+_sandbox_hint.install("cycle-stats.py")
 from _paths import main_repo_root, repo_key  # noqa: E402
 
-sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import _dead_weight  # noqa: E402
 import _transcripts  # noqa: E402
 

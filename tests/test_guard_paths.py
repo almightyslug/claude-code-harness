@@ -14,6 +14,16 @@ class GuardPathsTest(unittest.TestCase):
     def test_the_module_that_plan_check_imports_is_a_guard_path(self):
         self.assertTrue(is_guard("claude/tools/todo-check.mjs"))
 
+    def test_root_sources_and_installer_are_guard_paths(self):
+        for path in (
+            "install-root.sh",
+            "claude/root/managed-settings.json",
+            "claude/root/colima-mounts.yaml",
+            "install_root/main.py",
+            "install_root/files.py",
+        ):
+            self.assertTrue(is_guard(path), path)
+
 
 if __name__ == "__main__":
     unittest.main()

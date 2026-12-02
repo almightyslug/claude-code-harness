@@ -1,0 +1,3 @@
+mounts:
+  - location: __HOME__/repos
+    writable: true

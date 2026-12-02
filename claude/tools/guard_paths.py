@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from pathlib import PurePosixPath
 
-GUARD_DIRS = {"hooks", ".github"}
+GUARD_DIRS = {"hooks", ".github", "install_root"}
 GUARD_NAMES = {
     "settings.json", "settings.local.json", "install.sh", "stage.py", "deferred.py",
     "guard_paths.py", "task_driver.py", "short-path.py", "short-path.toml", "plan-check.mjs",
-    "todo-check.mjs",
+    "todo-check.mjs", "install-root.sh", "managed-settings.json", "colima-mounts.yaml",
 }
 
 

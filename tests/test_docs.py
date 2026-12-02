@@ -327,6 +327,47 @@ class DocsTest(unittest.TestCase):
                        "the full cycle, or a change of the diff and a new run"):
             self.assertIn(needle, body)
 
+    def test_common_has_the_bare_command_rule(self):
+        self.assertIn(
+            "- A harness tool call is one bare command, with no `cd`, `;`, `&&`, `|`, `>`, loop or `$(...)`; "
+            "the working folder of the session is the repository.",
+            text("workflow/common.md"),
+        )
+
+    def test_sandbox_guidance(self):
+        rules = joined(text("RULES.md"))
+        readme_text = (CLAUDE.parent / "README.md").read_text()
+        readme = joined(readme_text)
+        self.assertIn(
+            "A command that the sandbox denies (`Operation not permitted`, a blocked host) is not run again "
+            "in another form. Tell the owner the command, the path or host, and that the change goes into "
+            "`claude/root/managed-settings.json`, then `sudo ./install-root.sh`.",
+            rules,
+        )
+        self.assertIn("## Sandbox", readme_text)
+        for needle in (
+            "A command that the sandbox denies (`Operation not permitted`, a blocked host) is not run again "
+            "in another form.",
+            "Start colima with `colima start --save-config=false`: a plain `colima start` fails, because colima "
+            "rewrites `colima.yaml` on every start and the file is owned by root.",
+            "A command that runs outside the sandbox keeps the full rights of the owner, and so does every "
+            "command it runs: `gh`, `brew` and `docker` run the code they are given, and a harness tool such as "
+            "`stage.py` runs the `Checks:` command of a plan outside the sandbox.",
+        ):
+            self.assertIn(needle, readme)
+        section = readme_text.split("## Restore on a new machine")[1].split("\n## ")[0]
+        lines = [line.strip() for line in section.splitlines()]
+        index = next(i for i, line in enumerate(lines) if line.startswith("./install.sh"))
+        self.assertEqual(lines[index + 1], "sudo ./install-root.sh")
+
+    def test_workflow_tool_calls_are_one_line(self):
+        files = list(CLAUDE.glob("workflow/*.md")) + list(CLAUDE.glob("skills/*/SKILL.md"))
+        for path in files:
+            for number, line in enumerate(path.read_text().splitlines(), 1):
+                if "~/.claude/tools/" in line:
+                    with self.subTest(file=path.name, line=number):
+                        self.assertFalse(line.endswith("\\"))
+
 
 if __name__ == "__main__":
     unittest.main()

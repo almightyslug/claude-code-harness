@@ -146,11 +146,48 @@ review.
 git clone <this repo> ~/repos/claude-harness
 cd ~/repos/claude-harness
 ./install.sh            # add --no-plugins to copy files only
+sudo ./install-root.sh
 ```
 
 Requirements: `python3`, `perl`, and Homebrew or a preinstalled `rtk` (the script installs `rtk` with `brew install rtk` when it is missing); `node` for the tools;
 `claude` for the plugin step. Files that the restore overwrites are saved first
 to `~/.claude/backups/pre-restore-<time>.tar.gz`.
+
+## Sandbox
+
+The sandbox limits the Bash commands of Claude Code. It allows writes only in
+the working folder, the sandbox temp folder, the macOS per-user temp folder and
+the package caches. It denies reads of `~/.ssh`, `~/.env` and `~/.aws`. It
+allows network access only to the hosts in the list in
+`claude/root/managed-settings.json`.
+
+These commands run outside the sandbox: the harness tools, `gh`, `docker`,
+`brew install`, `brew upgrade` and `install.sh` of this repository by its
+absolute path. A command that runs outside the sandbox keeps the full rights of
+the owner, and so does every command it runs: `gh`, `brew` and `docker` run the
+code they are given, and a harness tool such as `stage.py` runs the `Checks:`
+command of a plan outside the sandbox.
+
+The colima mounts are in `claude/root/colima-mounts.yaml`. Only `~/repos` is
+mounted, and the mounts are active after `colima restart`. Start colima with
+`colima start --save-config=false`: a plain `colima start` fails, because colima
+rewrites `colima.yaml` on every start and the file is owned by root.
+
+To change the sandbox:
+
+1. Edit the files in `claude/root/`.
+2. Commit the change on `main`.
+3. Run `sudo ./install-root.sh`.
+4. Start a new Claude Code session.
+
+A command that the sandbox denies (`Operation not permitted`, a blocked host)
+is not run again in another form. Tell the owner the command, the path or
+host, and that the change goes into `claude/root/managed-settings.json`, then
+`sudo ./install-root.sh`.
+
+When Claude Code exits at startup because the sandbox cannot start: set
+`sandbox.enabled` to `false` in `claude/root/managed-settings.json` and run
+`sudo ./install-root.sh`.
 
 ## A second account with the same harness
 
@@ -189,6 +226,10 @@ real `$HOME` back. `install.sh` keeps the live `autoMode.environment` of
 `settings.json`, because `export.sh` leaves it out.
 
 To keep more or less, edit `export.sh` and the filters in its Python block.
+
+## New model generation
+
+When a new model generation ships, update `modelSettings` and `CLAUDE_CODE_SUBAGENT_MODEL` in `~/.claude/settings.json` and the models in `~/.claude/workflow/models.json`.
 
 ## Commit secret scan
 

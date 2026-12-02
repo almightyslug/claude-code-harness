@@ -49,10 +49,7 @@ prompt, `CLAUDE.md`, and skills on disk are **not** yours to rewrite here — a
 
    Single entry:
    ```bash
-   node ~/.claude/tools/harness.mjs add \
-     --kind memory --scope project \
-     --title "Gate runs from repo root, not package dir" \
-     --content "..." --reason "burned 3 turns on this in session X"
+   node ~/.claude/tools/harness.mjs add --kind memory --scope project --title "Gate runs from repo root, not package dir" --content "..." --reason "burned 3 turns on this in session X"
    ```
 
    Several related edits at once — write a proposal file to the scratchpad and apply it:

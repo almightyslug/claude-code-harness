@@ -99,6 +99,13 @@ first step of the first task that would read or amend it.
 - Never weaken, skip, or silence a gate to go green. Fix the artifact, or say
   the fix contradicts a constraint and stop.
 
+## Sandbox
+
+A command that the sandbox denies (`Operation not permitted`, a blocked host)
+is not run again in another form. Tell the owner the command, the path or
+host, and that the change goes into `claude/root/managed-settings.json`, then
+`sudo ./install-root.sh`.
+
 ## Parallel agents in one worktree
 
 Several agents may edit different files in the same checkout at the same time.

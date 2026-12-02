@@ -1,7 +1,9 @@
-"""install.sh options, --link and global ignore lines."""
+"""install.sh options, --link, global ignore lines and the sandbox checks."""
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import subprocess
 import sys
 import hashlib
@@ -10,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import REPO
+from tests.helpers import GIT_ENV, MANAGED_REL, REPO, main_checkout, matching_root_prefix
 
 LINKED = [
     "CLAUDE.md", "RTK.md", "RULES.md", "STYLE.md", "WORKFLOW.md", "workflow",
@@ -18,28 +20,142 @@ LINKED = [
     "tools", "skills", "agents", ".agents", "harness", "gates", "plugins",
     "practices",
 ]
+DONE = "Done. Start a new Claude Code session to load the harness."
+STALE = "WARNING: the sandbox files are stale. The owner runs in a terminal: sudo "
+
+
+def git(cwd: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=cwd, env={**os.environ, **GIT_ENV}, check=True,
+                   capture_output=True, timeout=60)
+
+
+def make_repo(path: Path) -> Path:
+    """Create a git repository at path with copies of install.sh, install-root.sh, install_root/ and claude/, committed on main."""
+    path.mkdir()
+    for name in ("install.sh", "install-root.sh"):
+        shutil.copy2(REPO / name, path / name)
+    shutil.copytree(REPO / "claude", path / "claude", symlinks=True,
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(REPO / "install_root", path / "install_root", ignore=shutil.ignore_patterns("__pycache__"))
+    git(path, "init", "-q", "-b", "main")
+    git(path, "add", "install.sh", "install-root.sh", "install_root", "claude")
+    git(path, "commit", "-q", "-m", "init")
+    return path
 
 
 class InstallTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        root = Path(self.tmp.name)
-        self.home = root / "home"
-        self.target = root / "target"
-        self.other = root / "other"
-        for p in (self.home, self.other):
-            p.mkdir()
+        self.repo = REPO
+        self.use_folder(Path(self.tmp.name))
 
     def tearDown(self):
         self.tmp.cleanup()
 
+    def use_folder(self, root: Path) -> None:
+        self.home = root / "home"
+        self.target = root / "target"
+        self.other = root / "other"
+        for p in (self.home, self.other):
+            p.mkdir(parents=True)
+        self.prefix = matching_root_prefix(self.home, root / "prefix")
+
     def install(self, *args, env_extra=None, skip_deps=True):
-        env = {**os.environ, "HOME": str(self.home), "CLAUDE_DST": str(self.target)}
+        env = {**os.environ, "HOME": str(self.home), "CLAUDE_DST": str(self.target),
+               "HARNESS_ROOT_PREFIX": str(self.prefix)}
         if skip_deps:
             env["HARNESS_SKIP_DEPS"] = "1"
         env.update(env_extra or {})
-        return subprocess.run(["bash", str(REPO / "install.sh"), *args],
+        return subprocess.run(["bash", str(self.repo / "install.sh"), *args],
                               capture_output=True, text=True, env=env)
+
+    def test_up_to_date_line_before_done(self):
+        r = self.install("--no-plugins")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-2:], ["Sandbox files: up to date.", DONE])
+
+    def test_stale_files_after_done_exit_3(self):
+        cases = (
+            ("no managed file", "managed", None, "is missing"),
+            ("managed file {}", "managed", "{}", "differs from the repository"),
+            ("colima without the mounts", "colima", "mounts: []\n", "differs from the repository"),
+        )
+        for name, kind, text, reason in cases:
+            with self.subTest(name):
+                self.use_folder(Path(self.tmp.name) / name)
+                if kind == "managed":
+                    stale = self.prefix / MANAGED_REL
+                else:
+                    stale = self.home / ".colima" / "default" / "colima.yaml"
+                    stale.parent.mkdir(parents=True)
+                if text is None:
+                    stale.unlink()
+                else:
+                    stale.write_text(text)
+                r = self.install("--no-plugins")
+                self.assertEqual(r.returncode, 3, r.stderr)
+                self.assertEqual(r.stdout.splitlines()[-1], DONE)
+                err = r.stderr.splitlines()
+                self.assertIn(f"WARNING: {stale}: {reason}.", err)
+                self.assertTrue(err[-1].startswith(f"{STALE}{main_checkout()}/install-root.sh"), err)
+
+    def test_matching_colima_mounts_are_up_to_date(self):
+        mounts = (REPO / "claude" / "root" / "colima-mounts.yaml").read_text()
+        profile = self.home / ".colima" / "default" / "colima.yaml"
+        profile.parent.mkdir(parents=True)
+        profile.write_text(mounts.replace("__HOME__", str(self.home)))
+        r = self.install("--no-plugins")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-2], "Sandbox files: up to date.")
+        self.assertNotIn("WARNING", r.stderr)
+
+    def test_branch_note_in_the_action_line(self):
+        self.repo = make_repo(Path(self.tmp.name) / "repo")
+        git(self.repo, "checkout", "-q", "-b", "feat/x")
+        (self.repo / "claude" / "root" / "managed-settings.json").write_text('{"sandbox": {"enabled": true}}\n')
+        (self.prefix / MANAGED_REL).unlink()
+        r = self.install("--no-plugins")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertTrue(r.stderr.splitlines()[-1].endswith(
+            "(from branch feat/x, with uncommitted changes in claude/root/managed-settings.json)"), r.stderr)
+
+    def test_root_sources_are_not_copied(self):
+        self.install("--no-plugins")
+        self.assertTrue((self.target / "settings.json").is_file())
+        self.assertFalse((self.target / "root").exists())
+
+    def test_cannot_write_the_config_folder(self):
+        self.target.mkdir()
+        self.target.chmod(0o500)
+        r = self.install("--no-plugins")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr.splitlines(), [
+            "install.sh: cannot write ~/.claude. Inside a Claude Code session, call it by its absolute path: "
+            f"{main_checkout()}/install.sh"])
+
+    def test_settings_that_widen_the_sandbox_are_refused(self):
+        self.repo = make_repo(Path(self.tmp.name) / "repo")
+        settings = self.repo / "claude" / "settings.json"
+        cases = (
+            ({"sandbox": {}}, "sandbox"),
+            ({"permissions": {"additionalDirectories": ["/x"]}}, "permissions.additionalDirectories"),
+            ({"permissions": {"allow": ["Edit(/x/**)"]}}, "permissions.allow: Edit(/x/**)"),
+            ({"permissions": {"allow": ["Write(/x)"]}}, "permissions.allow: Write(/x)"),
+        )
+        for number, (data, key) in enumerate(cases):
+            with self.subTest(key):
+                self.use_folder(Path(self.tmp.name) / f"case {number}")
+                settings.write_text(json.dumps(data))
+                r = self.install("--no-plugins")
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertIn(f"install.sh: claude/settings.json must not widen the sandbox ({key}); the sandbox"
+                              " lives in claude/root/managed-settings.json", r.stderr.splitlines())
+                self.assertFalse((self.target / "settings.json").exists())
+        self.use_folder(Path(self.tmp.name) / "narrow")
+        settings.write_text(json.dumps({"permissions": {"allow": ["Bash(ls:*)", "Read(/x)"]}}))
+        r = self.install("--no-plugins")
+        self.assertNotIn("must not widen", r.stderr)
+        self.assertTrue((self.target / "settings.json").is_file())
 
     def test_link_creates_symlinks_and_keeps_account_files(self):
         (self.other / ".claude.json").write_text("{}")

@@ -18,6 +18,9 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "hooks"))
+import _sandbox_hint  # noqa: E402
+
+_sandbox_hint.install("deferred.py")
 import _deferred  # noqa: E402
 from _paths import HOME  # noqa: E402
 

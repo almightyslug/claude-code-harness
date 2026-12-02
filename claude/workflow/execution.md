@@ -90,9 +90,7 @@ orchestrator decides without an owner question and picks one option per class:
 Record each ruling with:
 
 ```bash
-python3 ~/.claude/tools/report.py rule <fix-round file> --class <label> \
-  --option close|accept|drop --ruling "<what and why>" \
-  --cost "<cost if wrong>" --plan <plan> [--task <N>]
+python3 ~/.claude/tools/report.py rule <fix-round file> --class <label> --option close|accept|drop --ruling "<what and why>" --cost "<cost if wrong>" --plan <plan> [--task <N>]
 ```
 
 - `rule` adds `- Ruling:` and `- Cost if wrong:` to the class-stop entries of

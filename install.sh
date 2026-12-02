@@ -4,6 +4,7 @@
 # Usage: ./install.sh [--no-plugins] [--link <dir>]...
 #        ./install.sh --link-only --link <dir>...   (only links; changes no existing file under ~/.claude)
 # HARNESS_SKIP_DEPS=1 skips the rtk install and the dependency checks.
+# Ends with install-root.sh --check: exit 3 when the root-owned sandbox files are stale.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")" && pwd)"
@@ -25,7 +26,22 @@ while [ "$#" -gt 0 ]; do
 done
 [ "$LINK_ONLY" -eq 0 ] || [ "${#LINK_DIRS[@]}" -gt 0 ] || { echo "install.sh: --link-only needs --link <dir>" >&2; exit 1; }
 
+# The sandbox of a Claude Code session refuses writes to ~/.claude; only the absolute path of the main
+# checkout is an excluded command in the managed settings.
+if ! mkdir -p "$DST" 2>/dev/null || ! probe="$(mktemp "$DST/.install-probe.XXXXXX" 2>/dev/null)"; then
+  harness="$REPO"
+  if common="$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
+    harness="$(cd -P -- "$common/.." && pwd -P)"
+  fi
+  echo "install.sh: cannot write ~/.claude. Inside a Claude Code session, call it by its absolute path: $harness/install.sh" >&2
+  exit 1
+fi
+rm -f -- "$probe"
+
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
+
+# The files under claude/root are installed by install-root.sh as root.
+harness_sources() { find "$SRC" -path "$SRC/root" -prune -o \( -type f -o -type l \) -print0; }
 
 LINKED_ENTRIES=(CLAUDE.md RTK.md RULES.md STYLE.md WORKFLOW.md workflow settings.json statusline-command.sh
   skills-lock.json hooks tools skills agents .agents harness gates plugins practices)
@@ -36,6 +52,24 @@ if [ "$LINK_ONLY" -eq 0 ]; then
   for cmd in python3 perl; do
     command -v "$cmd" >/dev/null || { echo "install.sh: $cmd is required" >&2; exit 1; }
   done
+  widened="$(python3 - "$SRC/settings.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as handle:
+    settings = json.load(handle)
+permissions = settings.get("permissions", {})
+edits = [entry for entry in permissions.get("allow", []) if entry.startswith(("Edit(", "Write("))]
+if "sandbox" in settings:
+    print("sandbox")
+elif "additionalDirectories" in permissions:
+    print("permissions.additionalDirectories")
+elif edits:
+    print("permissions.allow: " + edits[0])
+PY
+)"
+  if [ -n "$widened" ]; then
+    echo "install.sh: claude/settings.json must not widen the sandbox ($widened); the sandbox lives in claude/root/managed-settings.json" >&2
+    exit 1
+  fi
   if [ "${HARNESS_SKIP_DEPS:-0}" = 1 ]; then
     :
   elif ! command -v rtk >/dev/null; then
@@ -49,15 +83,13 @@ if [ "$LINK_ONLY" -eq 0 ]; then
   [ "${HARNESS_SKIP_DEPS:-0}" = 1 ] || python3 -c "import yaml" 2>/dev/null || warn "PyYAML is not installed: ~/.claude/tools/edge-questions.py needs it. Install it: python3 -m pip install pyyaml"
   [ "${HARNESS_SKIP_DEPS:-0}" = 1 ] || python3 -c "import jsonschema" 2>/dev/null || warn "jsonschema is not installed: ~/.claude/tools/profile_check.py needs it. Install it: python3 -m pip install jsonschema"
 
-  mkdir -p "$DST"
-
   # 1. Save every existing file that the restore will overwrite.
   backup="$DST/backups/pre-restore-$stamp.tar.gz"
   existing=()
   while IFS= read -r -d '' f; do
     rel="${f#"$SRC"/}"
     [ -e "$DST/$rel" ] || [ -L "$DST/$rel" ] && existing+=("$rel")
-  done < <(find "$SRC" \( -type f -o -type l \) -print0)
+  done < <(harness_sources)
   if [ "${#existing[@]}" -gt 0 ]; then
     mkdir -p "$DST/backups"
     tar -czf "$backup" -C "$DST" "${existing[@]}"
@@ -89,7 +121,7 @@ PY
         perl -pi -e 's/__HOME__/$ENV{HOME}/g' "$out"
       fi
     fi
-  done < <(find "$SRC" \( -type f -o -type l \) -print0)
+  done < <(harness_sources)
   mkdir -p "$DST/gates" "$DST/state"
   if [ -n "$live_environment" ]; then
     python3 - "$DST/settings.json" "$live_environment" <<'PY'
@@ -181,4 +213,13 @@ PY
   fi
 fi
 
+# 6. Report stale root-owned sandbox files; the owner installs them with sudo ./install-root.sh.
+check_out="$(mktemp)"
+check_err="$(mktemp)"
+trap 'rm -f "$check_out" "$check_err"' EXIT
+check_status=0
+bash "$REPO/install-root.sh" --check >"$check_out" 2>"$check_err" || check_status=$?
+[ "$check_status" -ne 0 ] || cat "$check_out"
 echo "Done. Start a new Claude Code session to load the harness."
+cat "$check_err" >&2
+exit "$check_status"
