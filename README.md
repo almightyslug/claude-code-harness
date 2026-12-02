@@ -172,6 +172,9 @@ The colima mounts are in `claude/root/colima-mounts.yaml`. Only `~/repos` is
 mounted, and the mounts are active after `colima restart`. Start colima with
 `colima start --save-config=false`: a plain `colima start` fails, because colima
 rewrites `colima.yaml` on every start and the file is owned by root.
+`install.sh` installs `~/Library/LaunchAgents/harness.colima.plist`, which
+starts colima this way at each login; stop the Homebrew service once with
+`brew services stop colima`.
 
 To change the sandbox:
 

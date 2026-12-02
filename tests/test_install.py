@@ -43,6 +43,9 @@ def make_repo(path: Path) -> Path:
     return path
 
 
+BREW_WARNING = "WARNING: brew services also starts colima, without --save-config=false: run brew services stop colima"
+
+
 class InstallTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -73,6 +76,30 @@ class InstallTest(unittest.TestCase):
         r = self.install("--no-plugins")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-2:], ["Sandbox files: up to date.", DONE])
+
+    def test_colima_launch_agent(self):
+        rows = (
+            ("no colima profile", False, False),
+            ("colima profile", True, False),
+            ("colima profile and the brew agent", True, True),
+        )
+        for name, profile, brew in rows:
+            with self.subTest(name):
+                self.use_folder(Path(self.tmp.name) / name)
+                agents = self.home / "Library" / "LaunchAgents"
+                if profile:
+                    colima = self.home / ".colima" / "default" / "colima.yaml"
+                    colima.parent.mkdir(parents=True)
+                    colima.write_text("cpu: 2\n")
+                if brew:
+                    agents.mkdir(parents=True)
+                    (agents / "homebrew.mxcl.colima.plist").write_text("<plist/>")
+                r = self.install("--no-plugins")
+                agent = agents / "harness.colima.plist"
+                self.assertEqual(agent.exists(), profile, r.stderr)
+                if profile:
+                    self.assertEqual(agent.read_bytes(), (self.repo / "launchd" / "harness.colima.plist").read_bytes())
+                self.assertEqual(BREW_WARNING in r.stderr, brew, r.stderr)
 
     def test_stale_files_after_done_exit_3(self):
         cases = (
