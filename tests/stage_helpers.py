@@ -42,6 +42,10 @@ def stage_repo(path: Path) -> Path:
     return path
 
 
+# A fake claude needs no Unix socket, so the stage tests also run inside the sandbox.
+NO_SOCKET_CHECK = {"HARNESS_STAGE_NO_SOCKET_CHECK": "1"}
+
+
 def run_stage(
     args: list[str], cwd: Path, home: Path, env: dict | None = None
 ) -> subprocess.CompletedProcess:
@@ -58,7 +62,7 @@ def run_stage(
 
 def stage_env(home: Path, env: dict | None = None) -> dict:
     """Return the environment of a runner process: HOME set to home, then env."""
-    full_env = {**os.environ, **GIT_ENV, "HOME": str(home)}
+    full_env = {**os.environ, **GIT_ENV, "HOME": str(home), **NO_SOCKET_CHECK}
     full_env.pop("HARNESS_STAGE_SESSION", None)
     full_env.update(env or {})
     return full_env
@@ -152,6 +156,7 @@ def fake_claude(folder: Path, steps: list[dict]) -> dict:
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "FAKE_CLAUDE_DIR": str(folder),
         "CLAUDE_CONFIG_DIR": str(folder / "config"),
+        **NO_SOCKET_CHECK,
     }
 
 

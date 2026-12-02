@@ -8,8 +8,10 @@ import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -70,6 +72,8 @@ STAGE_COMMAND = "python3 ~/.claude/tools/stage.py"
 GRANT_STAGES = ("execution", "final-review")
 GRANT_LINE = "The owner granted the right to edit agent configuration (~/.claude, .claude/, CLAUDE.md) for the rest of this stage."
 EXIT_CODES = {"done": 0, "failed": 1, "questions": 0, "blocked": 3}
+SANDBOX_REFUSAL = "the command runs inside the sandbox: run stage.py as its own Bash call, with nothing before or after it"
+SOCKET_CHECK_OFF_VAR = "HARNESS_STAGE_NO_SOCKET_CHECK"
 STDERR_TAIL = 2000
 REASON_TAIL = 300
 START_TIMEOUT = 10
@@ -979,8 +983,20 @@ def continue_interrupted(cycle: Cycle, stage: str, state: dict, lock_fd: int) ->
     return run_call(cycle, stage, state, prompt, lock_fd, resume)
 
 
+def check_outside_sandbox() -> None:
+    """Raise Refusal when this process may not bind a Unix socket, which the claude session of a stage needs."""
+    if os.environ.get(SOCKET_CHECK_OFF_VAR):
+        return
+    try:
+        with tempfile.TemporaryDirectory() as folder, socket.socket(socket.AF_UNIX) as probe:
+            probe.bind(os.path.join(folder, "probe.sock"))
+    except PermissionError as error:
+        raise Refusal(SANDBOX_REFUSAL) from error
+
+
 def start(cycle: Cycle, stage: str, grant_config: bool, restart: bool) -> int:
     """Run the start command of a stage and return its exit code."""
+    check_outside_sandbox()
     lock_fd = take_lock(cycle, stage)
     try:
         previous = read_state(cycle, stage)
@@ -1020,6 +1036,7 @@ def check_resume(cycle: Cycle, stage: str, state: dict | None) -> str:
 
 def resume(cycle: Cycle, stage: str, grant_config: bool) -> int:
     """Run the resume command of a stage and return its exit code."""
+    check_outside_sandbox()
     lock_fd = take_lock(cycle, stage)
     try:
         state = read_state(cycle, stage)
