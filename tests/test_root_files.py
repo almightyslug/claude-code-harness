@@ -73,6 +73,7 @@ class ManagedSettingsTest(unittest.TestCase):
                 "crates.io",
                 "index.crates.io",
                 "static.crates.io",
+                "api.anthropic.com",
             ],
         )
         self.assertIs(net["allowManagedDomainsOnly"], True)
