@@ -20,6 +20,9 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "hooks"))
+import _sandbox_hint  # noqa: E402
+
+_sandbox_hint.install("stage.py")
 from _paths import STAGE_SESSION_VAR, main_repo_root, marker_path, marker_root  # noqa: E402
 from _state import load_json, replace_json, state_lock  # noqa: E402
 from spec_steps import (  # noqa: E402

@@ -26,6 +26,9 @@ TOOLS = Path(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS.parent / "hooks"))
 
+import _sandbox_hint  # noqa: E402
+
+_sandbox_hint.install("golden.py")
 import _models  # noqa: E402
 import _reports  # noqa: E402
 import task_accept  # noqa: E402

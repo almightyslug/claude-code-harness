@@ -26,6 +26,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } fr
 import { homedir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { installSandboxHint } from "./_sandbox_hint.mjs";
+
+installSandboxHint("harness.mjs");
 
 const ROOT = path.join(homedir(), ".claude", "harness");
 const KINDS = new Set(["prompt", "memory", "skill", "subagent"]);

@@ -13,6 +13,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { installSandboxHint } from "./_sandbox_hint.mjs";
 
 const ID_PATTERNS = { requirement: /^R\d+$/, decision: /^D\d+$/ };
 
@@ -497,5 +498,6 @@ export async function main(
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+	installSandboxHint("jev-check.mjs");
 	process.exitCode = await main(process.argv.slice(2));
 }
