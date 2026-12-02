@@ -594,6 +594,12 @@ const MACHINE_WIDE = [
 	"cargo install ripgrep",
 	"gem install rake",
 	"brew install jq",
+	"npm -g install jscpd",
+	"npm --global i jscpd",
+	"pnpm add -g jscpd",
+	"pnpm -g install jscpd",
+	"yarn global add jscpd",
+	"pipx install ruff",
 	"go install golang.org/x/tools/cmd/goimports@latest",
 ];
 
@@ -606,6 +612,8 @@ const PROJECT_LOCAL = [
 	"npm ci",
 	"npm install --save-dev --save-exact jscpd@5.4.3",
 	"cargo build",
+	"pnpm install",
+	"yarn add --dev jscpd",
 ];
 
 for (const command of MACHINE_WIDE) {
