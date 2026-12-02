@@ -92,6 +92,13 @@ def load_focus(root: str, session_id: str) -> dict | None:
         raise ValueError(str(exc)) from exc
 
 
+def entry_matches(rel: str, entry: str) -> bool:
+    """Tell whether the repo-relative path rel is the file entry, or lies under a folder entry (ends with /)."""
+    if entry.endswith("/"):
+        return rel.startswith(entry)
+    return rel == entry
+
+
 def focus_allows(root: str, focus: dict, target: str, bash: bool = False) -> bool:
     """Tell whether the focus contract permits a write to target.
 
@@ -99,7 +106,7 @@ def focus_allows(root: str, focus: dict, target: str, bash: bool = False) -> boo
     """
     rel = os.path.relpath(target, root)
     for pattern in list(focus.get("files") or []) + ALWAYS_ALLOWED:
-        if rel == pattern or fnmatch.fnmatch(rel, pattern):
+        if entry_matches(rel, pattern) or fnmatch.fnmatch(rel, pattern):
             return True
     return bash and any(part in SAFE_BUILD_DIRS for part in rel.split(os.sep))
 
