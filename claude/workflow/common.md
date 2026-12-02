@@ -105,7 +105,7 @@ After the first sub-agent dispatch of a plan, start the stall watch under the
 until the cycle ends:
 
 ```bash
-while true; do python3 ~/.claude/tools/stall-watch.py --minutes 15; sleep 60; done
+python3 ~/.claude/tools/stall-watch.py --minutes 15 --loop 60
 ```
 
 Each output line names a stalled agent: agent id, description, minutes of
