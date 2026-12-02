@@ -1,0 +1,11 @@
+fn summarize(items: &[i32]) -> &'static str {
+    if items.is_empty() {
+        "empty"
+    } else if items.len() == 1 {
+        "one"
+    } else if items.len() < 5 {
+        "few"
+    } else {
+        "many"
+    }
+}

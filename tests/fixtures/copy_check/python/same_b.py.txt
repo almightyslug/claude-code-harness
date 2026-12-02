@@ -1,0 +1,6 @@
+def combine(values, cap):
+    amount = 1
+    for entry in values:
+        amount = amount + entry * 3
+    name = "count"
+    return amount, name

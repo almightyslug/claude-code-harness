@@ -1,0 +1,3 @@
+function tiny(x: number): number {
+  return x + 1;
+}

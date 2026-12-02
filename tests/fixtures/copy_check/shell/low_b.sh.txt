@@ -1,0 +1,11 @@
+summarize() {
+  if [ "$#" -eq 0 ]; then
+    echo "empty"
+  elif [ "$#" -eq 1 ]; then
+    echo "one"
+  elif [ "$#" -lt 5 ]; then
+    echo "few"
+  else
+    echo "many"
+  fi
+}

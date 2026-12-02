@@ -26,6 +26,9 @@ def tool_files() -> list[str]:
         and p.suffix in INTERPRETERS
         and not p.name.startswith("_")
         and not p.name.endswith(".test.mjs")
+        # Owner decision of 2026-12-01: the copy check runs inside the sandbox and writes only
+        # in the project folder and the temporary folder; each project runs its own copy.
+        and p.name != "copy_check.py"
     )
 
 

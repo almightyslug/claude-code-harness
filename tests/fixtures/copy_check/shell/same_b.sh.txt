@@ -1,0 +1,5 @@
+combine() {
+  local amount=1
+  for entry in "$@"; do amount=$((amount + entry * 3)); done
+  echo "$amount count"
+}

@@ -1,0 +1,5 @@
+fn combine(values: &[i32], cap: i32) -> (i32, String) {
+    let mut amount = 1;
+    for entry in values { amount = amount + entry * 3; }
+    (amount, String::from("count"))
+}
