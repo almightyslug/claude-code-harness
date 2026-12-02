@@ -190,6 +190,10 @@ real `$HOME` back. `install.sh` keeps the live `autoMode.environment` of
 
 To keep more or less, edit `export.sh` and the filters in its Python block.
 
+## New model generation
+
+When a new model generation ships, update `modelSettings` and `CLAUDE_CODE_SUBAGENT_MODEL` in `~/.claude/settings.json` and the models in `~/.claude/workflow/models.json`.
+
 ## Commit secret scan
 
 The Bash guard scans the lines that a `git commit` adds. It denies the commit
