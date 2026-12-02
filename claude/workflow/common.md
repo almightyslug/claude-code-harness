@@ -14,14 +14,13 @@ committed (RULES.md, "Keeping work out of the commit history").
   keep the ledger and the findings log, and run git branch, push and `gh pr`
   operations.
 - At the start of a cycle, tell the user in one line which models are in use.
+- A harness tool call is one bare command, with no `cd`, `;`, `&&`, `|`, `>`, loop or `$(...)`; the working folder of the session is the repository.
 
 ## Models
 
 The model of each sub-agent role and the allowed models of each agent type are
 in `~/.claude/workflow/models.json`. `agent_guard.py` refuses a dispatch
-outside them. When a new model generation ships, update `modelSettings` and
-`CLAUDE_CODE_SUBAGENT_MODEL` in `~/.claude/settings.json` and the models in
-`~/.claude/workflow/models.json`.
+outside them.
 
 ## Security context for risky reviews
 

@@ -42,6 +42,16 @@ class SubagentContextTest(unittest.TestCase):
         self.assertIn("A verbatim quote keeps its own language", text)
         self.assertIn("interface language", text)
 
+    def test_harness_tool_rule_for_every_agent_type(self):
+        line = (
+            "HARNESS TOOLS: a call of a tool in ~/.claude/tools is one bare command, "
+            "with no cd, ;, &&, |, >, loop or $(...); the working folder of the "
+            "session is the repository."
+        )
+        for agent_type in ("implementer", "task-reviewer", "spec-logic-reviewer", "general-purpose", None):
+            with self.subTest(agent_type=agent_type):
+                self.assertIn(line, context_for(agent_type, self))
+
     def test_context_for_general_purpose(self):
         text = context_for("general-purpose", self)
         self.assertIn("REPORT STYLE: caveman", text)

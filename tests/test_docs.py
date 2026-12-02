@@ -327,6 +327,21 @@ class DocsTest(unittest.TestCase):
                        "the full cycle, or a change of the diff and a new run"):
             self.assertIn(needle, body)
 
+    def test_common_has_the_bare_command_rule(self):
+        self.assertIn(
+            "- A harness tool call is one bare command, with no `cd`, `;`, `&&`, `|`, `>`, loop or `$(...)`; "
+            "the working folder of the session is the repository.",
+            text("workflow/common.md"),
+        )
+
+    def test_workflow_tool_calls_are_one_line(self):
+        files = list(CLAUDE.glob("workflow/*.md")) + list(CLAUDE.glob("skills/*/SKILL.md"))
+        for path in files:
+            for number, line in enumerate(path.read_text().splitlines(), 1):
+                if "~/.claude/tools/" in line:
+                    with self.subTest(file=path.name, line=number):
+                        self.assertFalse(line.endswith("\\"))
+
 
 if __name__ == "__main__":
     unittest.main()

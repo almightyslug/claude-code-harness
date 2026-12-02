@@ -119,9 +119,7 @@ with a new name adds an object.
 Then run:
 
 ```bash
-python3 ~/.claude/tools/edge-questions.py select <repo> \
-  --inputs docs/superpowers/specs/<date>-<topic>-inputs.yaml \
-  --out docs/superpowers/specs/<date>-<topic>-questions.json
+python3 ~/.claude/tools/edge-questions.py select <repo> --inputs docs/superpowers/specs/<date>-<topic>-inputs.yaml --out docs/superpowers/specs/<date>-<topic>-questions.json
 ```
 
 Exit 1 is a defect or a stale profile: fix what the script names and run it
