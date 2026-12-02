@@ -213,7 +213,18 @@ PY
   fi
 fi
 
-# 6. Report stale root-owned sandbox files; the owner installs them with sudo ./install-root.sh.
+# 6. Start colima at login with --save-config=false: colima rewrites colima.yaml on a plain start,
+#    and install-root.sh makes that file root-owned. launchd loads the agent at the next login.
+if [ "$LINK_ONLY" -eq 0 ] && [ -f "$HOME/.colima/default/colima.yaml" ]; then
+  agents="$HOME/Library/LaunchAgents"
+  mkdir -p "$agents"
+  cmp -s "$REPO/launchd/harness.colima.plist" "$agents/harness.colima.plist" ||
+    cp "$REPO/launchd/harness.colima.plist" "$agents/harness.colima.plist"
+  [ ! -e "$agents/homebrew.mxcl.colima.plist" ] ||
+    warn "brew services also starts colima, without --save-config=false: run brew services stop colima"
+fi
+
+# 7. Report stale root-owned sandbox files; the owner installs them with sudo ./install-root.sh.
 check_out="$(mktemp)"
 check_err="$(mktemp)"
 trap 'rm -f "$check_out" "$check_err"' EXIT
