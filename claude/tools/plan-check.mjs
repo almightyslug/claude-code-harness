@@ -237,6 +237,22 @@ function specPathOf(text) {
 	return "<spec>";
 }
 
+const MACHINE_WIDE_INSTALLS = [
+	/(?<![\w.-])(?<!venv\/bin\/)(?:sudo\s+(?:-\w+\s+)*)?(?<!\buv\s)(?<!-m\s)(?:python3?(?:\.\d+)?\s+-m\s+pip|pip3?(?:\.\d+)?)(?:\s+-{1,2}[\w-]+)*\s+install\b/,
+	/(?<![\w.-])(?<!venv\/bin\/)npm\s+(?:install|i|add)\b[^`;&|]*?\s(?:-g|--global)\b/,
+	/(?<![\w.-])(?:cargo|gem|go|brew)\s+install\b/,
+];
+const INSTALL_HINT =
+	"installs into a machine-wide place that the sandbox does not let a session write; install into the project (.venv/bin/python -m pip, npm ci, npm install without -g) and call the tool from there; a command for CI goes inside a code fence";
+
+/** Returns a defect for each command outside a code fence that installs a package for the whole machine. */
+function installDefects(label, lines) {
+	return fencedLines(lines)
+		.filter(({ fenced }) => !fenced)
+		.flatMap(({ line }) => MACHINE_WIDE_INSTALLS.map((pattern) => line.match(pattern)).filter(Boolean))
+		.map((match) => `${label}: "${match[0]}" ${INSTALL_HINT}`);
+}
+
 /** Returns the defects, the skip line, the No test lines and the decline flag of a plan. */
 function checkPlan(text, planPath) {
 	const allowed = allowedModelWords();
@@ -244,6 +260,7 @@ function checkPlan(text, planPath) {
 	const checks = checksCommand(text);
 	if (checks === null)
 		defects.push("Plan head: no Checks: line with the local test command of the repo");
+	defects.push(...installDefects("Plan head", planHead(text)));
 	const reasons = [];
 	const tasks = parseTasks(text);
 	const known = new Set(tasks.map((t) => t.number));
@@ -272,6 +289,7 @@ function checkPlan(text, planPath) {
 			defects.push(`${label}: Review: line "${info.review}"; the only value is risky`);
 		defects.push(...dependsDefects(label, task.number, info.depends, known));
 		if (info.files.length === 0) defects.push(`${label}: no file list`);
+		defects.push(...installDefects(label, task.lines));
 		for (const reason of info.noTest) reasons.push(`${label}: No test: ${reason}`);
 		const needsTest = info.files.some((f) => !f.toLowerCase().endsWith(".md"));
 		if (needsTest && !info.failingTest && info.noTest.length === 0)

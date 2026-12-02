@@ -563,3 +563,77 @@ test("check passes a plan whose head skips the open TODO.md item", () => {
 	const res = run(["check", plan]);
 	assert.equal(res.status, 0, res.stdout + res.stderr);
 });
+
+function planWith(command, { inHead = false } = {}) {
+	const good = readFileSync(path.join(here, "fixtures", "plans", "good.md"), "utf8");
+	const text = inHead
+		? good.replace("**Checks:** `make test`", `**Checks:** \`${command} && make test\``)
+		: good.replace("- [ ] **Step 3: Implement** the parser.", `- [ ] **Step 3: Implement** the parser; run \`${command}\`.`);
+	const file = path.join(gitRepo(), "plan.md");
+	writeFileSync(file, text);
+	return file;
+}
+
+const MACHINE_WIDE = [
+	"python3 -m pip install tree-sitter==0.27.0",
+	"python -m pip install --require-hashes -r requirements.txt",
+	"pip install six",
+	"pip3 install six",
+	"sudo pip install six",
+	"sudo -H pip install six",
+	"python3.12 -m pip install six",
+	"/usr/bin/python3 -m pip install six",
+	"/usr/local/bin/pip install six",
+	"pip -q install six",
+	"pip3.12 install six",
+	"python3 -m pip --quiet install six",
+	"/usr/local/bin/npm install -g jscpd",
+	"npm install -g jscpd",
+	"npm i -g jscpd",
+	"npm install --global jscpd",
+	"cargo install ripgrep",
+	"gem install rake",
+	"brew install jq",
+	"go install golang.org/x/tools/cmd/goimports@latest",
+];
+
+const PROJECT_LOCAL = [
+	".venv/bin/python -m pip install --require-hashes -r requirements.txt",
+	".venv/bin/pip install six",
+	"/Users/me/repo/.venv/bin/python -m pip install six",
+	"venv/bin/pip -q install six",
+	"uv pip install six",
+	"npm ci",
+	"npm install --save-dev --save-exact jscpd@5.4.3",
+	"cargo build",
+];
+
+for (const command of MACHINE_WIDE) {
+	test(`check refuses a machine-wide install: ${command}`, () => {
+		const res = run(["check", planWith(command)]);
+		assert.equal(res.status, 1, res.stdout + res.stderr);
+		assert.match(res.stdout, /^Task 1: .* installs into a machine-wide place that the sandbox does not let a session write; /m);
+	});
+}
+
+for (const command of PROJECT_LOCAL) {
+	test(`check accepts a project install: ${command}`, () => {
+		const res = run(["check", planWith(command)]);
+		assert.equal(res.status, 0, res.stdout + res.stderr);
+	});
+}
+
+test("check refuses a machine-wide install in the Checks line", () => {
+	const res = run(["check", planWith("pip install six", { inHead: true })]);
+	assert.equal(res.status, 1, res.stdout + res.stderr);
+	assert.match(res.stdout, /^Plan head: "pip install" installs into a machine-wide place/m);
+});
+
+test("check accepts a machine-wide install inside a code fence", () => {
+	const good = readFileSync(path.join(here, "fixtures", "plans", "good.md"), "utf8");
+	const step = "- [ ] **Step 3: Implement** the parser.\n\n```yaml\n      - run: python3 -m pip install -r requirements.txt\n```";
+	const file = path.join(gitRepo(), "plan.md");
+	writeFileSync(file, good.replace("- [ ] **Step 3: Implement** the parser.", step));
+	const res = run(["check", file]);
+	assert.equal(res.status, 0, res.stdout + res.stderr);
+});
