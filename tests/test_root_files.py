@@ -14,6 +14,10 @@ FIXED_EXCLUDED = {
     "brew install *",
     "brew upgrade *",
     "docker *",
+    "node generate-pdf.mjs *",
+    "node check-liveness.mjs *",
+    "playwright screenshot *",
+    "npx playwright screenshot *",
 }
 
 
