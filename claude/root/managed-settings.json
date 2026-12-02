@@ -1,12 +1,10 @@
 {
-  "env": {
-    "PIP_USE_DEPRECATED": "legacy-certs"
-  },
   "sandbox": {
     "enabled": true,
     "failIfUnavailable": true,
     "allowUnsandboxedCommands": false,
     "autoAllowBashIfSandboxed": false,
+    "enableWeakerNetworkIsolation": true,
     "excludedCommands": [
       "gh *",
       "__HARNESS__/install.sh *",
