@@ -1,4 +1,4 @@
-"""Find functions with one name and a similar body in two files of a repository."""
+"""Find copied code, compare it with the list of known copies, check the maps, write the list."""
 
 from __future__ import annotations
 
