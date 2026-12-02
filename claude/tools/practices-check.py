@@ -466,6 +466,9 @@ ITEM_ORDER = (
     "shell-shellcheck",
 )
 PACKAGE_JSON_ITEMS = ("typescript-audit-ci", "typescript-audit-ci-config")
+COPY_CHECK_NAME = "copy_check.py"
+LIST_NAME = "known-copies.json"
+HARNESS_MARKER = "claude/tools/practices-check.py"
 
 
 def tracked_files(repo: Path) -> set[str]:
@@ -482,10 +485,46 @@ def tracked_files(repo: Path) -> set[str]:
     return {name for name in done.stdout.decode("utf-8", errors="surrogateescape").split("\0") if name}
 
 
+def _copy_check_path(text: str) -> str | None:
+    """Return the normalized path of the first copy_check.py word that a later word `check` follows."""
+    for words in _simple_commands(text):
+        for index, word in enumerate(words):
+            if posixpath.basename(word) == COPY_CHECK_NAME and "check" in words[index + 1:]:
+                return posixpath.normpath(word)
+    return None
+
+
+def _same_bytes_as_harness(repo: Repo, called: str) -> bool:
+    if posixpath.isabs(called):
+        return False
+    path = (repo.root / called).resolve()
+    if not path.is_relative_to(repo.root) or not path.is_file():
+        return False
+    return path.read_bytes() == Path(__file__).with_name(COPY_CHECK_NAME).read_bytes()
+
+
+def copy_check_lines(repo: Repo, text: str, called: str, has_code: bool) -> list[str]:
+    """Return the lines for the copy check: its command, the bytes of its file and the list of known copies."""
+    if not has_code:
+        return []
+    lines = []
+    path = _copy_check_path(text)
+    if path is None:
+        lines.append(f"missing copy-check (command): all: add {COPY_CHECK_NAME} check "
+                     f"(setup steps in python3 ~/.claude/tools/{COPY_CHECK_NAME} --help) to the check command; "
+                     f"the command calls {called}")
+    elif HARNESS_MARKER not in repo.tracked and not _same_bytes_as_harness(repo, path):
+        lines.append(f"missing copy-check (configuration): all: {path} differs from the harness file; "
+                     f"run cp ~/.claude/tools/{COPY_CHECK_NAME} {path}")
+    if not (repo.root / LIST_NAME).exists():
+        lines.append(f"missing copy-check (configuration): all: no {LIST_NAME}; run {COPY_CHECK_NAME} init")
+    return lines
+
+
 def missing_lines(repo_path: Path, checks: str, notes: TextIO) -> list[str]:
     """Return one line per missing item."""
     tracked = tracked_files(repo_path)
-    languages = {language_of(repo_path / name) for name in tracked}
+    languages = {language_of(repo_path / name) for name in tracked if posixpath.basename(name) != COPY_CHECK_NAME}
     repo = Repo(repo_path, tracked, notes)
     text, files = called_texts(repo.root, checks, tracked)
     called = ", ".join(files) if files else "no repository file"
@@ -506,6 +545,7 @@ def missing_lines(repo_path: Path, checks: str, notes: TextIO) -> list[str]:
             advice = CONFIG_ITEMS[item_id](repo)
             if advice:
                 lines.append(f"missing {item_id} (configuration): {language}: {advice}")
+    lines += copy_check_lines(repo, text, called, any(language in languages for language in LANGUAGES))
     return lines
 
 
