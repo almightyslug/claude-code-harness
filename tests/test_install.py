@@ -98,9 +98,14 @@ class InstallTest(unittest.TestCase):
                 self.assertIn(f"WARNING: {stale}: {reason}.", err)
                 self.assertTrue(err[-1].startswith(f"{STALE}{main_checkout()}/install-root.sh"), err)
 
-    def test_no_colima_profile_needs_no_action(self):
+    def test_matching_colima_mounts_are_up_to_date(self):
+        mounts = (REPO / "claude" / "root" / "colima-mounts.yaml").read_text()
+        profile = self.home / ".colima" / "default" / "colima.yaml"
+        profile.parent.mkdir(parents=True)
+        profile.write_text(mounts.replace("__HOME__", str(self.home)))
         r = self.install("--no-plugins")
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-2], "Sandbox files: up to date.")
         self.assertNotIn("WARNING", r.stderr)
 
     def test_branch_note_in_the_action_line(self):
