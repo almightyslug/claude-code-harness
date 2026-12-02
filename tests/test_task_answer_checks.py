@@ -409,6 +409,40 @@ class AnswerChecksTest(unittest.TestCase):
         self.assertIn("- Source: Task 1 (important)\n- Class: failed check\n- Status: open after cap\n", findings)
         self.assertFalse((d.workspace / "task-1-fix-round-3.md").exists())
 
+    def test_empty_fix_round_after_failed_checks(self):
+        checks = ("checks", "--plan", PLAN_REL, "--")
+        rows = [("after failed checks", True, "checks"), ("after review findings", False, "blocked")]
+        for name, from_checks, phase in rows:
+            with self.subTest(name):
+                d = self.make()
+                if from_checks:
+                    self.checks_at(d)
+                    self.run_ok(d, *checks, "bash", "-c", "exit 7")
+                else:
+                    self.at_phase(d, "fix", round=1, fix_base=None, fallback=True)
+                data = state(d)
+                data["tasks"]["1"].update(phase="re-review", fix_base=git(d, "rev-parse", "HEAD"), fallback=True)
+                data.update(issued=None, running=None)
+                (d.folder / "driver.json").write_text(json.dumps(data))
+                cp = self.run_ok(d, "next", "--plan", PLAN_REL)
+                self.assertEqual(lines(cp)[0], f"task 1 of 3: {phase}")
+                self.assertEqual(state(d)["tasks"]["1"]["phase"], phase)
+                if from_checks:
+                    self.assertEqual(values(cp, "action"), ["run"])
+                    self.assert_complete(d, self.run_ok(d, *checks, "bash", "-c", "exit 0"))
+
+    def test_fix_round_with_a_commit_clears_the_checks_mark(self):
+        d = self.make()
+        self.checks_at(d)
+        self.run_ok(d, "checks", "--plan", PLAN_REL, "--", "bash", "-c", "exit 7")
+        data = state(d)
+        data["tasks"]["1"].update(phase="re-review", fix_base=git(d, "rev-parse", "HEAD~1"))
+        data.update(issued=None, running=None)
+        (d.folder / "driver.json").write_text(json.dumps(data))
+        cp = self.run_ok(d, "next", "--plan", PLAN_REL)
+        self.assertEqual(values(cp, "agent"), ["re-reviewer"])
+        self.assertNotIn("fix_after_checks", state(d)["tasks"]["1"])
+
     def test_stage_session_ends_after_a_task(self):
         checks = ("checks", "--plan", PLAN_REL, "--")
         end = ["task 2 of 3: implement", "action: end-session", END_NOTE]

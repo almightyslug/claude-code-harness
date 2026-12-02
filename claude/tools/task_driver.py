@@ -457,6 +457,11 @@ def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: 
         fix_report = workspace_file(ctx, number, f"fix-{rnd}-report.json")
         extra = [("report.py check", check), ("Fix report", fix_report)]
         package = review_package(ctx, task, number, task["fix_base"], extra)
+        after_checks = task.pop("fix_after_checks", False)
+        if package is None and after_checks:
+            ctx.ledger.append(f"Task {number}: fix round {rnd} made no commit; the checks run again")
+            task["phase"] = "checks"
+            return phase_action(ctx, state, task, plan_text, models)
         if package is None:
             return empty_range(ctx, state, task, plan_text, models, task["fix_base"], "fix")
         prompt = (
@@ -859,7 +864,7 @@ def task_checks(plan_arg: str, cwd: Path, command: list[str]) -> int:
             found = head + ["action: ask", failed_cause(task, where, f"the checks failed (exit {code})"), accept]
         elif routed == 1 and rnd < 2:
             workspace_file(ctx, number, f"fix-round-{rnd + 1}.md").write_text(fix_block(item), encoding="utf-8")
-            task.update(phase="fix", round=rnd + 1, fix_base=None)
+            task.update(phase="fix", round=rnd + 1, fix_base=None, fix_after_checks=True)
             found = next_action(ctx, state)
         elif routed == 1:
             log_task_entry(ctx, item, number, "open after cap")
