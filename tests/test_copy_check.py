@@ -848,6 +848,18 @@ class CopyCheckTest(unittest.TestCase):
         left = sorted(p.name for p in repo.glob("known-copies.*"))
         self.assertEqual(left, ["known-copies.json"])
 
+    def test_harness_has_its_maps(self):
+        for folder in ("claude/tools", "claude/hooks"):
+            with self.subTest(folder=folder):
+                lines = (REPO / folder / "KNOWLEDGE.md").read_text().splitlines()
+                self.assertRegex(
+                    lines[0], rf"<!-- describes: {folder}/ \| verified_at: [0-9a-f]{{7,}} -->"
+                )
+                for module in sorted((REPO / folder).glob("_*.py")):
+                    named = [line for line in lines if line.endswith(f"`{folder}/{module.name}`")]
+                    self.assertEqual(len(named), 1, module.name)
+        self.assertEqual(copy_check.map_findings(REPO, copy_check.list_files(REPO)), [])
+
     def test_help_has_the_setup_steps(self):
         done = subprocess.run(
             [sys.executable, str(TOOLS / "copy_check.py"), "--help"],
