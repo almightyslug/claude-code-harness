@@ -1,12 +1,16 @@
 """Tests of the copy check tool."""
 from __future__ import annotations
 
+import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.helpers import REPO, TOOLS, git_repo
 
@@ -21,6 +25,25 @@ LANGUAGES = {
     "typescript": "ts",
     "shell": "sh",
 }
+JSCPD_PATH = {"PATH": f"{REPO / 'node_modules' / '.bin'}{os.pathsep}{os.environ['PATH']}"}
+SUFFIX_FOLDERS = {
+    ".py": "python",
+    ".rs": "rust",
+    ".js": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".ts": "typescript",
+    ".mts": "typescript",
+    ".cts": "typescript",
+    ".tsx": "typescript",
+    ".sh": "shell",
+    ".bash": "shell",
+}
+REPORT_ERROR = (
+    "jscpd report is empty or not valid JSON: {}; "
+    "run the check again, and report the error if it repeats"
+)
+WRITE_REPORT = "while [ \"$1\" != --output ]; do shift; done; printf '%s' '{}' > \"$2/jscpd-report.json\""
 BODY4 = "    a = 1\n    b = 2\n    c = 3\n    return a\n"
 
 
@@ -212,6 +235,129 @@ class CopyCheckTest(unittest.TestCase):
             done.stdout.strip(),
             f"tree-sitter is not installed; run: {sys.executable} -m pip install "
             "--require-hashes -r requirements-copy-check.txt",
+        )
+
+    def fake_jscpd(self, body: str) -> dict[str, str]:
+        """Return an environment whose PATH starts with a folder that holds a fake jscpd."""
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        script = folder / "jscpd"
+        script.write_text("#!/bin/sh\n" + body + "\n")
+        script.chmod(0o755)
+        return {"PATH": f"{folder}{os.pathsep}{os.environ['PATH']}"}
+
+    def block_repo(self, suffix: str, first: str, second: str) -> Path:
+        lang = SUFFIX_FOLDERS[suffix]
+        ext = LANGUAGES[lang]
+        return self.fixture_repo(
+            {
+                f"{lang}/{first}.{ext}.txt": f"src/{first}{suffix}",
+                f"{lang}/{second}.{ext}.txt": f"src/{second}{suffix}",
+            }
+        )
+
+    def test_jscpd_table(self):
+        for suffix in copy_check.CODE_SUFFIXES:
+            with self.subTest(suffix), mock.patch.dict(os.environ, JSCPD_PATH):
+                repo = self.block_repo(suffix, "block_a", "block_b")
+                code = (f"src/block_a{suffix}", f"src/block_b{suffix}")
+                found = copy_check.jscpd_findings(repo, code)
+                self.assertEqual([f.files for f in found], [code])
+                self.assertTrue(any(a.last - a.first + 1 >= 6 for a, _ in found[0].blocks))
+        for lang, ext in LANGUAGES.items():
+            with self.subTest(lang), mock.patch.dict(os.environ, JSCPD_PATH):
+                repo = self.block_repo(f".{ext}", "same_a", "same_b")
+                code = (f"src/same_a.{ext}", f"src/same_b.{ext}")
+                self.assertEqual(copy_check.jscpd_findings(repo, code), [])
+
+    def test_jscpd_path_with_space(self):
+        repo = self.fixture_repo(
+            {
+                "python/block_a.py.txt": "src/my file.py",
+                "python/block_b.py.txt": "src/b.py",
+            }
+        )
+        with mock.patch.dict(os.environ, JSCPD_PATH):
+            found = copy_check.jscpd_findings(repo, ("src/my file.py", "src/b.py"))
+        self.assertEqual([f.files for f in found], [("src/b.py", "src/my file.py")])
+
+    def test_jscpd_edit_and_move_keep_the_pair(self):
+        original = (FIXTURES / "python" / "block_b.py.txt").read_text()
+        lines = original.splitlines(keepends=True)
+        edited = "".join(lines[:1] + [lines[1].replace("* 1", "* 99")] + lines[2:])
+        moved = "".join(f"# n{i}\n" for i in range(5)) + original
+        for label, text in (("edit", edited), ("move", moved)):
+            with self.subTest(label), mock.patch.dict(os.environ, JSCPD_PATH):
+                repo = self.block_repo(".py", "block_a", "block_b")
+                (repo / "src" / "block_b.py").write_text(text)
+                found = copy_check.jscpd_findings(repo, ("src/block_a.py", "src/block_b.py"))
+                self.assertEqual([f.files for f in found], [("src/block_a.py", "src/block_b.py")])
+
+    def test_jscpd_no_files(self):
+        repo = self.fixture_repo({})
+        with mock.patch.dict(os.environ, self.fake_jscpd("exit 7")):
+            self.assertEqual(copy_check.jscpd_findings(repo, []), [])
+
+    def test_jscpd_missing(self):
+        repo = self.fixture_repo({"python/block_a.py.txt": "a.py"})
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+            with self.assertRaises(copy_check.CopyCheckError) as caught:
+                copy_check.jscpd_findings(repo, ["a.py"])
+        self.assertEqual(str(caught.exception), "jscpd is not installed; run: npm ci")
+
+    def test_jscpd_timeout(self):
+        repo = self.fixture_repo({"python/block_a.py.txt": "a.py"})
+        env = self.fake_jscpd("sleep 30")
+        start = time.monotonic()
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(copy_check, "JSCPD_TIMEOUT_SECONDS", 1),
+            self.assertRaises(copy_check.CopyCheckError) as caught,
+        ):
+            copy_check.jscpd_findings(repo, ["a.py"])
+        self.assertLess(time.monotonic() - start, 10)
+        self.assertEqual(
+            str(caught.exception),
+            "jscpd ran longer than 1 seconds; check that node_modules/ and other generated "
+            "folders are in .gitignore, then run the check again",
+        )
+
+    def test_jscpd_bad_reports(self):
+        cases = {
+            "the report file does not exist": ":",
+            "the report file is empty": WRITE_REPORT.format(""),
+            "not valid JSON at line 1": WRITE_REPORT.format('{"duplicates": ['),
+            "no duplicates list": WRITE_REPORT.format('{"statistics": {}}'),
+            "jscpd exit 3: boom": "echo boom >&2; exit 3",
+        }
+        repo = self.fixture_repo({"python/block_a.py.txt": "a.py"})
+        for problem, body in cases.items():
+            with self.subTest(problem), mock.patch.dict(os.environ, self.fake_jscpd(body)):
+                with self.assertRaises(copy_check.CopyCheckError) as caught:
+                    copy_check.jscpd_findings(repo, ["a.py"])
+                self.assertEqual(str(caught.exception), REPORT_ERROR.format(problem))
+
+    def test_parse_report_orders_the_pair(self):
+        repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        real = repo.resolve()
+        report = {
+            "duplicates": [
+                {
+                    "firstFile": {"name": f"{real}/z.py", "start": 10, "end": 16},
+                    "secondFile": {"name": f"{real}/a.py", "start": 1, "end": 7},
+                },
+                {
+                    "firstFile": {"name": f"{real}/a.py", "start": 1, "end": 7},
+                    "secondFile": {"name": f"{real}/a.py", "start": 20, "end": 26},
+                },
+            ]
+        }
+        found = copy_check.parse_report(repo, json.dumps(report))
+        place = copy_check.Place
+        self.assertEqual(
+            found,
+            [copy_check.JscpdFinding(("a.py", "z.py"), ((place("a.py", 1, 7), place("z.py", 10, 16)),))],
         )
 
 

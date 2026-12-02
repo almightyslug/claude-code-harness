@@ -5,9 +5,14 @@ from __future__ import annotations
 import difflib
 import importlib
 import itertools
+import json
+import os
+import shutil
+import signal
 import stat
 import subprocess
 import sys
+import tempfile
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -35,6 +40,10 @@ MAX_FILE_BYTES = 1_000_000
 MIN_BODY_LINES = 4
 SIMILARITY_THRESHOLD = 0.80
 GIT_TIMEOUT_SECONDS = 30
+JSCPD_MIN_LINES = 6
+JSCPD_MIN_TOKENS = 50
+JSCPD_TIMEOUT_SECONDS = 60
+JSCPD_FORMATS = "python,rust,javascript,typescript,tsx,bash"
 
 GRAMMARS = {
     ".py": ("tree_sitter_python", "language"),
@@ -111,6 +120,23 @@ class SameNameFinding:
     files: tuple[str, str]
     lines: tuple[int, int]
     similarity: float
+
+
+@dataclass(frozen=True)
+class Place:
+    """A block of lines in a file; first and last are 1-based and inclusive."""
+
+    path: str
+    first: int
+    last: int
+
+
+@dataclass(frozen=True)
+class JscpdFinding:
+    """Two files that share copied blocks; each block holds its place in files[0], then files[1]."""
+
+    files: tuple[str, str]
+    blocks: tuple[tuple[Place, Place], ...]
 
 
 def _is_regular_file(path: Path) -> bool:
@@ -282,3 +308,109 @@ def names_by_file(functions: Iterable[Function]) -> dict[str, frozenset[str]]:
     for function in functions:
         names[function.path].add(function.name)
     return {path: frozenset(found) for path, found in names.items()}
+
+
+def find_jscpd(repo: Path) -> str:
+    """Return the path of the jscpd of the repository, or of the PATH."""
+    local = repo / "node_modules" / ".bin" / "jscpd"
+    if local.is_file():
+        return str(local)
+    found = shutil.which("jscpd")
+    if found is None:
+        raise CopyCheckError("jscpd is not installed; run: npm ci")
+    return found
+
+
+def _report_error(problem: str) -> CopyCheckError:
+    return CopyCheckError(
+        f"jscpd report is empty or not valid JSON: {problem}; "
+        "run the check again, and report the error if it repeats"
+    )
+
+
+def parse_report(repo: Path, text: str) -> list[JscpdFinding]:
+    """Return the file pairs of a jscpd JSON report, with paths relative to the repository."""
+    try:
+        report = json.loads(text)
+    except json.JSONDecodeError as err:
+        raise _report_error(f"not valid JSON at line {err.lineno}") from err
+    duplicates = report.get("duplicates") if isinstance(report, dict) else None
+    if not isinstance(duplicates, list):
+        raise _report_error("no duplicates list")
+    root = os.path.realpath(repo)
+    pairs: dict[tuple[str, str], list[tuple[Place, Place]]] = defaultdict(list)
+    for duplicate in duplicates:
+        places = [
+            Place(
+                os.path.relpath(os.path.realpath(side["name"]), root),
+                side["start"],
+                side["end"],
+            )
+            for side in (duplicate["firstFile"], duplicate["secondFile"])
+        ]
+        if places[0].path == places[1].path:
+            continue
+        places.sort(key=lambda place: place.path)
+        pairs[(places[0].path, places[1].path)].append((places[0], places[1]))
+    return [
+        JscpdFinding(files, tuple(sorted(blocks, key=lambda block: block[0].first)))
+        for files, blocks in sorted(pairs.items())
+    ]
+
+
+def _run_jscpd(repo: Path, code: Sequence[str], output: str) -> None:
+    command = [
+        find_jscpd(repo),
+        "--min-lines",
+        str(JSCPD_MIN_LINES),
+        "--min-tokens",
+        str(JSCPD_MIN_TOKENS),
+        "--format",
+        JSCPD_FORMATS,
+        "--reporters",
+        "json",
+        "--output",
+        output,
+        "--absolute",
+        "--no-gitignore",
+        *code,
+    ]
+    try:
+        proc = subprocess.Popen(  # noqa: S603  the arguments are a fixed list
+            command,
+            cwd=repo,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+    except OSError as err:
+        raise CopyCheckError(f"cannot run jscpd: {err}") from err
+    try:
+        _, stderr = proc.communicate(timeout=JSCPD_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as err:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        raise CopyCheckError(
+            f"jscpd ran longer than {JSCPD_TIMEOUT_SECONDS} seconds; check that node_modules/ "
+            "and other generated folders are in .gitignore, then run the check again"
+        ) from err
+    if proc.returncode != 0:
+        lines = stderr.decode("utf-8", errors="replace").strip().splitlines()
+        raise _report_error(f"jscpd exit {proc.returncode}: {lines[-1] if lines else ''}")
+
+
+def jscpd_findings(repo: Path, code: Sequence[str]) -> list[JscpdFinding]:
+    """Run jscpd on the code files and return the file pairs that share copied blocks."""
+    if not code:
+        return []
+    for rel in code:
+        read_source(repo, rel)
+    with tempfile.TemporaryDirectory() as output:
+        _run_jscpd(repo, code, output)
+        report = Path(output) / "jscpd-report.json"
+        if not report.is_file():
+            raise _report_error("the report file does not exist")
+        text = report.read_text(encoding="utf-8")
+    if not text.strip():
+        raise _report_error("the report file is empty")
+    return parse_report(repo, text)
