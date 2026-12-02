@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -96,19 +97,12 @@ def load_state(path: Path) -> dict:
     }
 
 
-def main() -> int:
-    config_dir = os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--session", default=os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
-    parser.add_argument("--minutes", type=float, default=15)
-    parser.add_argument("--projects", default=str(Path(config_dir) / "projects"))
-    parser.add_argument("--now", help="ISO time; for tests only")
-    args = parser.parse_args()
-
+def check(args: argparse.Namespace) -> int:
+    """Run one check; return 0 (nothing stalled), 1 (stalled lines printed) or 2 (no session)."""
     now = parse_time(args.now) if args.now else datetime.now(timezone.utc)
     folder = find_session(Path(args.projects), args.session) if args.session else None
     if folder is None:
-        print(f"session folder not found: {args.session!r}", file=sys.stderr)
+        print(f"session folder not found: {args.session!r}", file=sys.stderr, flush=True)
         return 2
 
     state_path = folder / "stall-watch.json"
@@ -144,8 +138,26 @@ def main() -> int:
     state["last_check"] = now.isoformat()
     state_path.write_text(json.dumps(state, indent=2))
     if lines:
-        print("\n".join(lines))
+        print("\n".join(lines), flush=True)
     return 1 if lines else 0
+
+
+def main() -> int:
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--session", default=os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+    parser.add_argument("--minutes", type=float, default=15)
+    parser.add_argument("--projects", default=str(Path(config_dir) / "projects"))
+    parser.add_argument("--now", help="ISO time; for tests only")
+    parser.add_argument("--loop", type=float, metavar="SECONDS", help="repeat the check every SECONDS")
+    args = parser.parse_args()
+    if args.loop is not None and args.loop <= 0:
+        parser.error("--loop must be above 0")
+    if args.loop is None:
+        return check(args)
+    while True:
+        check(args)
+        time.sleep(args.loop)
 
 
 if __name__ == "__main__":
