@@ -1,0 +1,8 @@
+def summarize(items):
+    if not items:
+        return "empty"
+    elif len(items) == 1:
+        return "one"
+    elif len(items) < 5:
+        return "few"
+    return "many"

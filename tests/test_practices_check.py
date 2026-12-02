@@ -31,9 +31,21 @@ FULL_PYTHON_CHECKS = "ruff format --check . && ruff check . && mypy ."
 NO_FILE = "the command calls no repository file"
 
 
-def repo_with(files: dict[str, str | bytes]) -> Path:
+HARNESS_COPY = (TOOLS / "copy_check.py").read_bytes()
+EMPTY_LIST = '{"version": 1, "entries": []}\n'
+COPY_LINE = "python3 copy_check.py check"
+COMMAND_MISSING = (
+    "missing copy-check (command): all: add copy_check.py check "
+    "(setup steps in python3 ~/.claude/tools/copy_check.py --help) to the check command; " + NO_FILE
+)
+LIST_MISSING = "missing copy-check (configuration): all: no known-copies.json; run copy_check.py init"
+
+
+def repo_with(files: dict[str, str | bytes], copy_check: bool = True) -> Path:
     """Create a temporary git repository whose index holds the files."""
     repo = git_repo(Path(tempfile.mkdtemp()).resolve())
+    if copy_check:
+        files = {"copy_check.py": HARNESS_COPY, "known-copies.json": EMPTY_LIST, **files}
     for name, content in files.items():
         target = repo / name
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -46,7 +58,9 @@ def repo_with(files: dict[str, str | bytes]) -> Path:
     return repo
 
 
-def run(repo: Path, checks: str) -> subprocess.CompletedProcess:
+def run(repo: Path, checks: str, copy_check: bool = True) -> subprocess.CompletedProcess:
+    if copy_check:
+        checks = f"{checks}\n{COPY_LINE}"
     return subprocess.run(
         [sys.executable, str(SCRIPT), str(repo), "--checks", checks],
         capture_output=True, text=True, env={**os.environ, **GIT_ENV}, timeout=60,
@@ -58,8 +72,8 @@ def command_line(item: str, language: str, analyzer: str, files: str = NO_FILE) 
 
 
 class PracticesCheckTest(unittest.TestCase):
-    def repo(self, files: dict[str, str | bytes]) -> Path:
-        repo = repo_with(files)
+    def repo(self, files: dict[str, str | bytes], copy_check: bool = True) -> Path:
+        repo = repo_with(files, copy_check)
         self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
         return repo
 
@@ -359,6 +373,64 @@ class PracticesCheckTest(unittest.TestCase):
         cp = run(self.repo({"a.py": "x = 1\n", "package.json": "{"}), "npm run lint")
         self.assertEqual((cp.returncode, cp.stdout.splitlines()),
                          (2, ["practices-check: package.json: not valid JSON at line 1"]), cp.stderr)
+
+    def copy_lines(self, files: dict[str, str | bytes], checks: str) -> list[str]:
+        cp = run(self.repo({"a.py": "x = 1\n", **FULL_PYTHON, **files}, copy_check=False), checks, copy_check=False)
+        return [line for line in cp.stdout.splitlines() if line.startswith("missing copy-check")]
+
+    def test_copy_check_command_missing(self):
+        self.assertEqual(self.copy_lines({}, FULL_PYTHON_CHECKS), [COMMAND_MISSING, LIST_MISSING])
+
+    def test_copy_check_command_variants(self):
+        harness = {"scripts/copy_check.py": HARNESS_COPY, "known-copies.json": EMPTY_LIST}
+        absolute = str(TOOLS / "copy_check.py")
+
+        def differs(path: str) -> str:
+            return (f"missing copy-check (configuration): all: {path} differs from the harness file; "
+                    f"run cp ~/.claude/tools/copy_check.py {path}")
+
+        cases: list[tuple[str, dict[str, str | bytes], list[str]]] = [
+            ("python3 scripts/copy_check.py check", {}, []),
+            ("./scripts/copy_check.py check", {}, []),
+            (".venv/bin/python3 scripts/copy_check.py --repo . check", {}, []),
+            ("python3 scripts/copy_check.py check --repo .", {}, []),
+            ("scripts/check.sh", {"scripts/check.sh": "python3 scripts/copy_check.py check\n"}, []),
+            ("python3 scripts/copy_check.py init", {}, [COMMAND_MISSING]),
+            ("python3 scripts/other.py check", {}, [COMMAND_MISSING]),
+            ("python3 ~/.claude/tools/copy_check.py check", {}, [differs("~/.claude/tools/copy_check.py")]),
+            ("python3 ../copy_check.py check", {}, [differs("../copy_check.py")]),
+            (f"python3 {absolute} check", {}, [differs(absolute)]),
+        ]
+        for variant, extra, expected in cases:
+            with self.subTest(variant=variant):
+                lines = self.copy_lines({**harness, **extra}, f"{FULL_PYTHON_CHECKS} && {variant}")
+                self.assertEqual(lines, expected)
+
+    def test_copy_check_copy_differs(self):
+        line = ("missing copy-check (configuration): all: tools/copy_check.py differs from the harness file; "
+                "run cp ~/.claude/tools/copy_check.py tools/copy_check.py")
+        checks = f"{FULL_PYTHON_CHECKS} && python3 tools/copy_check.py check"
+        files = {"known-copies.json": EMPTY_LIST}
+        self.assertEqual(self.copy_lines({**files, "tools/copy_check.py": "x = 1\n"}, checks), [line])
+        repo = self.repo({"a.py": "x = 1\n", **FULL_PYTHON, **files, "tools/copy_check.py": "x = 1\n"}, copy_check=False)
+        (repo / "tools" / "copy_check.py").unlink()
+        cp = run(repo, checks, copy_check=False)
+        self.assertEqual([x for x in cp.stdout.splitlines() if x.startswith("missing copy-check")], [line])
+
+    def test_copy_check_in_the_harness(self):
+        files = {"claude/tools/practices-check.py": "x = 1\n", "claude/tools/copy_check.py": "x = 1\n",
+                 "known-copies.json": EMPTY_LIST, **FULL_PYTHON}
+        cp = run(self.repo(files, copy_check=False), f"{FULL_PYTHON_CHECKS} && python3 claude/tools/copy_check.py check",
+                 copy_check=False)
+        self.assertEqual((cp.returncode, cp.stdout), (0, ""), cp.stderr)
+
+    def test_copy_check_file_is_not_project_code(self):
+        only = {"copy_check.py": HARNESS_COPY, "README.md": "x\n"}
+        cp = run(self.repo(only, copy_check=False), "make test", copy_check=False)
+        self.assertEqual((cp.returncode, cp.stdout), (0, ""), cp.stderr)
+        cp = run(self.repo({**only, "main.rs": "fn main() {}\n"}, copy_check=False), "make test", copy_check=False)
+        self.assertEqual([line for line in cp.stdout.splitlines() if line.startswith("missing python-")], [])
+        self.assertIn(COMMAND_MISSING, cp.stdout.splitlines())
 
 
 if __name__ == "__main__":

@@ -20,6 +20,9 @@ A repo's own CLAUDE.md wins on conflict.
    only earlier tasks, that is, tasks with a lower number. Do not name a task
    only because it shares a file with the task: the plan check adds an edge
    for each shared path of the file lists.
+   Before a task adds a function, the plan names the `KNOWLEDGE.md` of the
+   package and the owner module that the task uses, or says that the
+   knowledge is new and adds its map line.
    Missing analyzers of `practices-check.py`: Task 1 names them in one line
    `Analyzers: <item id>, ...` and its `Modify:` line names each file that a
    command item calls; an analyzer that `Checks:` cannot reach goes into that

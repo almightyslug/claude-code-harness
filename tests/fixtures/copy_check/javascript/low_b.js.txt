@@ -1,0 +1,10 @@
+function summarize(items) {
+  if (!items.length) {
+    return "empty";
+  } else if (items.length === 1) {
+    return "one";
+  } else if (items.length < 5) {
+    return "few";
+  }
+  return "many";
+}

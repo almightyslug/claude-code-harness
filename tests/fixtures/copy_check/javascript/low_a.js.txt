@@ -1,0 +1,7 @@
+function summarize(items) {
+  let count = 0;
+  for (const item of items) {
+    if (item > 0) count += 1;
+  }
+  return count;
+}

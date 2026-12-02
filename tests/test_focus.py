@@ -46,6 +46,20 @@ class FocusGuardTest(unittest.TestCase):
         self.assertEqual(hook_json(self.edit("A", ".superpowers/sdd/p/progress.md")), {})
         self.assertEqual(hook_json(self.edit("A", "docs/superpowers/findings/x.md")), {})
 
+    def test_folder_entry_permits_files_under_it(self):
+        focus = self.repo / ".claude" / "focus" / "A.json"
+        focus.write_text(json.dumps({"symptom": "s", "task": "t", "files": ["src/a.py", "tests/fixtures/dir/", "tests/fixtures/copy_check/"]}))
+        table = [
+            ("tests/fixtures/dir/a.txt", True),
+            ("tests/fixtures/dir/sub/b.txt", True),
+            ("tests/fixtures/dir_other.py", False),
+            ("src/a.py", True),
+            ("tests/fixtures/copy_check/python/same_a.py.txt", True),
+        ]
+        for rel, allowed in table:
+            with self.subTest(rel=rel):
+                self.assertEqual(hook_json(self.edit("A", rel)) == {}, allowed)
+
     def test_focus_guard_harness_off_passes(self):
         (self.home / ".claude" / "harness.off").touch()
         self.assertEqual(hook_json(self.edit("A", "src/other.py")), {})

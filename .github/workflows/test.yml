@@ -16,7 +16,13 @@ jobs:
           python-version: "3.12"
       - name: Install test dependencies
         run: python3 -m pip install pyyaml jsonschema pytest==9.1.1 pytest-xdist==3.8.0
+      - name: Install the copy check dependencies
+        run: |
+          python3 -m pip install --require-hashes -r requirements-copy-check.txt
+          npm ci
       - name: Python tests
         run: python3 -m pytest tests -q -p no:cacheprovider -n auto
       - name: Node tests
         run: node --test tests/ claude/tools/
+      - name: Copy check
+        run: python3 claude/tools/copy_check.py check

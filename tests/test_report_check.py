@@ -107,6 +107,32 @@ class ReportCheckTest(unittest.TestCase):
         self.assertEqual(len(found), 1, res.stdout)
         self.assertIn("src/b.py", found[0])
 
+    def test_folder_entry_permits_files_under_it(self) -> None:
+        plan = self.work / "folder-plan.md"
+        plan.write_text(PLAN.read_text().replace("- Create: `src/a.py:10-20`",
+                                                 "- Create: `src/a.py:10-20`\n- Create: `tests/fixtures/dir/`\n- Create: `tests/fixtures/copy_check/`"))
+        table = [
+            ("tests/fixtures/dir/a.txt", False),
+            ("tests/fixtures/dir/sub/b.txt", False),
+            ("tests/fixtures/dir_other.py", True),
+            ("src/a.py", False),
+            ("tests/fixtures/copy_check/python/same_a.py.txt", False),
+        ]
+        for path, refused in table:
+            with self.subTest(path=path):
+                self.git("reset", "-q", "--hard", self.head)
+                target = self.repo / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("z\n" if path != "src/a.py" else "x = 2\n")
+                self.git("add", "-A")
+                self.git("commit", "-q", "-m", "more")
+                head = self.git("rev-parse", "HEAD")
+                files = sorted({"src/a.py", "tests/test_a.py", path})
+                res = self.check(self.report(commits=[self.head, head], files_changed=files),
+                                 "--plan", str(plan), "--task", "2")
+                found = [line for line in self.defects(res) if "task file list" in line]
+                self.assertEqual(bool(found), refused, res.stdout)
+
     def test_home_claude_path_matches_export(self) -> None:
         (self.repo / "claude" / "hooks").mkdir(parents=True)
         (self.repo / "claude" / "hooks" / "x.py").write_text("z = 3\n")

@@ -1,0 +1,5 @@
+function combine(values, cap) {
+  let amount = 1;
+  for (const entry of values) amount = amount + entry * 3;
+  return [amount, "count"];
+}

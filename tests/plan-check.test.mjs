@@ -385,7 +385,12 @@ function analyzerPlan({ checks = "make check", analyzers = "", modify = ["Makefi
 	);
 }
 
-const PY_FILES = { "a.py": "x = 1\n", Makefile: "check:\n\tmypy .\n" };
+const PY_FILES = {
+	"a.py": "x = 1\n",
+	Makefile: "check:\n\tmypy .\n\tpython3 copy_check.py check\n",
+	"copy_check.py": readFileSync(path.join(here, "..", "claude", "tools", "copy_check.py"), "utf8"),
+	"known-copies.json": '{"version": 1, "entries": []}\n',
+};
 const MISSING_PY = ["python-ruff-format", "python-ruff-check", "python-ruff-rules", "python-mypy-strict"];
 const taskLines = (res) => res.stdout.split("\n").filter((l) => l.startsWith("Task 1:"));
 const SKIP_LINE =

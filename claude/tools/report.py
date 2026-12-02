@@ -30,6 +30,7 @@ import tempfile
 TOOLS_DIR = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(TOOLS_DIR, "..", "hooks"))
 import _reports  # noqa: E402
+from _paths import entry_matches  # noqa: E402
 
 COMPLETED = ("done", "done_with_concerns")
 RED_TIMEOUT = 600
@@ -85,7 +86,8 @@ def check_files(report: dict, changed: list[str], allowed: list[str] | None) -> 
         defects.append("files_changed differs from git diff: missing " + (", ".join(missing) or "none")
                        + "; extra " + (", ".join(extra) or "none"))
     if allowed is not None:
-        defects += [f"{path} is not in the task file list" for path in changed if path not in allowed]
+        defects += [f"{path} is not in the task file list" for path in changed
+                    if not any(entry_matches(path, entry) for entry in allowed)]
     return defects
 
 

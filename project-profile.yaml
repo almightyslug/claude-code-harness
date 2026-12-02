@@ -48,7 +48,10 @@ components:
   golden-work:    { kind: datastore, zone: machine, transactional: false, description: "Temporary work folders of the items: the review files and the work tree of an implementer item." }
   golden-session: { kind: llm, zone: machine, description: "A claude -p session that dispatches one harness agent on one golden item." }
   launchd:        { kind: external, zone: machine, description: "macOS launchd: it starts golden.py on Saturday." }
-  practices-check: { kind: job, zone: machine, description: "practices-check.py: it finds the languages of a project repository (Python, TypeScript and JavaScript, Rust, shell), checks that the repository configures the analyzers of each language with the required rules and that the check command of the plan runs them, and prints each missing item. plan-check.mjs runs it and refuses a plan whose first task does not add the missing analyzers." }
+  practices-check: { kind: job, zone: machine, description: "practices-check.py: it finds the languages of a project repository (Python, TypeScript and JavaScript, Rust, shell), checks that the repository configures the analyzers of each language with the required rules and that the check command of the plan runs them, and prints each missing item. It also checks that the check command runs the copy check and that the copy of the copy check in the project is the same as the file of the harness. plan-check.mjs runs it and refuses a plan whose first task does not add the missing analyzers." }
+  copy-check: { kind: job, zone: machine, description: "The copy check: a Python script that the harness keeps and that each project holds as a copy of the file. The check command of the project runs it. It runs jscpd, finds functions with one name in two files of the project (Python, Rust, JavaScript and TypeScript, shell, parsed with tree-sitter), compares their normalized bodies, and fails on each copy that the list of known copies in the project does not hold. A separate command of it writes the list of known copies." }
+  jscpd: { kind: external, zone: machine, description: "jscpd, the token-based copy detector, at a pinned version. The copy check runs it and reads its JSON report." }
+  package-registries: { kind: external, zone: internet, host: registry.npmjs.org, description: "The npm registry and PyPI. The project installs jscpd and tree-sitter from them at pinned versions." }
 
 flows:
   hook-events:        { from: claude-code, to: hooks, writes: [harness-state, repo-files] }
@@ -78,3 +81,6 @@ flows:
   golden-call:     { from: golden, to: golden-session, carries: [golden-tasks] }
   golden-notice:   { from: golden, to: developer, description: "A desktop notification of a real drop." }
   run-practices-check: { from: developer, to: practices-check, description: "The plan stage session or the developer runs it on a project repository. It reads the files of the repository and writes nothing." }
+  run-copy-check: { from: developer, to: copy-check, writes: [repo-files], description: "The check command of the project, or the developer, runs the copy check. The check reads the files of the project and writes nothing. Its baseline command writes the list of known copies in the project repository." }
+  copy-check-jscpd: { from: copy-check, to: jscpd, description: "The copy check runs jscpd on the project. jscpd writes its JSON report to a temporary folder outside the repository." }
+  install-check-tools: { from: developer, to: package-registries, auth: none, description: "The developer or the plan task installs jscpd and tree-sitter at pinned versions as development dependencies of the project." }

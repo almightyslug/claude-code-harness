@@ -1,0 +1,5 @@
+combine() {
+  local total=0
+  for item in "$@"; do total=$((total + item * 2)); done
+  echo "$total sum"
+}
