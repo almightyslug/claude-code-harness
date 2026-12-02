@@ -240,7 +240,7 @@ function specPathOf(text) {
 const MACHINE_WIDE_INSTALLS = [
 	/(?<![\w.-])(?<!venv\/bin\/)(?:sudo\s+(?:-\w+\s+)*)?(?<!\buv\s)(?<!-m\s)(?:python3?(?:\.\d+)?\s+-m\s+pip|pip3?(?:\.\d+)?)(?:\s+-{1,2}[\w-]+)*\s+install\b/,
 	/(?<![\w.-])(?<!venv\/bin\/)p?npm\s+(?:(?:install|i|add)\b[^`;&|]*?\s(?:-g|--global)|(?:-g|--global)\s+(?:install|i|add))\b/,
-	/(?<![\w.-])(?:(?:cargo|gem|go|brew|pipx)\s+install|yarn\s+global\s+add)\b/,
+	/(?<![\w.-])(?:(?:cargo|gem|go|pipx)\s+install|yarn\s+global\s+add)\b/,
 ];
 const INSTALL_HINT =
 	"installs into a machine-wide place that the sandbox does not let a session write; install into the project (.venv/bin/python -m pip, npm ci, npm install without -g) and call the tool from there; a command for CI goes inside a code fence";

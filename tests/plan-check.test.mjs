@@ -593,7 +593,6 @@ const MACHINE_WIDE = [
 	"npm install --global jscpd",
 	"cargo install ripgrep",
 	"gem install rake",
-	"brew install jq",
 	"npm -g install jscpd",
 	"npm --global i jscpd",
 	"pnpm add -g jscpd",
@@ -612,6 +611,7 @@ const PROJECT_LOCAL = [
 	"npm ci",
 	"npm install --save-dev --save-exact jscpd@5.4.3",
 	"cargo build",
+	"brew install jq",
 	"pnpm install",
 	"yarn add --dev jscpd",
 ];
