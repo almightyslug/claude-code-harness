@@ -9,7 +9,11 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from task_accept import is_delivered
+import _sandbox_hint
+
+_sandbox_hint.install("stall-watch.py")
+
+from task_accept import is_delivered  # noqa: E402
 
 
 def parse_time(text: str) -> datetime:
