@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
+import argparse
 import difflib
+import hashlib
 import importlib
 import itertools
 import json
 import os
+import re
 import shutil
 import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path, PurePosixPath
+from types import TracebackType
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -44,6 +49,15 @@ JSCPD_MIN_LINES = 6
 JSCPD_MIN_TOKENS = 50
 JSCPD_TIMEOUT_SECONDS = 60
 JSCPD_FORMATS = "python,rust,javascript,typescript,tsx,bash"
+LIST_NAME = "known-copies.json"
+LIST_VERSION = 1
+MAP_NAME = "KNOWLEDGE.md"
+PROGRESS_SECONDS = 3.0
+KINDS = ("jscpd", "same-name")
+STATUSES = ("found", "kept")
+ENTRY_FIELDS = frozenset({"id", "kind", "files", "name", "status", "reason"})
+REQUIRED_FIELDS = ("id", "kind", "files", "status", "reason")
+MAP_LINE = re.compile(r"- (?P<what>.*\S): `(?P<path>[^`]+)`\s*")
 
 GRAMMARS = {
     ".py": ("tree_sitter_python", "language"),
@@ -414,3 +428,394 @@ def jscpd_findings(repo: Path, code: Sequence[str]) -> list[JscpdFinding]:
     if not text.strip():
         raise _report_error("the report file is empty")
     return parse_report(repo, text)
+
+
+def key_of(kind: str, files: tuple[str, str], name: str | None) -> str:
+    """Return the text that identifies a copy."""
+    return "\n".join([kind, *([name] if name is not None else []), *files])
+
+
+def id_of(key: str) -> str:
+    """Return the short id of a copy key."""
+    return hashlib.sha256(key.encode()).hexdigest()[:8]
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One known copy of the list."""
+
+    id: str
+    kind: str
+    files: tuple[str, str]
+    name: str | None
+    status: str
+    reason: str
+
+    @property
+    def key(self) -> str:
+        """The key of the copy that the entry names."""
+        return key_of(self.kind, self.files, self.name)
+
+
+def _shape_error(number: int, problem: str) -> CopyCheckError:
+    return CopyCheckError(
+        f"{LIST_NAME}: entry {number} has no valid shape: {problem}; "
+        "fix the entry or restore the file from git"
+    )
+
+
+def _list_error(problem: str) -> CopyCheckError:
+    return CopyCheckError(
+        f"{LIST_NAME} has no valid shape: {problem}; fix the file or restore it from git"
+    )
+
+
+def _entry_problem(raw: object) -> str | None:
+    if not isinstance(raw, dict):
+        return "not an object"
+    for field in REQUIRED_FIELDS:
+        if field not in raw:
+            return f"missing field {field}"
+    for field in sorted(set(raw) - ENTRY_FIELDS):
+        return f"unknown field {field}"
+    kind, files, name = raw["kind"], raw["files"], raw.get("name")
+    if kind not in KINDS:
+        return "kind must be jscpd or same-name"
+    if not (
+        isinstance(files, list)
+        and len(files) == 2
+        and all(isinstance(f, str) for f in files)
+        and files[0] < files[1]
+    ):
+        return "files must be two different paths in sorted order"
+    if kind == "same-name" and not (isinstance(name, str) and name):
+        return "a same-name entry needs a name"
+    if kind == "jscpd" and "name" in raw:
+        return "a jscpd entry has no name"
+    reason = raw["reason"]
+    if raw["status"] not in STATUSES:
+        return "status must be found or kept"
+    if raw["status"] == "kept" and not (isinstance(reason, str) and reason.strip()):
+        return "a kept entry needs a reason"
+    if raw["status"] == "found" and reason != "":
+        return "a found entry has an empty reason"
+    return None
+
+
+def load_list(repo: Path) -> list[Entry]:
+    """Read and check the list of known copies."""
+    path = repo / LIST_NAME
+    if not path.is_file():
+        raise CopyCheckError(
+            f"{LIST_NAME} does not exist; run copy_check.py init once for this project"
+        )
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as err:
+        raise CopyCheckError(
+            f"{LIST_NAME} is not valid JSON at line {err.lineno}; "
+            "fix the file or restore it from git"
+        ) from err
+    except UnicodeDecodeError as err:
+        raise _list_error("not UTF-8 text") from err
+    if not isinstance(data, dict):
+        raise _list_error("not an object")
+    version = data.get("version")
+    if isinstance(version, bool) or not isinstance(version, int):
+        raise _list_error("version is not an integer")
+    if not 1 <= version <= LIST_VERSION:
+        raise CopyCheckError(
+            f"{LIST_NAME} has version {version}; this copy_check.py reads versions 1 to "
+            f"{LIST_VERSION}; copy the current copy_check.py from the harness"
+        )
+    raw_entries = data.get("entries")
+    if not isinstance(raw_entries, list):
+        raise _list_error("entries is not a list")
+    entries: list[Entry] = []
+    seen: dict[str, int] = {}
+    for number, raw in enumerate(raw_entries, start=1):
+        problem = _entry_problem(raw)
+        if problem is not None:
+            raise _shape_error(number, problem)
+        entry = Entry(
+            raw["id"],
+            raw["kind"],
+            (raw["files"][0], raw["files"][1]),
+            raw.get("name"),
+            raw["status"],
+            raw["reason"],
+        )
+        expected = id_of(entry.key)
+        if entry.id != expected:
+            raise _shape_error(number, f"id does not match the key; expected {expected}")
+        if entry.key in seen:
+            raise _shape_error(number, f"the key is the key of entry {seen[entry.key]}")
+        seen[entry.key] = number
+        entries.append(entry)
+    return entries
+
+
+@dataclass(frozen=True)
+class Copy:
+    """A copy that the scan found."""
+
+    kind: str
+    files: tuple[str, str]
+    name: str | None
+    similarity: float
+    blocks: tuple[tuple[Place, Place], ...]
+
+    @property
+    def key(self) -> str:
+        """The key of the copy."""
+        return key_of(self.kind, self.files, self.name)
+
+    @property
+    def id(self) -> str:
+        """The short id of the copy."""
+        return id_of(self.key)
+
+
+@dataclass(frozen=True)
+class Scan:
+    """The result of one scan of a repository."""
+
+    files: FileList
+    copies: tuple[Copy, ...]
+    names: dict[str, frozenset[str]]
+
+
+class Progress:
+    """Counts the files that were read; as a context manager it reports the count to stderr."""
+
+    def __init__(self) -> None:
+        self.done = 0
+        self.total = 0
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._report, daemon=True)
+
+    def _report(self) -> None:
+        while not self._stop.wait(PROGRESS_SECONDS):
+            print(f"copy check: {self.done} of {self.total} files read", file=sys.stderr)
+
+    def __enter__(self) -> Progress:
+        self._thread.start()
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self._stop.set()
+        self._thread.join()
+
+
+def scan(repo: Path, progress: Progress) -> Scan:
+    """Find the same-name copies, then the jscpd copies, of the code files of the repository."""
+    files = list_files(repo)
+    progress.total = len(files.code)
+    functions: list[Function] = []
+    for rel in files.code:
+        functions.extend(functions_of(rel, read_source(repo, rel)))
+        progress.done += 1
+    copies = [
+        Copy(
+            "same-name",
+            found.files,
+            found.name,
+            found.similarity,
+            (
+                (
+                    Place(found.files[0], found.lines[0], found.lines[0]),
+                    Place(found.files[1], found.lines[1], found.lines[1]),
+                ),
+            ),
+        )
+        for found in same_name_findings(functions)
+    ]
+    copies.extend(
+        Copy("jscpd", found.files, None, 1.0, found.blocks)
+        for found in jscpd_findings(repo, files.code)
+    )
+    copies.sort(key=lambda copy: (copy.files, copy.kind, copy.name or ""))
+    return Scan(files, tuple(copies), names_by_file(functions))
+
+
+def new_copies(entries: Sequence[Entry], scan: Scan) -> list[Copy]:
+    """Return the copies of the scan that no entry names."""
+    known = {entry.key for entry in entries}
+    return [copy for copy in scan.copies if copy.key not in known]
+
+
+def stale_entries(entries: Sequence[Entry], scan: Scan) -> list[Entry]:
+    """Return the entries whose copy no longer exists, in list order."""
+    found = {copy.key for copy in scan.copies}
+    stale = []
+    for entry in entries:
+        if entry.kind == "jscpd":
+            gone = entry.key not in found
+        else:
+            gone = any(entry.name not in scan.names.get(file, frozenset()) for file in entry.files)
+            gone = gone or (entry.status == "found" and entry.key not in found)
+        if gone:
+            stale.append(entry)
+    return stale
+
+
+def map_of(rel: str, maps: frozenset[str]) -> str | None:
+    """Return the KNOWLEDGE.md of the folder of a file, or of its nearest parent folder."""
+    folders = rel.split("/")[:-1]
+    for depth in range(len(folders), -1, -1):
+        candidate = "/".join([*folders[:depth], MAP_NAME])
+        if candidate in maps:
+            return candidate
+    return None
+
+
+def _map_finding(repo: Path, files: FileList, map_path: str, number: int, line: str) -> str | None:
+    if not line.startswith("- "):
+        return None
+    matched = MAP_LINE.fullmatch(line)
+    if matched is None:
+        return f'map line has no valid shape: {map_path}:{number}; write "- <knowledge>: `<path>`"'
+    path = matched["path"]
+    root = repo.resolve()
+    target = (repo / path).resolve()
+    if PurePosixPath(path).is_absolute() or not target.is_relative_to(root) or not target.is_file():
+        return (
+            f"map line names a missing file: {map_path}:{number}: {path}; "
+            "fix the path or remove the line"
+        )
+    if target.relative_to(root).as_posix() not in files.listed:
+        return (
+            f"map line names an ignored file: {map_path}:{number}: {path}; "
+            "name a file that git does not ignore"
+        )
+    return None
+
+
+def map_findings(repo: Path, files: FileList) -> list[str]:
+    """Return one line per broken knowledge line of each KNOWLEDGE.md, by map and line."""
+    findings = []
+    for map_path in sorted(p for p in files.listed if PurePosixPath(p).name == MAP_NAME):
+        text = read_source(repo, map_path).decode("utf-8", errors="replace")
+        for number, line in enumerate(text.splitlines(), start=1):
+            finding = _map_finding(repo, files, map_path, number, line)
+            if finding is not None:
+                findings.append(finding)
+    return findings
+
+
+def _place_line(place: Place, kind: str, maps: frozenset[str]) -> str:
+    where = map_of(place.path, maps)
+    note = f"(map: {where})" if where else f"(no {MAP_NAME} covers this file)"
+    if kind == "jscpd":
+        count = place.last - place.first + 1
+        return f"  {place.path}:{place.first}-{place.last} ({count} lines) {note}"
+    return f"  {place.path}:{place.first} {note}"
+
+
+def _rename_hint(copy: Copy, stale: Sequence[Entry], code: frozenset[str]) -> list[str]:
+    lines = []
+    for entry in stale:
+        if entry.kind != copy.kind or entry.name != copy.name:
+            continue
+        shared = set(entry.files) & set(copy.files)
+        if len(shared) != 1:
+            continue
+        old = next(file for file in entry.files if file not in shared)
+        if old in code:
+            continue
+        new = next(file for file in copy.files if file not in shared)
+        lines += [
+            f"  This looks like known copy {entry.id} after a rename of {old}:",
+            f"  copy_check.py move {old} {new}",
+        ]
+    return lines
+
+
+def _new_copy_block(
+    copy: Copy, stale: Sequence[Entry], maps: frozenset[str], code: frozenset[str]
+) -> list[str]:
+    label = f": {copy.name}" if copy.name is not None else ""
+    lines = [f"new copy {copy.id} ({copy.kind}, {round(copy.similarity * 100)}% similar){label}"]
+    for block in copy.blocks:
+        lines.extend(_place_line(place, copy.kind, maps) for place in block)
+    lines += _rename_hint(copy, stale, code) or [
+        "  Move the code to the owner module of this knowledge (see the map),",
+        f"  or keep both copies: copy_check.py keep {copy.id} "
+        '--reason "<why the copies stay apart>"',
+    ]
+    return lines
+
+
+def _stale_block(entry: Entry, code: frozenset[str]) -> list[str]:
+    label = f"same-name: {entry.name}" if entry.name is not None else "jscpd"
+    lines = [f"stale entry {entry.id} ({label}): the copy no longer exists"]
+    lines.extend(f"  {file}" + ("" if file in code else " (not found)") for file in entry.files)
+    lines += [
+        "  If a file was renamed: copy_check.py move <old-path> <new-path>",
+        "  If the copy is gone: copy_check.py prune",
+    ]
+    return lines
+
+
+def check_lines(repo: Path, entries: Sequence[Entry], scan: Scan) -> tuple[list[str], int]:
+    """Return the output lines of the check command and its exit code."""
+    code = frozenset(scan.files.code)
+    maps = frozenset(p for p in scan.files.listed if PurePosixPath(p).name == MAP_NAME)
+    fresh = new_copies(entries, scan)
+    stale = stale_entries(entries, scan)
+    findings = map_findings(repo, scan.files)
+    lines: list[str] = []
+    for copy in fresh:
+        lines.extend(_new_copy_block(copy, stale, maps, code))
+    for entry in stale:
+        lines.extend(_stale_block(entry, code))
+    lines.extend(findings)
+    lines.append(
+        f"copy check: {len(fresh)} new copies, {len(stale)} stale entries, "
+        f"{len(findings)} map findings ({len(code)} files, {len(entries)} known copies)"
+    )
+    return lines, 1 if fresh or stale or findings else 0
+
+
+def _check(repo: Path) -> int:
+    entries = load_list(repo)
+    with Progress() as progress:
+        result = scan(repo, progress)
+    lines, status = check_lines(repo, entries, result)
+    print("\n".join(lines))
+    return status
+
+
+def main(argv: list[str]) -> int:
+    """Run the command line; return the exit code."""
+
+    def repo_option(default: str) -> argparse.ArgumentParser:
+        option = argparse.ArgumentParser(add_help=False)
+        option.add_argument("--repo", metavar="PATH", default=default)
+        return option
+
+    parser = argparse.ArgumentParser(prog="copy_check.py", parents=[repo_option(".")])
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser(
+        "check", parents=[repo_option(argparse.SUPPRESS)], help="compare the copies with the list"
+    )
+    args = parser.parse_args(argv)
+    try:
+        return _check(Path(args.repo))
+    except CopyCheckError as err:
+        print(err)
+    except Exception as err:  # noqa: BLE001  every failure ends in an exit-2 line
+        print(
+            f"copy check: unexpected error: {type(err).__name__}: {err}; "
+            "run the command again, and report the error if it repeats"
+        )
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,6 +1,8 @@
 """Tests of the copy check tool."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -45,6 +47,34 @@ REPORT_ERROR = (
 )
 WRITE_REPORT = "while [ \"$1\" != --output ]; do shift; done; printf '%s' '{}' > \"$2/jscpd-report.json\""
 BODY4 = "    a = 1\n    b = 2\n    c = 3\n    return a\n"
+SHAPE_TAIL = "; fix the entry or restore the file from git"
+NO_COPIES = "copy check: 0 new copies, 0 stale entries, 0 map findings (0 files, 0 known copies)"
+
+
+def entry(kind, files, name=None, status="found", reason=""):
+    """Return a list entry as a dict, with the id of its key."""
+    key = copy_check.key_of(kind, tuple(files), name)
+    result = {"id": copy_check.id_of(key), "kind": kind, "files": list(files)}
+    if name is not None:
+        result["name"] = name
+    result.update(status=status, reason=reason)
+    return result
+
+
+def write_list(repo, entries):
+    (repo / "known-copies.json").write_text(json.dumps({"version": 1, "entries": entries}))
+
+
+def run_check(repo, env=JSCPD_PATH):
+    """Run the check command in a subprocess; return exit code, stdout and stderr."""
+    done = subprocess.run(
+        [sys.executable, str(TOOLS / "copy_check.py"), "check", "--repo", str(repo)],
+        capture_output=True,
+        text=True,
+        env={**os.environ, **env},
+        timeout=60,
+    )
+    return done.returncode, done.stdout, done.stderr
 
 
 class CopyCheckTest(unittest.TestCase):
@@ -359,6 +389,271 @@ class CopyCheckTest(unittest.TestCase):
             found,
             [copy_check.JscpdFinding(("a.py", "z.py"), ((place("a.py", 1, 7), place("z.py", 10, 16)),))],
         )
+
+    def lang_repo(self, ext, first, second, entries=()):
+        repo = self.block_repo(f".{ext}", first, second)
+        write_list(repo, list(entries))
+        return repo
+
+    def test_check_table(self):
+        for lang, ext in LANGUAGES.items():
+            files = (f"src/same_a.{ext}", f"src/same_b.{ext}")
+            blocks = (f"src/block_a.{ext}", f"src/block_b.{ext}")
+            block_entry = entry("jscpd", blocks)
+            cases = {
+                "same-name": ("same_a", "same_b", [], 1, 1, "(same-name, 100% similar): combine"),
+                "low": ("low_a", "low_b", [], 0, 0, ""),
+                "block": ("block_a", "block_b", [], 1, 1, "(jscpd, 100% similar)"),
+                "short": ("short_a", "short_b", [], 0, 0, ""),
+                "known": ("block_a", "block_b", [block_entry], 0, 0, ""),
+            }
+            for label, (first, second, entries, code, count, text) in cases.items():
+                with self.subTest(f"{lang} {label}"):
+                    repo = self.lang_repo(ext, first, second, entries)
+                    status, out, _ = run_check(repo)
+                    self.assertEqual(status, code, out)
+                    self.assertEqual(out.count("new copy "), count, out)
+                    self.assertIn(text, out)
+            with self.subTest(f"{lang} stale"):
+                repo = self.lang_repo(ext, "same_a", "same_b")
+                (repo / files[1]).unlink()
+                write_list(repo, [entry("same-name", files, "combine")])
+                status, out, _ = run_check(repo)
+                self.assertEqual(status, 1, out)
+                self.assertEqual(out.count("stale entry "), 1, out)
+                self.assertEqual(out.count("new copy "), 0, out)
+            with self.subTest(f"{lang} lines move"):
+                repo = self.lang_repo(ext, "block_a", "block_b", [block_entry])
+                second = repo / blocks[1]
+                second.write_text("\n" * 5 + second.read_text())
+                self.assertEqual(run_check(repo)[0], 0)
+            with self.subTest(f"{lang} literal change"):
+                repo = self.lang_repo(ext, "block_a", "block_b", [block_entry])
+                first = repo / blocks[0]
+                lines = first.read_text().splitlines(keepends=True)
+                head, _, tail = lines[1].rpartition("1")
+                lines[1] = head + "7" + tail
+                first.write_text("".join(lines))
+                self.assertEqual(run_check(repo)[0], 0)
+            with self.subTest(f"{lang} untracked"):
+                repo = self.lang_repo(ext, "same_a", "same_b")
+                subprocess.run(["git", "add", files[0]], cwd=repo, check=True)
+                status, out, _ = run_check(repo)
+                self.assertEqual(status, 1, out)
+                self.assertEqual(out.count("new copy "), 1, out)
+
+    def test_check_same_name_text(self):
+        repo = self.lang_repo("py", "same_a", "same_b")
+        key = copy_check.key_of("same-name", ("src/same_a.py", "src/same_b.py"), "combine")
+        copy_id = copy_check.id_of(key)
+        status, out, _ = run_check(repo)
+        self.assertEqual(status, 1)
+        self.assertEqual(
+            out,
+            f"new copy {copy_id} (same-name, 100% similar): combine\n"
+            "  src/same_a.py:1 (no KNOWLEDGE.md covers this file)\n"
+            "  src/same_b.py:1 (no KNOWLEDGE.md covers this file)\n"
+            "  Move the code to the owner module of this knowledge (see the map),\n"
+            f'  or keep both copies: copy_check.py keep {copy_id} --reason "<why the copies stay apart>"\n'
+            "copy check: 1 new copies, 0 stale entries, 0 map findings (2 files, 0 known copies)\n",
+        )
+
+    def test_check_jscpd_text(self):
+        repo = self.lang_repo("py", "block_a", "block_b")
+        (repo / "src" / "KNOWLEDGE.md").write_text(
+            "<!-- describes: src/ | verified_at: abc -->\n\n- the block: `src/block_a.py`\n"
+        )
+        with mock.patch.dict(os.environ, JSCPD_PATH):
+            found = copy_check.jscpd_findings(repo, ("src/block_a.py", "src/block_b.py"))
+        copy_id = copy_check.id_of(copy_check.key_of("jscpd", found[0].files, None))
+        expected = [f"new copy {copy_id} (jscpd, 100% similar)"]
+        for first, second in found[0].blocks:
+            for place in (first, second):
+                count = place.last - place.first + 1
+                expected.append(
+                    f"  {place.path}:{place.first}-{place.last} ({count} lines) (map: src/KNOWLEDGE.md)"
+                )
+        expected += [
+            "  Move the code to the owner module of this knowledge (see the map),",
+            f'  or keep both copies: copy_check.py keep {copy_id} --reason "<why the copies stay apart>"',
+            "copy check: 1 new copies, 0 stale entries, 0 map findings (2 files, 0 known copies)",
+        ]
+        status, out, _ = run_check(repo)
+        self.assertEqual(status, 1)
+        self.assertEqual(out.splitlines(), expected)
+
+    def test_check_stale_text(self):
+        repo = self.fixture_repo({})
+        (repo / "a.py").write_text("x = 1\n")
+        same = entry("same-name", ("a.py", "gone.py"), "_parse_time")
+        block = entry("jscpd", ("a.py", "gone.py"))
+        write_list(repo, [same, block])
+        status, out, _ = run_check(repo)
+        tail = (
+            "  If a file was renamed: copy_check.py move <old-path> <new-path>\n"
+            "  If the copy is gone: copy_check.py prune\n"
+        )
+        self.assertEqual(status, 1)
+        self.assertEqual(
+            out,
+            f"stale entry {same['id']} (same-name: _parse_time): the copy no longer exists\n"
+            "  a.py\n  gone.py (not found)\n"
+            + tail
+            + f"stale entry {block['id']} (jscpd): the copy no longer exists\n"
+            "  a.py\n  gone.py (not found)\n"
+            + tail
+            + "copy check: 0 new copies, 2 stale entries, 0 map findings (1 files, 2 known copies)\n",
+        )
+
+    def test_check_rename_hint(self):
+        old = entry("jscpd", ("src/block_a.py", "src/block_b.py"))
+        repo = self.lang_repo("py", "block_a", "block_b", [old])
+        os.rename(repo / "src" / "block_b.py", repo / "src" / "renamed_b.py")
+        new_key = copy_check.key_of("jscpd", ("src/block_a.py", "src/renamed_b.py"), None)
+        status, out, _ = run_check(repo)
+        lines = out.splitlines()
+        self.assertEqual(status, 1)
+        self.assertTrue(lines[0].startswith(f"new copy {copy_check.id_of(new_key)} (jscpd, 100% similar)"))
+        stale = next(i for i, line in enumerate(lines) if line.startswith("stale entry "))
+        self.assertEqual(
+            lines[stale - 2 : stale],
+            [
+                f"  This looks like known copy {old['id']} after a rename of src/block_b.py:",
+                "  copy_check.py move src/block_b.py src/renamed_b.py",
+            ],
+        )
+        self.assertNotIn("or keep both copies", out)
+
+    def test_kept_same_name_stays_below_threshold(self):
+        differing = "def combine(x):\n    if x:\n        return [x]\n    for i in x:\n        print(i)\n"
+        files = ("a.py", "b.py")
+        for status, code, stale in (("kept", 0, 0), ("found", 1, 1)):
+            with self.subTest(status):
+                repo = self.fixture_repo({"python/same_a.py.txt": "a.py"})
+                (repo / "b.py").write_text(differing)
+                reason = "apart" if status == "kept" else ""
+                write_list(repo, [entry("same-name", files, "combine", status, reason)])
+                result, out, _ = run_check(repo)
+                self.assertEqual(result, code, out)
+                self.assertEqual(out.count("stale entry "), stale, out)
+
+    def test_list_errors(self):
+        base = entry("jscpd", ("a.py", "b.py"))
+        same = entry("same-name", ("a.py", "b.py"), "n")
+        shapes = {
+            "not an object": "x",
+            "missing field reason": {k: v for k, v in base.items() if k != "reason"},
+            "unknown field extra": {**base, "extra": 1},
+            "kind must be jscpd or same-name": {**base, "kind": "other"},
+            "files must be two different paths in sorted order": {**base, "files": ["b.py", "a.py"]},
+            "a same-name entry needs a name": {k: v for k, v in same.items() if k != "name"},
+            "a jscpd entry has no name": {**base, "name": "n"},
+            "status must be found or kept": {**base, "status": "other"},
+            "a kept entry needs a reason": {**base, "status": "kept", "reason": ""},
+            "a found entry has an empty reason": {**base, "reason": "why"},
+            f"id does not match the key; expected {base['id']}": {**base, "id": "00000000"},
+        }
+        shape = "known-copies.json has no valid shape: "
+        tail = "; fix the file or restore it from git"
+        cases = {
+            "known-copies.json does not exist; run copy_check.py init once for this project": None,
+            "known-copies.json is not valid JSON at line 1" + tail: "{",
+            shape + "not an object" + tail: "[]",
+            shape + "entries is not a list" + tail: json.dumps({"version": 1, "entries": {}}),
+            "known-copies.json has version 2; this copy_check.py reads versions 1 to 1; "
+            "copy the current copy_check.py from the harness": json.dumps({"version": 2, "entries": []}),
+        }
+        for problem, raw in shapes.items():
+            text = json.dumps({"version": 1, "entries": [raw]})
+            cases[f"known-copies.json: entry 1 has no valid shape: {problem}{SHAPE_TAIL}"] = text
+        duplicate = json.dumps({"version": 1, "entries": [base, base]})
+        cases[f"known-copies.json: entry 2 has no valid shape: the key is the key of entry 1{SHAPE_TAIL}"] = duplicate
+        for expected, text in cases.items():
+            with self.subTest(expected):
+                repo = self.fixture_repo({})
+                if text is not None:
+                    (repo / "known-copies.json").write_text(text)
+                status, out, _ = run_check(repo)
+                self.assertEqual((status, out), (2, expected + "\n"))
+
+    def test_map_findings(self):
+        repo = self.fixture_repo({})
+        (repo / ".gitignore").write_text("build/\n")
+        (repo / "pkg").mkdir()
+        (repo / "build").mkdir()
+        (repo / "pkg" / "a.py").write_text("x = 1\n")
+        (repo / "build" / "out.py").write_text("x = 1\n")
+        (repo / "pkg" / "KNOWLEDGE.md").write_text(
+            "<!-- describes: pkg/ | verified_at: abc -->\n"
+            "- owner: `pkg/a.py`\n"
+            "- gone: `pkg/none.py`\n"
+            "- ignored: `build/out.py`\n"
+            "- outside: `../x.py`\n"
+            "- absolute: `/etc/hosts`\n"
+            "- no path here\n"
+            "A prose line.\n"
+        )
+        write_list(repo, [])
+        status, out, _ = run_check(repo)
+        fix = "; fix the path or remove the line"
+        self.assertEqual(status, 1)
+        self.assertEqual(
+            out.splitlines()[:-1],
+            [
+                f"map line names a missing file: pkg/KNOWLEDGE.md:3: pkg/none.py{fix}",
+                "map line names an ignored file: pkg/KNOWLEDGE.md:4: build/out.py"
+                "; name a file that git does not ignore",
+                f"map line names a missing file: pkg/KNOWLEDGE.md:5: ../x.py{fix}",
+                f"map line names a missing file: pkg/KNOWLEDGE.md:6: /etc/hosts{fix}",
+                'map line has no valid shape: pkg/KNOWLEDGE.md:7; write "- <knowledge>: `<path>`"',
+            ],
+        )
+
+    def test_map_of(self):
+        maps = frozenset({"KNOWLEDGE.md", "a/KNOWLEDGE.md"})
+        self.assertEqual(copy_check.map_of("a/b/c.py", maps), "a/KNOWLEDGE.md")
+        self.assertIsNone(copy_check.map_of("x.py", frozenset()))
+        self.assertEqual(copy_check.map_of("a/b/c.py", frozenset({"KNOWLEDGE.md"})), "KNOWLEDGE.md")
+
+    def test_repo_before_the_subcommand(self):
+        repo = self.lang_repo("py", "same_a", "same_b")
+        elsewhere = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
+        done = subprocess.run(
+            [sys.executable, str(TOOLS / "copy_check.py"), "--repo", str(repo), "check"],
+            capture_output=True,
+            text=True,
+            cwd=elsewhere,
+            env={**os.environ, **JSCPD_PATH},
+            timeout=60,
+        )
+        status, out, _ = run_check(repo)
+        self.assertEqual(done.returncode, status)
+        self.assertEqual(done.stdout, out)
+
+    def test_empty_repository(self):
+        repo = self.fixture_repo({})
+        (repo / "README.md").write_text("text\n")
+        write_list(repo, [])
+        status, out, _ = run_check(repo, self.fake_jscpd("exit 7"))
+        self.assertEqual((status, out), (0, NO_COPIES + "\n"))
+
+    def test_progress_line(self):
+        repo = self.lang_repo("py", "block_a", "block_b")
+        env = self.fake_jscpd(
+            "sleep 0.3; while [ \"$1\" != --output ]; do shift; done; "
+            "printf '%s' '{\"duplicates\": [], \"statistics\": {}}' > \"$2/jscpd-report.json\""
+        )
+        err = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(copy_check, "PROGRESS_SECONDS", 0.05),
+            contextlib.redirect_stderr(err),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            status = copy_check.main(["check", "--repo", str(repo)])
+        self.assertEqual(status, 0)
+        self.assertIn("copy check: 2 of 2 files read", err.getvalue())
 
 
 if __name__ == "__main__":
