@@ -159,7 +159,11 @@ The sandbox limits the Bash commands of Claude Code. It allows writes only in
 the working folder, the sandbox temp folder, the macOS per-user temp folder and
 the package caches. It denies reads of `~/.ssh`, `~/.env` and `~/.aws`. It
 allows network access only to the hosts in the list in
-`claude/root/managed-settings.json`.
+`claude/root/managed-settings.json`. One exception: `enableWeakerNetworkIsolation`
+opens the macOS trust service (`com.apple.trustd.agent`) to every sandboxed
+command of every project on this machine, so that pip, `gh` and other tools can
+verify TLS certificates. Claude Code documents this service as a
+possible path for data past the host list.
 
 These commands run outside the sandbox: the harness tools, `gh`, `docker`,
 `brew install`, `brew upgrade` and `install.sh` of this repository by its

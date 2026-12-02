@@ -4,6 +4,7 @@
     "failIfUnavailable": true,
     "allowUnsandboxedCommands": false,
     "autoAllowBashIfSandboxed": false,
+    "enableWeakerNetworkIsolation": true,
     "excludedCommands": [
       "gh *",
       "__HARNESS__/install.sh *",

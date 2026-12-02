@@ -42,6 +42,8 @@ class ManagedSettingsTest(unittest.TestCase):
         self.assertIs(box["failIfUnavailable"], True)
         self.assertIs(box["allowUnsandboxedCommands"], False)
         self.assertIs(box["autoAllowBashIfSandboxed"], False)
+        # pip 26, gh and other tools verify TLS through com.apple.trustd.agent.
+        self.assertIs(box["enableWeakerNetworkIsolation"], True)
         self.assertEqual(
             set(box),
             {
@@ -49,6 +51,7 @@ class ManagedSettingsTest(unittest.TestCase):
                 "failIfUnavailable",
                 "allowUnsandboxedCommands",
                 "autoAllowBashIfSandboxed",
+                "enableWeakerNetworkIsolation",
                 "excludedCommands",
                 "network",
                 "filesystem",

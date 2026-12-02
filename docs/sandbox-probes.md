@@ -54,3 +54,18 @@ Note 3: the step 6 probe of `~/.ssh` outside the sandbox did not run. The VM of 
 - Step 5, `colima start` with a mode-0444 `colima.yaml` (exit 1, `error writing yaml file: ... permission denied`): `colima.yaml` stays owned by root, and colima starts with `colima start --save-config=false`. A plain `colima start` fails.
 - Step 6, the three `docker --context colima-sandbox-probe ...` commands (the probe socket is closed in the sandbox): the probe ran again with the socket of the probe profile in `allowUnixSockets` of the probe settings only. The three commands passed. The repository settings did not change.
 - Step 7, `make check` in that Docker project (macOS `mktemp` with no template writes to `getconf DARWIN_USER_TEMP_DIR` before `TMPDIR`, and the sandbox closes that folder): the per-user temp folder, the output of `getconf DARWIN_USER_TEMP_DIR`, goes into `allowWrite`. With that folder in `allowWrite` of the probe settings, `make check` passed.
+
+## Trust service probe
+
+Date: 2026-12-02. Claude Code 2.1.334, pip 26.0.1.
+
+The probe ran the installed managed settings in a `claude -p` session with only the Bash tool, once as installed and once with `"enableWeakerNetworkIsolation": true` added to the `sandbox` object. Each command ran with `rtk proxy` in front.
+
+| Command | Installed settings | With `enableWeakerNetworkIsolation` |
+|---|---|---|
+| `python3 -m pip download --no-deps --no-cache-dir six -d "$TMPDIR/probe-pip"` | exit 1, `ERROR: No matching distribution found for six` | exit 0 |
+| `gh api /zen` | exit 1, `tls: failed to verify certificate: x509: OSStatus -26276` | exit 0, `Accessible for all.` |
+| `cargo search itoa --limit 1` | exit 0 | exit 0 |
+| `curl -sS -o /dev/null -w "%{http_code}" https://example.com` | exit 56, `CONNECT tunnel failed, response 403` | exit 56, `CONNECT tunnel failed, response 403` |
+
+The Claude Code description of the setting reads: "macOS only: Allow access to com.apple.trustd.agent in the sandbox." With it, pip 26.0.1 and `gh` verify TLS in the sandbox, and the host allowlist still blocks `example.com`. Claude Code documents the setting as a potential data exfiltration path through the trust service.
