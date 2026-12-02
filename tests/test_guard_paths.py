@@ -19,6 +19,8 @@ class GuardPathsTest(unittest.TestCase):
             "install-root.sh",
             "claude/root/managed-settings.json",
             "claude/root/colima-mounts.yaml",
+            "install_root/main.py",
+            "install_root/files.py",
         ):
             self.assertTrue(is_guard(path), path)
 

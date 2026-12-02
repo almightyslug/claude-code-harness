@@ -30,14 +30,15 @@ def git(cwd: Path, *args: str) -> None:
 
 
 def make_repo(path: Path) -> Path:
-    """Create a git repository at path with copies of install.sh, install-root.sh and claude/, committed on main."""
+    """Create a git repository at path with copies of install.sh, install-root.sh, install_root/ and claude/, committed on main."""
     path.mkdir()
     for name in ("install.sh", "install-root.sh"):
         shutil.copy2(REPO / name, path / name)
     shutil.copytree(REPO / "claude", path / "claude", symlinks=True,
                     ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(REPO / "install_root", path / "install_root", ignore=shutil.ignore_patterns("__pycache__"))
     git(path, "init", "-q", "-b", "main")
-    git(path, "add", "install.sh", "install-root.sh", "claude")
+    git(path, "add", "install.sh", "install-root.sh", "install_root", "claude")
     git(path, "commit", "-q", "-m", "init")
     return path
 

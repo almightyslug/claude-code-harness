@@ -41,12 +41,13 @@ def git(cwd: Path, *args: str) -> None:
 
 
 def make_repo(path: Path) -> Path:
-    """Create a git repository at path with copies of install-root.sh and claude/root, committed on main."""
+    """Create a git repository at path with copies of install-root.sh, install_root/ and claude/root, committed on main."""
     path.mkdir(parents=True)
     shutil.copy2(REPO / "install-root.sh", path / "install-root.sh")
+    shutil.copytree(REPO / "install_root", path / "install_root", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(REPO / "claude" / "root", path / "claude" / "root")
     git(path, "init", "-q", "-b", "main")
-    git(path, "add", "install-root.sh", "claude/root")
+    git(path, "add", "install-root.sh", "install_root", "claude/root")
     git(path, "commit", "-q", "-m", "init")
     return path
 
@@ -280,6 +281,39 @@ class InstallRootTest(unittest.TestCase):
         )
         first_diff = next(i for i, line in enumerate(lines) if line.startswith("---"))
         self.assertLess(note, first_diff)
+
+    def test_branch_note_names_an_installer_code_change(self) -> None:
+        code = self.repo / "install_root" / "text.py"
+        code.write_text(code.read_text() + "\n")
+        lines = self.run_script().stdout.splitlines()
+        self.assertIn(f"{PREFIX}from branch main, with uncommitted changes in install_root/text.py", lines)
+
+    def plant_bytecode(self, source_text: str, cfile: Path) -> None:
+        planted = self.base / "planted.py"
+        planted.write_text(source_text + "\nprint('PLANTED')\n")
+        cfile.parent.mkdir(parents=True, exist_ok=True)
+        compile_unchecked = (
+            "import py_compile, sys\n"
+            "py_compile.compile(sys.argv[1], cfile=sys.argv[2],"
+            " invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH, doraise=True)\n"
+        )
+        subprocess.run(["/usr/bin/python3", "-I", "-c", compile_unchecked, str(planted), str(cfile)], check=True)
+
+    def test_planted_bytecode_is_not_loaded(self) -> None:
+        folder = self.repo / "install_root"
+        tag = subprocess.run(["/usr/bin/python3", "-I", "-c", "import sys; print(sys.implementation.cache_tag)"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        common_source = (folder / "common.py").read_text()
+        rows = [
+            ("cache of common.py", common_source, folder / "__pycache__" / f"common.{tag}.pyc"),
+            ("sourceless json beside the code", "import json as _json", folder / "json.pyc"),
+            ("package common beside the code", common_source, folder / "common" / "__init__.pyc"),
+        ]
+        for name, text, cfile in rows:
+            with self.subTest(name):
+                self.plant_bytecode(text, cfile)
+                cp = self.run_script()
+                self.assertNotIn("PLANTED", cp.stdout + cp.stderr)
 
     def test_no_module_from_the_working_folder(self) -> None:
         markers = self.base / "markers"
