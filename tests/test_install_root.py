@@ -109,7 +109,10 @@ class InstallRootTest(unittest.TestCase):
                 cwd=cwd,
                 timeout=60,
             )
-        master, slave = pty.openpty()
+        try:
+            master, slave = pty.openpty()
+        except OSError as exc:
+            self.skipTest(f"no pseudo-terminal available: {exc}")
         try:
             proc = subprocess.Popen(
                 cmd, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=cwd
