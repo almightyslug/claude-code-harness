@@ -68,6 +68,28 @@ class BashGuardWritesTest(unittest.TestCase):
         command = "python3 -c \"import os; open(os.path.expanduser('~/.claude/x'),'w')\""
         self.assertEqual(self.decision(self.call(command))[0], "ask")
 
+    def test_unknown_target_before_a_read_of_a_protected_path_passes(self):
+        for read in (
+            "grep -n x ~/.claude/workflow/models.json | head",
+            "cat ~/.claude/a.md 2>/dev/null",
+            "ls ~/.claude/; wc -l CLAUDE.md",
+        ):
+            with self.subTest(read=read):
+                write = "N=$(node num.mjs | tail -1); cat > \"src/$N-x.md\" <<'EOF'\ntext\nEOF\n"
+                self.assertEqual(self.call(write + read, session="B"), {})
+
+    def test_read_of_a_protected_path_that_can_feed_a_write_asks(self):
+        for command in (
+            'ls ~/.claude/a.md | tee "$OUT"',
+            'cat ~/.claude/a.md; echo x > "$OUT"',
+            'cat ~/.claude/a.md > "$OUT"',
+            'echo x > "$OUT"; cat $(rm ~/.claude/a.md)',
+            'while read f; do echo x > "$f"; done < <(ls ~/.claude/a.md)',
+            'echo ~/.claude/a.md; F=$(cat list); echo x > "$F"',
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.decision(self.call(command, session="B"))[0], "ask")
+
     def test_unknown_target_otherwise_passes(self):
         self.assertEqual(self.call('echo x > "$OUT"'), {})
 
