@@ -104,6 +104,7 @@ class ManagedSettingsTest(unittest.TestCase):
                 "__HOME__/.cargo/.package-cache-mutate",
                 "__HOME__/.cargo/.global-cache",
                 "__HOME__/.cargo/advisory-dbs",
+                "__HOME__/.docker/buildx",
                 "__USER_TEMP__",
             ],
         )
