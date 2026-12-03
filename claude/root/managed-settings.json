@@ -161,6 +161,7 @@
         "__HOME__/.env",
         "__HOME__/.aws"
       ],
+      "allowRead": ["__HOME__/.env/credentials/jev"],
       "allowWrite": [
         "__HOME__/Library/Caches/pip",
         "__HOME__/.cache",

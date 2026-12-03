@@ -89,6 +89,7 @@ class ManagedSettingsTest(unittest.TestCase):
     def test_filesystem(self):
         fs = sandbox()["filesystem"]
         self.assertEqual(fs["denyRead"], ["__HOME__/.ssh", "__HOME__/.env", "__HOME__/.aws"])
+        self.assertEqual(fs["allowRead"], ["__HOME__/.env/credentials/jev"])
         self.assertEqual(
             fs["allowWrite"],
             [
