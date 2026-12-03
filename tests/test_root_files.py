@@ -84,6 +84,8 @@ class ManagedSettingsTest(unittest.TestCase):
             ],
         )
         self.assertIs(net["allowManagedDomainsOnly"], True)
+        # Project tests open local ports and connect to a local test database.
+        self.assertIs(net["allowLocalBinding"], True)
         self.assertEqual(net["allowUnixSockets"], ["__HOME__/.colima/default/docker.sock"])
 
     def test_filesystem(self):
@@ -101,6 +103,7 @@ class ManagedSettingsTest(unittest.TestCase):
                 "__HOME__/.cargo/.package-cache",
                 "__HOME__/.cargo/.package-cache-mutate",
                 "__HOME__/.cargo/.global-cache",
+                "__HOME__/.cargo/advisory-dbs",
                 "__USER_TEMP__",
             ],
         )

@@ -151,6 +151,7 @@
         "api.anthropic.com"
       ],
       "allowManagedDomainsOnly": true,
+      "allowLocalBinding": true,
       "allowUnixSockets": [
         "__HOME__/.colima/default/docker.sock"
       ]
@@ -171,6 +172,7 @@
         "__HOME__/.cargo/.package-cache",
         "__HOME__/.cargo/.package-cache-mutate",
         "__HOME__/.cargo/.global-cache",
+        "__HOME__/.cargo/advisory-dbs",
         "__USER_TEMP__"
       ]
     }
