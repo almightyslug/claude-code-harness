@@ -107,6 +107,7 @@ _GUARD_LINE = "this edits a guard of the harness ({path})."
 _CONFIG_APPROVAL = "Approving once allows every such edit for the rest of this session in this project."
 _CONFIG_GRANT = "every other edit of agent configuration in this project"
 _READERS = {"cat", "less", "head", "tail", "grep", "diff", "wc", "git"}
+_PLAIN_READERS = {"cat", "head", "tail", "grep", "diff", "wc", "ls"}
 _STDIN_SHELLS = {"bash", "sh", "zsh"}
 HARNESS_WRITES = {"add", "update", "rm", "apply", "rollback"}
 
@@ -455,6 +456,23 @@ def _resolved_targets(command: str, cwd: str) -> tuple[list[str], bool, list[str
     return [os.path.realpath(os.path.join(cwd, t)) for t in targets], unknown, names
 
 
+def _only_reads(seg: Segment) -> bool:
+    writes = any(op != "<" and target != "/dev/null" for op, target in seg.redirects)
+    return bool(seg.argv) and seg.argv[0] in _PLAIN_READERS and not writes and not substitutions(seg.raw)
+
+
+def _without_last_reads(command: str) -> str:
+    """Return the command without its last reads: no write comes after them to use what they read."""
+    try:
+        segments = parse(command)
+    except ParseError:
+        return command
+    while segments and _only_reads(segments[-1]):
+        before, _, after = command.rpartition(segments.pop().raw)
+        command = before + after
+    return command
+
+
 def _config_targets(
     command: str, targets: list[str], unknown: bool, cwd: str, root: str,
 ) -> tuple[list[str], str | None]:
@@ -466,7 +484,7 @@ def _config_targets(
         guards += hit
         if not hit and label is None and is_protected(target, cwd, root):
             label = os.path.relpath(target, root if target.startswith(root + os.sep) else HOME)
-    if label is None and unknown and any(token in command for token in PROTECTED_TOKENS):
+    if label is None and unknown and any(token in _without_last_reads(command) for token in PROTECTED_TOKENS):
         label = "a path the guard cannot resolve"
     return list(dict.fromkeys(guards)), label
 
