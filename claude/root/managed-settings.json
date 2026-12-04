@@ -148,7 +148,9 @@
         "crates.io",
         "index.crates.io",
         "static.crates.io",
-        "api.anthropic.com"
+        "api.anthropic.com",
+        "api.cloudflare.com",
+        "dash.cloudflare.com"
       ],
       "allowManagedDomainsOnly": true,
       "allowLocalBinding": true,
@@ -175,6 +177,7 @@
         "__HOME__/.cargo/advisory-dbs",
         "__HOME__/.docker/buildx",
         "__HOME__/.docker/desktop-build",
+        "__HOME__/Library/Preferences/.wrangler",
         "__USER_TEMP__"
       ]
     }

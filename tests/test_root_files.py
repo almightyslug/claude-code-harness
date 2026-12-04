@@ -81,6 +81,8 @@ class ManagedSettingsTest(unittest.TestCase):
                 "index.crates.io",
                 "static.crates.io",
                 "api.anthropic.com",
+                "api.cloudflare.com",
+                "dash.cloudflare.com",
             ],
         )
         self.assertIs(net["allowManagedDomainsOnly"], True)
@@ -106,6 +108,7 @@ class ManagedSettingsTest(unittest.TestCase):
                 "__HOME__/.cargo/advisory-dbs",
                 "__HOME__/.docker/buildx",
                 "__HOME__/.docker/desktop-build",
+                "__HOME__/Library/Preferences/.wrangler",
                 "__USER_TEMP__",
             ],
         )
