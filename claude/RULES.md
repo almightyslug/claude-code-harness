@@ -25,6 +25,23 @@ how. Applies to you and must be copied into every delegation prompt.
   it yourself. When the fix costs more, do not start: tell the owner both
   numbers and their sources, and record the item in TODO.md as "won't fix".
   Time already spent does not count. Compute again when a review adds scope.
+- **A critical or high security finding skips the cost computation.** Name,
+  each with a file and a line: the outside actor (the internet, another user
+  or customer, a third-party file, model output), what the actor reaches, and
+  the path between them. Then take the severity from this map:
+  - critical: code or command execution (RCE); read or write of the data of
+    all customers (BOLA, IDOR); takeover of any account; a leaked secret that
+    can write.
+  - high: read or write of the data of one other customer (BOLA, IDOR);
+    authentication bypass; privilege escalation; a stored script that runs for
+    other users (stored XSS); a request to an internal host (SSRF); a stop of
+    a shared service with no login; a leaked secret that can only read.
+  - medium: a result above that needs a rare precondition or reaches only a
+    few records; CSRF on a change.
+  - low: disclosure of internals that are not secret.
+
+  Critical and high: fix. Medium and low: use the cost computation. When one
+  of the three names is a guess, the owner decides.
 - **Ship the narrowest change that removes the symptom, and ship it FIRST.**
   Before starting, ask what the smallest change is that a user would notice. If
   it is smaller than the plan you are holding, do the smaller one. Taxonomies,
