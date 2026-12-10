@@ -99,6 +99,14 @@ class ReportRouteTest(unittest.TestCase):
         self.assertIn("- Source: Task 2 (minor)\n", text)
         self.assertIn("- Source: Task 2 (important)\n", text)
 
+    def test_todo_command_is_gone(self) -> None:
+        res = subprocess.run(
+            [sys.executable, str(TOOLS / "report.py"), "todo", "--plan", str(self.plan)],
+            cwd=self.repo, capture_output=True, text=True, timeout=60)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("invalid choice: 'todo'", res.stderr)
+        self.assertFalse((self.repo / "TODO.md").exists())
+
     def test_same_title_and_where_not_logged_twice(self) -> None:
         report = self.report([finding("M1", severity="minor")])
         self.task_route(report)

@@ -141,9 +141,8 @@ skill's workspace, so it survives the workspace deletion.
 Fixed in the task: Critical and Important findings that belong to the current
 task. Logged only, never fixed without a user decision:
 
-- every Minor finding (copied to `TODO.md` at the end of the cycle, not
-  presented for a decision, and fixed only when the owner picks it from
-  `TODO.md`);
+- every Minor finding (it stays in the findings log, is not presented for a
+  decision, and is fixed only when the owner asks for it);
 - every finding outside the current task, at any severity;
 - every Critical or Important finding that is open after the cap.
 
@@ -193,10 +192,8 @@ has the skip line as the first line after the `close` output.
    `--round 2` and without `--task`.
    Maximum two rounds. The rest goes to the findings log.
 3. Before the message to the owner, run
-   `python3 ~/.claude/tools/cycle-stats.py close --plan <plan>` and
-   `python3 ~/.claude/tools/report.py todo --plan <plan>`. Commit `TODO.md`
-   with its explicit path on the plan branch. The cycle ends at this step; the
-   summary does not wait for the merge.
+   `python3 ~/.claude/tools/cycle-stats.py close --plan <plan>`. The cycle
+   ends at this step; the summary does not wait for the merge.
    - When `close` is refused because the start is not recorded, take the time
      of the first `brainstorming` call of the cycle from all transcripts of the
      repository, because brainstorming ran in the main session. Run `close`
@@ -215,9 +212,13 @@ has the skip line as the first line after the `close` output.
    "fixed", "deferred to TODO.md" or "rejected by the owner". An entry with
    the Status "accepted by the owner" has the result "stop accepted by the
    owner, the cause is still open: check it before the merge". Do not list
-   the Minor findings. N is the `<M>` that `report.py todo` prints. With N above
-   0, add the line "Minor findings: N, recorded in TODO.md, section "Minor
-   findings". They need no decision." With N = 0, add no such line. List every
+   the Minor findings. When the findings log holds at least one entry whose
+   `- Source:` line ends with `(minor)` and does not start with
+   `- Source: plan review`, add the line "Minor findings are recorded in the
+   findings log <path of the log>. They need no decision. The log is not
+   committed and is deleted together with the worktree of this cycle." Else add
+   no such line. `<path of the log>` is
+   `docs/superpowers/findings/<plan-basename>.md`. List every
    findings-log entry with an `- Owner answer:` line as an owner decision, with
    the item "Class <label>, task <N>: your choice "<option label>". Result:
    <the check is removed / the class is closed at <point> / the gap is

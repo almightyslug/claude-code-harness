@@ -260,18 +260,21 @@ class DocsTest(unittest.TestCase):
         ):
             self.assertNotIn(gone, skill)
 
-    def test_end_of_cycle_shows_summary_and_moves_minor_findings_to_todo(self):
+    def test_end_of_cycle_keeps_minor_findings_in_the_log(self):
         execution = joined(text("workflow/execution.md"))
         end_of_cycle = execution.split("### 7. End of cycle")[1]
-        for needle in (
-            "cycle-stats.py close --plan",
-            "report.py todo --plan",
-            "N is the `<M>` that `report.py todo` prints",
-        ):
-            self.assertIn(needle, end_of_cycle)
+        self.assertIn("cycle-stats.py close --plan", end_of_cycle)
+        self.assertIn(
+            "Minor findings are recorded in the findings log <path of the log>. They need no decision. "
+            "The log is not committed and is deleted together with the worktree of this cycle.",
+            end_of_cycle,
+        )
+        self.assertIn("does not start with `- Source: plan review`", end_of_cycle)
+        self.assertNotIn("report.py todo", execution)
+        self.assertNotIn("Commit `TODO.md`", execution)
         findings_log = execution.split("### 2. Findings log")[1].split("### 3.")[0]
-        self.assertIn("copied to `TODO.md`", findings_log)
-        self.assertIn("not presented for a decision", findings_log)
+        self.assertIn("it stays in the findings log", findings_log)
+        self.assertNotIn("copied to `TODO.md`", findings_log)
 
     def test_spec_stage_runs_the_step_machine(self):
         spec = joined(text("workflow/spec.md"))
