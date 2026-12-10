@@ -165,9 +165,6 @@ the line `@HARNESS.md`, and prints one line about it:
 
 - With no `CLAUDE.md`, it creates the file with the single line `@HARNESS.md`.
 - A `CLAUDE.md` that has the line `@HARNESS.md` stays as it is.
-- A `CLAUDE.md` equal to an earlier version of `claude/CLAUDE.md` of this
-  repository (a copy that an earlier `install.sh` wrote) becomes the single
-  line `@HARNESS.md`; the backup keeps the old file.
 - Any other `CLAUDE.md` gets an empty line and the line `@HARNESS.md` at the
   end.
 

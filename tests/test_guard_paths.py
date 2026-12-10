@@ -20,8 +20,8 @@ class GuardPathsTest(unittest.TestCase):
     def test_root_sources_and_installer_are_guard_paths(self):
         for path in (
             "install-root.sh",
-            "claude/root/managed-settings.json",
-            "claude/root/colima-mounts.yaml",
+            "personal/root/managed-settings.json",
+            "personal/root/colima-mounts.yaml",
             "install_root/main.py",
             "install_root/files.py",
         ):

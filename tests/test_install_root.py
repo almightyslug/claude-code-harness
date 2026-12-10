@@ -29,10 +29,6 @@ NO_MANAGED_LINE = (
     PREFIX + "No personal/root/managed-settings.json: no sandbox is installed."
     " See personal/root/managed-settings.json.example."
 )
-OLD_DROPIN_LINE = (
-    PREFIX + "claude/root/managed-settings.d/ is no longer read. Move its files to"
-    " personal/root/managed-settings.d/ and run install-root.sh again; answer no to the removal below until then."
-)
 
 
 def repo_with_sources(path: Path) -> Path:
@@ -515,17 +511,6 @@ class InstallRootTest(unittest.TestCase):
         self.assertFalse([line for line in cp.stdout.splitlines() if "colima" in line], cp.stdout)
         self.assertEqual(self.colima.read_text(), "cpu: 2\nmounts: []\n")
         self.assertNotIn("colima", self.run_script("--check").stderr)
-
-    def test_old_dropin_folder_warning(self) -> None:
-        old = self.repo / "claude" / "root" / "managed-settings.d"
-        old.mkdir(parents=True)
-        (old / "40-a.json").write_text("{}\n")
-        installed = self.prefix / MANAGED_REL.replace("managed-settings.json", "managed-settings.d")
-        installed.mkdir(parents=True)
-        (installed / "40-a.json").write_text("{}\n")
-        lines = self.run_script().stdout.splitlines()
-        first_dropin_line = next(i for i, line in enumerate(lines) if str(installed / "40-a.json") in line)
-        self.assertLess(lines.index(OLD_DROPIN_LINE), first_dropin_line)
 
 
 if __name__ == "__main__":

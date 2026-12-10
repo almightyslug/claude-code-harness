@@ -6,14 +6,11 @@ import os
 import unittest
 
 from tests import test_install_personal
-from tests.helpers import git
 from tests.test_install import LINKED
 
 CREATED = "CLAUDE.md: created with @HARNESS.md."
 ALREADY = "CLAUDE.md: already imports HARNESS.md."
-REPLACED = "CLAUDE.md: replaced the old harness copy with @HARNESS.md; the backup keeps the old file."
-ADDED = "CLAUDE.md: added @HARNESS.md at the end. If this file holds an old copy of the harness rules, delete that copy."
-OLD_RULES = "old harness rules\n"
+ADDED = "CLAUDE.md: added @HARNESS.md at the end."
 
 
 class InstallClaudeMdTest(unittest.TestCase):
@@ -26,24 +23,13 @@ class InstallClaudeMdTest(unittest.TestCase):
     env = Fixture.env
     run_install = Fixture.run_install
     ok = Fixture.ok
-    last_archive = Fixture.last_archive
-
-    def commit_old_harness_copy(self) -> None:
-        old = self.repo / "claude" / "CLAUDE.md"
-        old.write_text(OLD_RULES)
-        git(self.repo, "add", "--", "claude/CLAUDE.md")
-        git(self.repo, "commit", "-q", "-m", "old copy")
-        git(self.repo, "rm", "-q", "--", "claude/CLAUDE.md")
-        git(self.repo, "commit", "-q", "-m", "rename")
 
     def test_cases(self):
-        self.commit_old_harness_copy()
         cases = (
             ("no file", None, "@HARNESS.md\n", CREATED),
             ("own rules", "my rules\n", "my rules\n\n@HARNESS.md\n", ADDED),
             ("no final newline", "my rules", "my rules\n\n@HARNESS.md\n", ADDED),
             ("already imports", "x\n@HARNESS.md   \n", "x\n@HARNESS.md   \n", ALREADY),
-            ("old harness copy", OLD_RULES, "@HARNESS.md\n", REPLACED),
         )
         for name, before, expected, line in cases:
             with self.subTest(name):
@@ -55,28 +41,6 @@ class InstallClaudeMdTest(unittest.TestCase):
                 self.ok(r)
                 self.assertEqual([out for out in r.stdout.splitlines() if out.startswith("CLAUDE.md:")], [line])
                 self.assertEqual((self.target / "CLAUDE.md").read_text(), expected)
-                if line == REPLACED:
-                    self.assertEqual(self.last_archive()["CLAUDE.md"], OLD_RULES.encode())
-
-    def test_copy_of_harness_md_is_replaced(self):
-        harness = self.repo / "claude" / "HARNESS.md"
-        current = harness.read_text()
-        harness.write_text(current + "older rule\n")
-        git(self.repo, "add", "--", "claude/HARNESS.md")
-        git(self.repo, "commit", "-q", "-m", "older rules")
-        older = harness.read_text()
-        harness.write_text(current)
-        git(self.repo, "add", "--", "claude/HARNESS.md")
-        git(self.repo, "commit", "-q", "-m", "current rules")
-        for name, before in (("current HARNESS.md", current), ("older HARNESS.md", older)):
-            with self.subTest(name):
-                self.use_folder(self.root / name)
-                self.target.mkdir()
-                (self.target / "CLAUDE.md").write_text(before)
-                r = self.run_install()
-                self.ok(r)
-                self.assertEqual([out for out in r.stdout.splitlines() if out.startswith("CLAUDE.md:")], [REPLACED])
-                self.assertEqual((self.target / "CLAUDE.md").read_text(), "@HARNESS.md\n")
 
     def test_symbolic_link_stays_a_link(self):
         dotfile = self.root / "dotfiles" / "CLAUDE.md"

@@ -407,7 +407,7 @@ class InstallPersonalTest(unittest.TestCase):
                 self.assertEqual(self.state(), {"claude": [], "launchd": []})
 
     def test_ignored_harness_files_are_not_copied(self):
-        ignored = ("root/managed-settings.d/40-a.json", "tools/__pycache__/x.pyc")
+        ignored = ("tools/node_modules/a.json", "tools/__pycache__/x.pyc")
         for path in ignored:
             source = self.repo / "claude" / path
             source.parent.mkdir(parents=True, exist_ok=True)
