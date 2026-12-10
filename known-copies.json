@@ -1150,17 +1150,6 @@
       "reason": ""
     },
     {
-      "id": "85f5f054",
-      "kind": "same-name",
-      "files": [
-        "tests/test_cycle_next.py",
-        "tests/test_report_todo.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
       "id": "6afce201",
       "kind": "same-name",
       "files": [
@@ -1481,16 +1470,6 @@
       "files": [
         "tests/test_report_check.py",
         "tests/test_report_route.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "fae0723c",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_report_check.py",
-        "tests/test_report_todo.py"
       ],
       "status": "found",
       "reason": ""

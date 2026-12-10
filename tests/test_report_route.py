@@ -99,6 +99,14 @@ class ReportRouteTest(unittest.TestCase):
         self.assertIn("- Source: Task 2 (minor)\n", text)
         self.assertIn("- Source: Task 2 (important)\n", text)
 
+    def test_todo_command_is_gone(self) -> None:
+        res = subprocess.run(
+            [sys.executable, str(TOOLS / "report.py"), "todo", "--plan", str(self.plan)],
+            cwd=self.repo, capture_output=True, text=True, timeout=60)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("invalid choice: 'todo'", res.stderr)
+        self.assertFalse((self.repo / "TODO.md").exists())
+
     def test_same_title_and_where_not_logged_twice(self) -> None:
         report = self.report([finding("M1", severity="minor")])
         self.task_route(report)
@@ -391,11 +399,60 @@ class ReportRouteTest(unittest.TestCase):
 
     def test_rule_drop_adds_block(self) -> None:
         self.stop()
-        res = self.rule("task-2-fix-round-2.md", "a-b", "drop", "--task", "2")
+        res = self.rule("task-2-fix-round-2.md", "a-b", "drop", "--task", "2",
+                        "--owner-answer", "Remove the check")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertRegex(self.fix_file("task-2-fix-round-2.md").read_text(),
                          r"(?m)^## a-b\. Class a-b")
-        self.assertIn("- Ruling: drop: RULING TEXT\n", self.log.read_text())
+        self.assertIn("- Ruling: drop: RULING TEXT\n- Owner answer: Remove the check\n"
+                      "- Cost if wrong: COST TEXT\n", self.log.read_text())
+
+    def test_rule_drop_without_owner_answer_refused(self) -> None:
+        self.stop()
+        self.route(self.report([finding("F5", where="src/z.py:1", **{"class": "a-b"})], scope="branch"),
+                   "--round", "0", agent_type="branch-reviewer")
+        self.route(self.report([finding("F5", where="src/z.py:1", state="not_addressed",
+                                        **{"class": "a-b"})], scope="re-review"),
+                   "--round", "1", agent_type="re-reviewer")
+        for name, extra in (("task-2-fix-round-2.md", ("--task", "2")), ("final-fix-round.md", ())):
+            with self.subTest(name):
+                fix = self.fix_file(name)
+                before_fix, before_log = fix.read_bytes(), self.log.read_bytes()
+                res = self.rule(name, "a-b", "drop", *extra)
+                self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+                self.assertIn("report.py: --option drop needs --owner-answer", res.stderr)
+                self.assertEqual(fix.read_bytes(), before_fix)
+                self.assertEqual(self.log.read_bytes(), before_log)
+
+    def test_rule_owner_answer_must_be_one_line(self) -> None:
+        self.stop()
+        fix = self.fix_file("task-2-fix-round-2.md")
+        before_fix, before_log = fix.read_bytes(), self.log.read_bytes()
+        for answer in ("", "   ", "Remove\nthe check", "Remove\rthe check"):
+            with self.subTest(answer=answer):
+                res = self.rule("task-2-fix-round-2.md", "a-b", "drop", "--task", "2",
+                                "--owner-answer", answer)
+                self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+                self.assertIn("report.py: --owner-answer must be one line of text", res.stderr)
+                self.assertEqual(fix.read_bytes(), before_fix)
+                self.assertEqual(self.log.read_bytes(), before_log)
+
+    def test_rule_owner_answer_with_close_and_accept(self) -> None:
+        for option, label in (("close", "Close the class: the hook"),
+                              ("accept", "Keep the check and accept the gap")):
+            with self.subTest(option):
+                self.stop()
+                res = self.rule("task-2-fix-round-2.md", "a-b", option, "--task", "2",
+                                "--owner-answer", label)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertIn(f"- Ruling: {option}: RULING TEXT\n- Owner answer: {label}\n"
+                              "- Cost if wrong: COST TEXT\n", self.log.read_text())
+
+    def test_rule_without_owner_answer_has_no_owner_line(self) -> None:
+        self.stop()
+        res = self.rule("task-2-fix-round-2.md", "a-b", "close", "--task", "2")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn("- Owner answer:", self.log.read_text())
 
     def test_rule_accept_adds_no_block(self) -> None:
         self.stop()

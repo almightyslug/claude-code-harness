@@ -4,13 +4,12 @@
 Usage:
   report.py check <report.json> --agent <id> --agent-type <type> --base <sha> [--plan <plan> --task <N> [--red]] [--fix-round <file>]
   report.py route <report.json> --agent <id> --agent-type <type> --plan <plan> [--task <N>] [--round <R>]
-  report.py todo --plan <plan>
-  report.py rule <fix-round file> --class <label> --option close|accept|drop --ruling <text> --cost <text> --plan <plan> [--task <N>]
+  report.py rule <fix-round file> --class <label> --option close|accept|drop --ruling <text> --cost <text> --plan <plan> [--task <N>] [--owner-answer <label>]
 
 check prints one "defect:" or "warning:" line per finding, then the decisions the report asks for.
 route writes reviewer findings to the findings log and to a fix-round file.
-todo copies the Minor entries of the findings log to the "Minor findings" section of the repository to-do file.
 rule records the orchestrator's ruling on a class stop in the fix-round file and the findings log.
+drop needs --owner-answer, the option label that the owner chose.
 check --fix-round demands one fixes item per block of the fix-round file.
 check --red runs each Run: command before an Expected: FAIL line of the task at the base, with the test files of
 HEAD, and prints a "red:" line when it fails or a defect when it passes or cannot run.
@@ -486,79 +485,6 @@ def cmd_route(args: argparse.Namespace) -> int:
     return 0
 
 
-MINOR_SECTION = "## Minor findings"
-ITEM_GAP = "\0"
-
-
-def minor_items(log_text: str, plan_name: str) -> list[str]:
-    """Return one to-do item per Minor entry of the findings log text. A NUL marks the part that may differ."""
-    items = []
-    for chunk in re.split(r"(?m)^(?=## F\d+\. )", log_text):
-        head = ENTRY_HEADING.match(chunk.split("\n", 1)[0])
-        source = re.search(r"(?m)^- Source: (?!plan review).*\(minor\)$", chunk)
-        fields = re.search(r"(?s)^- Where: (.*?)\n- What is wrong: (.*?)\n- Risk: ", chunk, re.M)
-        if not (head and source and fields):
-            continue
-        where, what = (" ".join(fields.group(i).split()) for i in (1, 2))
-        what = what if what.endswith(".") else what + "."
-        where = where[:-1] if where.endswith(".") else where
-        items.append(f"- {head.group(2)} ({plan_name}): {ITEM_GAP}{what} Where: {where}.")
-    return items
-
-
-def portable(text: str, root: str) -> str:
-    """Return the text with paths under the repository made relative and paths under the home folder after ~/."""
-    text = text.replace(root.rstrip("/") + "/", "")
-    home = os.path.expanduser("~").rstrip("/")
-    return text.replace(home + "/", "~/") if home else text
-
-
-def same_item(item: str, line: str) -> bool:
-    prefix, rest = item.split(ITEM_GAP)
-    suffix = " Where: " + rest.split(" Where: ")[-1]
-    return line.startswith(prefix) and line.endswith(suffix)
-
-
-def add_to_minor_section(lines: list[str], new_items: list[str]) -> list[str]:
-    """Return the lines with the items at the end of the Minor findings section."""
-    if MINOR_SECTION not in lines:
-        while lines and not lines[-1].strip():
-            lines.pop()
-        return lines + ([""] if lines else []) + [MINOR_SECTION, ""] + new_items
-    start = lines.index(MINOR_SECTION)
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("#")), len(lines))
-    last = end
-    while last > start + 1 and not lines[last - 1].strip():
-        last -= 1
-    gap = [""] if last == start + 1 else []
-    trailer = [""] if end < len(lines) else []
-    return lines[:last] + gap + new_items + trailer + lines[end:]
-
-
-def cmd_todo(args: argparse.Namespace) -> int:
-    root = git("rev-parse", "--show-toplevel").stdout.strip()
-    plan_name = re.sub(r"\.md$", "", os.path.basename(args.plan))
-    log_path = os.path.join(root, "docs", "superpowers", "findings", plan_name + ".md")
-    try:
-        log_text = open(log_path, encoding="utf-8").read() if os.path.exists(log_path) else ""
-    except OSError as error:
-        print(f"report.py: cannot read the findings log {log_path}: {error.strerror}", file=sys.stderr)
-        return 1
-    minor = [portable(item, root) for item in minor_items(log_text, plan_name)]
-    todo_path = os.path.join(root, "TODO.md")
-    todo_text = open(todo_path, encoding="utf-8").read() if os.path.exists(todo_path) else "# TODO\n"
-    lines = todo_text.splitlines()
-    new_items: list[str] = []
-    for item in minor:
-        if not any(same_item(item, line) for line in lines + new_items):
-            new_items.append(item.replace(ITEM_GAP, ""))
-    if new_items:
-        with open(todo_path, "w", encoding="utf-8") as handle:
-            handle.write("\n".join(add_to_minor_section(lines, new_items)).rstrip("\n") + "\n")
-    print(f"todo: {len(new_items)} added, {len(minor)} minor in the log")
-    return 0
-
-
 def stopped_classes(fix_text: str) -> dict[str, list[str]]:
     """Return the stopped findings of each class in the `# Class stop` section."""
     classes: dict[str, list[str]] = {}
@@ -615,7 +541,8 @@ def cmd_rule(args: argparse.Namespace) -> int:
         return 2
     with open(log_path, encoding="utf-8") as handle:
         log_text = handle.read()
-    lines = f"- Ruling: {summary}\n- Cost if wrong: {args.cost}\n"
+    owner_line = f"- Owner answer: {args.owner_answer}\n" if args.owner_answer is not None else ""
+    lines = f"- Ruling: {summary}\n{owner_line}- Cost if wrong: {args.cost}\n"
     new_log = add_ruling_to_log(log_text, args.cls, source, lines)
     if new_log is None:
         print(f"report.py: no class-stop entry of class {args.cls} and source {source} in {log_path}",
@@ -655,9 +582,6 @@ def build_parser() -> argparse.ArgumentParser:
     route.add_argument("--task")
     route.add_argument("--round", type=int, choices=(0, 1, 2))
     route.set_defaults(run=cmd_route)
-    todo = commands.add_parser("todo")
-    todo.add_argument("--plan", required=True)
-    todo.set_defaults(run=cmd_todo)
     rule = commands.add_parser("rule")
     rule.add_argument("fix_round")
     rule.add_argument("--class", dest="cls", required=True)
@@ -666,6 +590,7 @@ def build_parser() -> argparse.ArgumentParser:
     rule.add_argument("--cost", required=True)
     rule.add_argument("--plan", required=True)
     rule.add_argument("--task")
+    rule.add_argument("--owner-answer")
     rule.set_defaults(run=cmd_rule)
     return parser
 
@@ -685,6 +610,14 @@ def main(argv: list[str]) -> int:
     if args.command == "route" and args.task is not None and args.round is None:
         print("report.py: --task needs --round", file=sys.stderr)
         return 2
+    if args.command == "rule":
+        if args.option == "drop" and args.owner_answer is None:
+            print("report.py: --option drop needs --owner-answer", file=sys.stderr)
+            return 2
+        if args.owner_answer is not None and (
+                not args.owner_answer.strip() or "\n" in args.owner_answer or "\r" in args.owner_answer):
+            print("report.py: --owner-answer must be one line of text", file=sys.stderr)
+            return 2
     return args.run(args)
 
 
