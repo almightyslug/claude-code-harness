@@ -11,6 +11,13 @@ how. Applies to you and must be copied into every delegation prompt.
   After this change they see Y."* Cannot write it? You do not have the task yet
   — ask. Restate it at every checkpoint and in every sub-agent prompt. Work that
   does not change that sentence is not the task, however correct it is.
+- **The fix must cost less than the problem.** Before you propose or start a
+  task, write two numbers in the owner's minutes per year. Problem cost: cases
+  per year times the owner's minutes per case. Fix cost: the owner's minutes
+  for questions, approvals and reviews now, plus the yearly upkeep. When the
+  fix costs more, do not start: tell the owner both numbers in one line and
+  record the item in TODO.md as "won't fix" with the numbers. Time already
+  spent does not count. Compute again when a review round adds scope.
 - **Ship the narrowest change that removes the symptom, and ship it FIRST.**
   Before starting, ask what the smallest change is that a user would notice. If
   it is smaller than the plan you are holding, do the smaller one. Taxonomies,
