@@ -35,10 +35,6 @@ from files import (  # noqa: E402
 NO_MANAGED_LINE = (
     "No personal/root/managed-settings.json: no sandbox is installed. See personal/root/managed-settings.json.example."
 )
-OLD_DROPIN_LINE = (
-    "claude/root/managed-settings.d/ is no longer read. Move its files to personal/root/managed-settings.d/"
-    " and run install-root.sh again; answer no to the removal below until then."
-)
 
 
 def fail_kept(source, error, installed):
@@ -51,14 +47,6 @@ def read_source(path):
             return handle.read()
     except FileNotFoundError:
         return None
-
-
-def has_old_dropins(harness):
-    try:
-        names = os.listdir(harness + "/claude/root/" + DROPIN_DIR)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-    return any(not name.startswith(".") for name in names)
 
 
 def main(mode, script_dir, run_as):
@@ -138,8 +126,6 @@ def main(mode, script_dir, run_as):
             fail_kept(dropin_source + "/" + name, error, dropin_folder(ctx) + "/" + name)
             invalid = True
             kept.append(name)
-    if mode == "install" and has_old_dropins(harness):
-        say(OLD_DROPIN_LINE)
     if dropins is not None and mode == "install":
         install_dropins(ctx, rendered, kept)
     elif dropins is not None:

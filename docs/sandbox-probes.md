@@ -2,7 +2,7 @@
 
 Date: 2026-12-01. Claude Code 2.1.333, colima 0.10.3, Docker client 29.10.1.
 
-The probes ran the rendered `claude/root/managed-settings.json` in a `claude -p` session with only the Bash tool. Each row gives one command, the result that the probe expected, the exit status, the decisive output line and the result.
+The probes ran the rendered managed settings file of the sandbox in a `claude -p` session with only the Bash tool. Each row gives one command, the result that the probe expected, the exit status, the decisive output line and the result.
 
 ## Results
 

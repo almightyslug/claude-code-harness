@@ -99,7 +99,7 @@ def install(repo: Path, main: Path, dst: Path, home: str, stamp: str) -> int:
         count = len(personal.files) + len(personal.plists)
         merged = ", settings.json merged" if personal_settings is not None else ""
         print(f"Applied personal/: {count} files{merged}.")
-    print(claude_md.ensure_import(dst, repo))
+    print(claude_md.ensure_import(dst))
     return 0
 
 
