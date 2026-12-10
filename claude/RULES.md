@@ -12,19 +12,27 @@ how. Applies to you and must be copied into every delegation prompt.
   — ask. Restate it at every checkpoint and in every sub-agent prompt. Work that
   does not change that sentence is not the task, however correct it is.
 - **The fix must cost less than the problem.** Before you propose or start a
-  task, compute two numbers in owner minutes:
+  new task, compute two numbers in owner minutes:
   - Problem cost per year = cases in a record ÷ days the record covers × 365
     × owner minutes per case.
-  - Fix cost = for a full cycle, the median `hours` of
-    `~/.claude/state/cycles.jsonl` × 60; for any other change, the owner's
-    estimate.
+  - Fix cost = the owner's estimate. The median `hours` of
+    `~/.claude/state/cycles.jsonl` is agent time: give it to the owner as
+    context for the estimate.
 
   Each input names its source: a count from a record (git log, findings logs,
   `cycles.jsonl`, session logs) with the period it covers, or the owner's
   answer. An input with no source is a question to the owner; never estimate
-  it yourself. When the fix costs more, do not start: tell the owner both
-  numbers and their sources, and record the item in TODO.md as "won't fix".
-  Time already spent does not count. Compute again when a review adds scope.
+  it yourself. A harm that owner minutes do not hold (money, customer data, a
+  wrong result that a user gets) makes the item a question to the owner: name
+  the harm in words. When the fix costs more, ask the owner with the question
+  tool and give both numbers and their sources. Record the item in TODO.md as
+  "won't fix" only when the owner chooses it. Time already spent does not
+  count.
+- **A review finding is never "won't fix" by your own decision.** Fix it, or
+  give it to the owner with what it risks in words: in a cycle through the
+  findings log, else through the question tool. This applies to a defect of
+  any task of the branch, a requirement of the spec that the change does not
+  meet, and an older defect that the change exposes.
 - **A critical or high security finding skips the cost computation.** Name,
   each with a file and a line: the outside actor (the internet, another user
   or customer, a third-party file, model output), what the actor reaches, and
