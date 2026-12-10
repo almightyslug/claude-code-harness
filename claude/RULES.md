@@ -12,21 +12,24 @@ how. Applies to you and must be copied into every delegation prompt.
   — ask. Restate it at every checkpoint and in every sub-agent prompt. Work that
   does not change that sentence is not the task, however correct it is.
 - **The fix must cost less than the problem.** Before you propose or start a
-  task, compute two numbers in owner minutes:
+  new task, compute two numbers in owner minutes:
   - Problem cost per year = cases in a record ÷ days the record covers × 365
     × owner minutes per case.
-  - Fix cost = for a full cycle, the median `hours` of
-    `~/.claude/state/cycles.jsonl` × 60; for any other change, the owner's
-    estimate.
+  - Fix cost = the owner's estimate; give the median agent `hours` of
+    `~/.claude/state/cycles.jsonl` as context.
 
   Each input names its source: a count from a record (git log, findings logs,
   `cycles.jsonl`, session logs) with the period it covers, or the owner's
   answer. An input with no source is a question to the owner; never estimate
-  it yourself. When the fix costs more, do not start: tell the owner both
-  numbers and their sources, and record the item in TODO.md as "won't fix".
-  Time already spent does not count. Compute again when a review adds scope.
-  A defect that the current change introduces is part of the task: fix it
-  with no cost computation.
+  it yourself. A harm outside owner minutes (money, customer data, a wrong
+  result for a user) is a question to the owner, named in words. When the fix
+  costs more, ask the owner with both numbers and their sources; "won't fix"
+  goes into TODO.md only on the owner's choice. Time already spent does not
+  count.
+- **Only the owner makes a review finding "won't fix".** Fix it, or give it
+  to the owner (question tool or findings log) with its risk in words: a
+  defect of any branch task, an unmet spec requirement, an old defect the
+  change exposes.
 - **A critical or high security finding skips the cost computation.** Name,
   each with a file and a line: the outside actor (the internet, another user
   or customer, a third-party file, model output), what the actor reaches, and
