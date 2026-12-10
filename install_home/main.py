@@ -14,6 +14,7 @@ import settings
 
 PERSONAL_SETTINGS = "personal/claude/settings.json"
 FIX_LINE = "Fix the file and run install.sh again; nothing was changed."
+ACCESS_LINE = "Fix the access and run install.sh again; nothing was changed."
 DROPIN_LINE = (
     "widens the sandbox. Put sandbox paths, hosts and programs into personal/root/managed-settings.d/"
     " and run install-root.sh."
@@ -49,10 +50,13 @@ def install(repo: Path, main: Path, dst: Path, home: str, stamp: str) -> int:
     agents = Path(home) / "Library" / "LaunchAgents"
     old = files.read_state(dst)
     _print_warnings(old.warnings)
-    harness = files.harness_files(repo)
+    try:
+        harness = files.harness_files(repo)
+        personal = files.read_personal(personal_root)
+    except OSError as error:
+        return _fail(f"cannot read {error.filename}: {error.strerror}. {ACCESS_LINE}")
     harness_settings = settings.load(repo / "claude" / "settings.json", home) or {}
     live = _live_settings(dst / "settings.json", home)
-    personal = files.read_personal(personal_root)
     _print_warnings([
         f"WARNING: personal/{name} is not read. Put it under personal/claude/, personal/root/ or personal/launchd/."
         for name in personal.unread

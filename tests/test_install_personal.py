@@ -198,6 +198,23 @@ class InstallPersonalTest(unittest.TestCase):
                     self.assertTrue(any(each.startswith(line) and each.endswith(FIX) for each in lines), lines)
                 self.assertEqual(list(self.target.rglob("*")), [self.target / ".install.lock"])
 
+    def test_unreadable_personal_folder_keeps_the_installed_copies(self):
+        self.personal(f"claude/{FOO}", "x\n")
+        self.ok(self.run_install())
+        folder = self.repo / "personal" / "claude" / "skills"
+        folder.chmod(0)
+        try:
+            r = self.run_install()
+        finally:
+            folder.chmod(0o755)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        end = "personal/claude/skills: Permission denied. Fix the access and run install.sh again; nothing was changed."
+        lines = r.stderr.splitlines()
+        self.assertTrue(any(each.startswith("install.sh: cannot read ") and each.endswith(end) for each in lines),
+                        lines)
+        self.assertEqual((self.target / FOO).read_text(), "x\n")
+        self.assertNotIn("Removed", r.stdout)
+
     def test_cleanup(self):
         with self.subTest("a removed personal copy of a harness file"):
             self.personal("claude/RTK.md", "mine\n")
