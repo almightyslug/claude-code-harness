@@ -49,9 +49,16 @@ class State:
     warnings: list[str] = field(default_factory=list)
 
 
+def _raise(error: OSError) -> None:
+    raise error
+
+
 def _walk(root: Path) -> list[str]:
+    if not root.exists():
+        return []
     found: list[Path] = []
-    for folder, dirs, names in os.walk(root):
+    # A skipped folder would make the cleanup remove the installed copies of its files.
+    for folder, dirs, names in os.walk(root, onerror=_raise):
         base = Path(folder)
         found += [base / name for name in names]
         found += [base / name for name in dirs if (base / name).is_symlink()]

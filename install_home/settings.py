@@ -24,7 +24,12 @@ def load(path: Path, home: str) -> JsonObject | None:
     """Return the object of the file with __HOME__ replaced by home, or None when the file is missing."""
     if not path.exists():
         return None
-    text = path.read_text(encoding="utf-8").replace("__HOME__", json.dumps(home)[1:-1])
+    try:
+        text = path.read_text(encoding="utf-8").replace("__HOME__", json.dumps(home)[1:-1])
+    except UnicodeDecodeError as error:
+        raise SettingsError("top level", "the file is not UTF-8 text") from error
+    except OSError as error:
+        raise SettingsError("top level", f"the file cannot be read ({error.strerror})") from error
     if not text.strip():
         raise SettingsError("top level", "the file is empty")
     try:
