@@ -341,6 +341,23 @@ class DocsTest(unittest.TestCase):
             text("workflow/common.md"),
         )
 
+    def test_short_path_comes_before_process_skills(self):
+        body = text("HARNESS.md")
+        section = body.split("# Short path for a small change")[1].split("\n# ")[0]
+        self.assertIn(
+            "The short path takes precedence over the superpowers process skills (brainstorming, "
+            "writing-plans and the other process skills): a small change on the short path starts none "
+            "of them, and a question with no code change gets a direct answer.",
+            joined(section),
+        )
+
+    def test_orchestrator_does_its_own_tasks(self):
+        self.assertIn(
+            "It does not edit project files, write code or fix findings, except in a plan task with "
+            "`Model: orchestrator`, which it does itself.",
+            joined(text("workflow/common.md")),
+        )
+
     def test_sandbox_guidance(self):
         rules = joined(text("RULES.md"))
         readme_text = (CLAUDE.parent / "README.md").read_text()
