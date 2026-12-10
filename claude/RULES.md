@@ -25,6 +25,8 @@ how. Applies to you and must be copied into every delegation prompt.
   it yourself. When the fix costs more, do not start: tell the owner both
   numbers and their sources, and record the item in TODO.md as "won't fix".
   Time already spent does not count. Compute again when a review adds scope.
+  A defect that the current change introduces is part of the task: fix it
+  with no cost computation.
 - **A critical or high security finding skips the cost computation.** Name,
   each with a file and a line: the outside actor (the internet, another user
   or customer, a third-party file, model output), what the actor reaches, and
