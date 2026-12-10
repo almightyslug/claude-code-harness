@@ -58,6 +58,26 @@ class InstallClaudeMdTest(unittest.TestCase):
                 if line == REPLACED:
                     self.assertEqual(self.last_archive()["CLAUDE.md"], OLD_RULES.encode())
 
+    def test_copy_of_harness_md_is_replaced(self):
+        harness = self.repo / "claude" / "HARNESS.md"
+        current = harness.read_text()
+        harness.write_text(current + "older rule\n")
+        git(self.repo, "add", "--", "claude/HARNESS.md")
+        git(self.repo, "commit", "-q", "-m", "older rules")
+        older = harness.read_text()
+        harness.write_text(current)
+        git(self.repo, "add", "--", "claude/HARNESS.md")
+        git(self.repo, "commit", "-q", "-m", "current rules")
+        for name, before in (("current HARNESS.md", current), ("older HARNESS.md", older)):
+            with self.subTest(name):
+                self.use_folder(self.root / name)
+                self.target.mkdir()
+                (self.target / "CLAUDE.md").write_text(before)
+                r = self.run_install()
+                self.ok(r)
+                self.assertEqual([out for out in r.stdout.splitlines() if out.startswith("CLAUDE.md:")], [REPLACED])
+                self.assertEqual((self.target / "CLAUDE.md").read_text(), "@HARNESS.md\n")
+
     def test_symbolic_link_stays_a_link(self):
         dotfile = self.root / "dotfiles" / "CLAUDE.md"
         dotfile.parent.mkdir()

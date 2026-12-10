@@ -6,7 +6,8 @@ from pathlib import Path
 
 FILE_NAME = "CLAUDE.md"
 IMPORT_LINE = b"@HARNESS.md"
-OLD_COPY = "claude/CLAUDE.md"
+HARNESS_COPY = "claude/HARNESS.md"
+OLD_COPIES = ("claude/CLAUDE.md", HARNESS_COPY)
 
 
 def _git(repo: Path, *args: str) -> bytes | None:
@@ -17,8 +18,14 @@ def _git(repo: Path, *args: str) -> bytes | None:
 
 
 def _old_harness_copy(repo: Path, data: bytes) -> bool:
-    commits = (_git(repo, "log", "--format=%H", "--", OLD_COPY) or b"").decode().split()
-    return any(_git(repo, "show", f"{commit}:{OLD_COPY}") == data for commit in commits)
+    current = repo / HARNESS_COPY
+    if current.is_file() and current.read_bytes() == data:
+        return True
+    for name in OLD_COPIES:
+        commits = (_git(repo, "log", "--format=%H", "--", name) or b"").decode().split()
+        if any(_git(repo, "show", f"{commit}:{name}") == data for commit in commits):
+            return True
+    return False
 
 
 def _write(path: Path, mode: str, data: bytes) -> None:
