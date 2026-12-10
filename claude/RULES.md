@@ -11,6 +11,20 @@ how. Applies to you and must be copied into every delegation prompt.
   After this change they see Y."* Cannot write it? You do not have the task yet
   — ask. Restate it at every checkpoint and in every sub-agent prompt. Work that
   does not change that sentence is not the task, however correct it is.
+- **The fix must cost less than the problem.** Before you propose or start a
+  task, compute two numbers in owner minutes:
+  - Problem cost per year = cases in a record ÷ days the record covers × 365
+    × owner minutes per case.
+  - Fix cost = for a full cycle, the median `hours` of
+    `~/.claude/state/cycles.jsonl` × 60; for any other change, the owner's
+    estimate.
+
+  Each input names its source: a count from a record (git log, findings logs,
+  `cycles.jsonl`, session logs) with the period it covers, or the owner's
+  answer. An input with no source is a question to the owner; never estimate
+  it yourself. When the fix costs more, do not start: tell the owner both
+  numbers and their sources, and record the item in TODO.md as "won't fix".
+  Time already spent does not count. Compute again when a review adds scope.
 - **Ship the narrowest change that removes the symptom, and ship it FIRST.**
   Before starting, ask what the smallest change is that a user would notice. If
   it is smaller than the plan you are holding, do the smaller one. Taxonomies,
