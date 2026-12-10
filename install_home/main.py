@@ -15,6 +15,7 @@ import settings
 PERSONAL_SETTINGS = "personal/claude/settings.json"
 FIX_LINE = "Fix the file and run install.sh again; nothing was changed."
 ACCESS_LINE = "Fix the access and run install.sh again; nothing was changed."
+LINK_LINE = "Fix the file or its link and run install.sh again."
 DROPIN_LINE = (
     "widens the sandbox. Put sandbox paths, hosts and programs into personal/root/managed-settings.d/"
     " and run install-root.sh."
@@ -103,7 +104,11 @@ def install(repo: Path, main: Path, dst: Path, home: str, stamp: str) -> int:
         count = len(personal.files) + len(personal.plists)
         merged = ", settings.json merged" if personal_settings is not None else ""
         print(f"Applied personal/: {count} files{merged}.")
-    print(claude_md.ensure_import(dst))
+    try:
+        print(claude_md.ensure_import(dst))
+    except OSError as error:
+        path = dst / claude_md.FILE_NAME
+        _print_warnings([f"WARNING: {path}: @HARNESS.md not added ({error.strerror}). {LINK_LINE}"])
     return 0
 
 

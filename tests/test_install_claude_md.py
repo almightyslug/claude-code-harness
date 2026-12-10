@@ -52,6 +52,17 @@ class InstallClaudeMdTest(unittest.TestCase):
         self.assertTrue((self.target / "CLAUDE.md").is_symlink())
         self.assertEqual(dotfile.read_text(), "mine\n\n@HARNESS.md\n")
 
+    def test_link_to_a_missing_folder_gives_a_warning(self):
+        self.target.mkdir()
+        (self.target / "CLAUDE.md").symlink_to(self.root / "missing" / "CLAUDE.md")
+        r = self.run_install()
+        self.ok(r)
+        end = ("CLAUDE.md: @HARNESS.md not added (No such file or directory)."
+               " Fix the file or its link and run install.sh again.")
+        lines = r.stderr.splitlines()
+        self.assertTrue(any(each.startswith("WARNING: ") and each.endswith(end) for each in lines), lines)
+        self.assertNotIn("Traceback", r.stderr)
+
     def test_harness_md_is_installed(self):
         self.ok(self.run_install())
         installed = self.target / "HARNESS.md"

@@ -198,6 +198,30 @@ class InstallPersonalTest(unittest.TestCase):
                     self.assertTrue(any(each.startswith(line) and each.endswith(FIX) for each in lines), lines)
                 self.assertEqual(list(self.target.rglob("*")), [self.target / ".install.lock"])
 
+    def test_unreadable_personal_settings_stop_before_any_write(self):
+        prefix = "install.sh: personal/claude/settings.json: top level: "
+        rows = (
+            ("not UTF-8", f"{prefix}the file is not UTF-8 text{FIX}"),
+            ("a folder", f"{prefix}the file cannot be read (Is a directory){FIX}"),
+        )
+        for name, line in rows:
+            with self.subTest(name):
+                self.use_folder(self.root / name)
+                path = self.repo / "personal" / "claude" / "settings.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if name == "a folder":
+                    path.mkdir()
+                else:
+                    path.write_bytes(b"\xff{}")
+                r = self.run_install()
+                if name == "a folder":
+                    path.rmdir()
+                else:
+                    path.unlink()
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(line, r.stderr.splitlines())
+                self.assertEqual(list(self.target.rglob("*")), [self.target / ".install.lock"])
+
     def test_unreadable_personal_folder_keeps_the_installed_copies(self):
         self.personal(f"claude/{FOO}", "x\n")
         self.ok(self.run_install())
