@@ -32,6 +32,20 @@ def read_agent(name):
 
 
 class AgentFilesTest(unittest.TestCase):
+    SEVERITY_RULE = (
+        "A defect that can delete, overwrite or corrupt, without the intent of the user, "
+        "the data that the product stores or handles, the code of the product or its tests, "
+        "is at least `important`. It is `critical` when a normal run reaches it and the loss "
+        "cannot be undone."
+    )
+
+    def test_reviewers_rate_destructive_defects_by_effect(self):
+        for name in ("task-reviewer", "branch-reviewer", "re-reviewer"):
+            with self.subTest(agent=name):
+                lines = [line for line in read_agent(name)[1].splitlines() if line.startswith("- Severity:")]
+                self.assertEqual(len(lines), 1)
+                self.assertIn(self.SEVERITY_RULE, lines[0])
+
     def test_every_schema_agent_has_a_file(self):
         for name, (role, _scope) in SCHEMA_AGENTS.items():
             fields, body = read_agent(name)
