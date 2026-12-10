@@ -52,9 +52,21 @@ class DocsTest(unittest.TestCase):
             "Close the class",
             "Accept the residual",
             "Drop the check",
-            "records a decision the orchestrator already made",
+            "records a decision already made at a class stop: by the owner when the entry has an"
+            " `- Owner answer:` line",
+            "`drop` needs an owner answer",
+            "--owner-answer",
+            "What happens to this check?",
+            "Remove the check",
+            "Keep the check and accept the gap",
+            "does not pick one of the three options, so the check stays unchanged for now",
         ):
             self.assertIn(needle, workflow)
+
+    def test_end_of_cycle_lists_owner_decisions(self):
+        end = joined(workflow_text().split("### 7. End of cycle")[1])
+        self.assertIn("as an owner decision", end)
+        self.assertIn('your choice "<option label>". Result:', end)
 
     def test_logic_review_point_of_control(self):
         review = " ".join(text("skills/contract/logic-review.md").split())

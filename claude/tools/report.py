@@ -5,12 +5,13 @@ Usage:
   report.py check <report.json> --agent <id> --agent-type <type> --base <sha> [--plan <plan> --task <N> [--red]] [--fix-round <file>]
   report.py route <report.json> --agent <id> --agent-type <type> --plan <plan> [--task <N>] [--round <R>]
   report.py todo --plan <plan>
-  report.py rule <fix-round file> --class <label> --option close|accept|drop --ruling <text> --cost <text> --plan <plan> [--task <N>]
+  report.py rule <fix-round file> --class <label> --option close|accept|drop --ruling <text> --cost <text> --plan <plan> [--task <N>] [--owner-answer <label>]
 
 check prints one "defect:" or "warning:" line per finding, then the decisions the report asks for.
 route writes reviewer findings to the findings log and to a fix-round file.
 todo copies the Minor entries of the findings log to the "Minor findings" section of the repository to-do file.
 rule records the orchestrator's ruling on a class stop in the fix-round file and the findings log.
+drop needs --owner-answer, the option label that the owner chose.
 check --fix-round demands one fixes item per block of the fix-round file.
 check --red runs each Run: command before an Expected: FAIL line of the task at the base, with the test files of
 HEAD, and prints a "red:" line when it fails or a defect when it passes or cannot run.
@@ -615,7 +616,8 @@ def cmd_rule(args: argparse.Namespace) -> int:
         return 2
     with open(log_path, encoding="utf-8") as handle:
         log_text = handle.read()
-    lines = f"- Ruling: {summary}\n- Cost if wrong: {args.cost}\n"
+    owner_line = f"- Owner answer: {args.owner_answer}\n" if args.owner_answer is not None else ""
+    lines = f"- Ruling: {summary}\n{owner_line}- Cost if wrong: {args.cost}\n"
     new_log = add_ruling_to_log(log_text, args.cls, source, lines)
     if new_log is None:
         print(f"report.py: no class-stop entry of class {args.cls} and source {source} in {log_path}",
@@ -666,6 +668,7 @@ def build_parser() -> argparse.ArgumentParser:
     rule.add_argument("--cost", required=True)
     rule.add_argument("--plan", required=True)
     rule.add_argument("--task")
+    rule.add_argument("--owner-answer")
     rule.set_defaults(run=cmd_rule)
     return parser
 
@@ -685,6 +688,14 @@ def main(argv: list[str]) -> int:
     if args.command == "route" and args.task is not None and args.round is None:
         print("report.py: --task needs --round", file=sys.stderr)
         return 2
+    if args.command == "rule":
+        if args.option == "drop" and args.owner_answer is None:
+            print("report.py: --option drop needs --owner-answer", file=sys.stderr)
+            return 2
+        if args.owner_answer is not None and (
+                not args.owner_answer.strip() or "\n" in args.owner_answer or "\r" in args.owner_answer):
+            print("report.py: --owner-answer must be one line of text", file=sys.stderr)
+            return 2
     return args.run(args)
 
 

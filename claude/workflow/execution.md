@@ -78,19 +78,40 @@ the progress ledger and the findings log.
 `report.py route` prints `class-stop: <path>` when a re-review at round 1
 reports a blocking finding of a class that the previous fix-round file already
 holds. The fix-round file then starts with a `# Class stop` section. The
-orchestrator decides without an owner question and picks one option per class:
+orchestrator rules `close` or `accept` alone, one option per class. `drop` needs an owner answer:
 
 1. Close the class at the same point or at another point, with a named cost
    (none, one extra owner prompt, a narrower feature, a revert to an earlier
    design).
 2. Accept the residual: name what still gets through and its cost.
-3. Drop the check: remove it, when neither option 1 nor option 2 is worth its
-   cost.
+3. Drop the check: when the orchestrator holds that neither option 1 nor
+   option 2 is worth its cost, the stage asks the owner through the questions
+   file, one question per class, and the ruling follows the answer.
+
+The question is English source text that the main session translates:
+
+- Question: "The check of class <label> in task <N> found the same defect
+  twice: <what the check protects, one sentence>. What happens to this check?"
+- Option "Remove the check" (recommended; the stage asks only when the
+  orchestrator holds that the other two options cost more): "The check is
+  removed. From now on this gets through: <residual>. Cost if this choice is
+  wrong: <cost>."
+- Option "Close the class: <point of control>": "<named cost: an extra owner
+  prompt, a narrower feature or a revert>."
+- Option "Keep the check and accept the gap": "What still gets through:
+  <residual>, and its cost." This label never starts with "Accept the stop",
+  the label of the task-stop option.
+
+A free-text answer does not count as drop. The stage asks the question again
+with the three options, and the new question starts with: "Your answer "<owner
+text>" does not pick one of the three options, so the check stays unchanged for
+now. Pick one option. The stage writes your text into the ruling of the option
+you pick."
 
 Record each ruling with:
 
 ```bash
-python3 ~/.claude/tools/report.py rule <fix-round file> --class <label> --option close|accept|drop --ruling "<what and why>" --cost "<cost if wrong>" --plan <plan> [--task <N>]
+python3 ~/.claude/tools/report.py rule <fix-round file> --class <label> --option close|accept|drop --ruling "<what and why>" --cost "<cost if wrong>" --plan <plan> [--task <N>] [--owner-answer "<the chosen option label, verbatim>"]
 ```
 
 - `rule` adds `- Ruling:` and `- Cost if wrong:` to the class-stop entries of
@@ -98,6 +119,11 @@ python3 ~/.claude/tools/report.py rule <fix-round file> --class <label> --option
   prints the ledger line
   `Ruling: <option>: <ruling> - cost if wrong: <cost>`. Write that line to the
   ledger.
+- After `resume`, the stage session runs `rule` with `--owner-answer` set to
+  the label of the option that the owner chose; `rule` refuses `--option drop`
+  without it and writes it as a `- Owner answer:` line next to `- Ruling:`. A
+  ruling that follows an owner answer for `close` or `accept` also carries
+  `--owner-answer`.
 - Options `close` and `drop` add a block `## <label>. Class <label>`. The next
   re-review must hold a finding of that class. The implementer reports one
   `fixes` item with `finding` set to the label; for `drop` it has
@@ -126,7 +152,7 @@ wrong, where (`file:line`), what it risks, the estimated cost of the fix, and
 its source (task number or final review). Rulings the skill asks the
 orchestrator to make are still recorded and reported; a ruling never decides
 "fix or do not fix" for a logged finding. An entry with a `- Ruling:` line
-records a decision the orchestrator already made at a class stop. It needs no
+records a decision already made at a class stop: by the owner when the entry has an `- Owner answer:` line, else by the orchestrator. It needs no
 owner decision before its fix.
 
 ### 3. One plan branch, one draft pull request
@@ -192,8 +218,11 @@ has the skip line as the first line after the `close` output.
    the Minor findings. N is the `<M>` that `report.py todo` prints. With N above
    0, add the line "Minor findings: N, recorded in TODO.md, section "Minor
    findings". They need no decision." With N = 0, add no such line. List every
-   findings-log entry with a `- Ruling:` line as a ruling the orchestrator
-   made. Each item explains itself inline.
+   findings-log entry with an `- Owner answer:` line as an owner decision, with
+   the item "Class <label>, task <N>: your choice "<option label>". Result:
+   <the check is removed / the class is closed at <point> / the gap is
+   accepted>. What still gets through: <residual>." List every other entry with
+   a `- Ruling:` line as a ruling the orchestrator made. Each item explains itself inline.
 4. First part, in the final review stage session: for each logged finding that
    is not Minor, ask the owner for a decision through the questions file. An
    entry with the Status "accepted by the owner" gets no question. After
