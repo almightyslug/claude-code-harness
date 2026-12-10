@@ -1,0 +1,17 @@
+"""The paths that guard the owner's approval."""
+from __future__ import annotations
+
+from pathlib import PurePosixPath
+
+GUARD_DIRS = {"hooks", ".github", "install_root", "install_home"}
+GUARD_NAMES = {
+    "settings.json", "settings.local.json", "install.sh", "stage.py", "deferred.py",
+    "guard_paths.py", "task_driver.py", "short-path.py", "short-path.toml", "plan-check.mjs",
+    "todo-check.mjs", "install-root.sh", "managed-settings.json", "colima-mounts.yaml",
+}
+
+
+def is_guard(path: str) -> bool:
+    """Return true when a folder of the POSIX path is in GUARD_DIRS or the file name is in GUARD_NAMES."""
+    parts = PurePosixPath(path).parts
+    return bool(GUARD_DIRS & set(parts[:-1])) or parts[-1] in GUARD_NAMES

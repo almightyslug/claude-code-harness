@@ -1,0 +1,136 @@
+# Edge-case question catalog. edge-questions.py select reads it.
+# Placeholders: {flow} (flow name), {item} (the target of the flow for the scope flow;
+# the datastore or component name for a per-item scope).
+# when: every predicate must hold. critical_when: any predicate makes the question critical.
+# touch (project scopes): people, datastore or external, the rule that tells when the design touches the item.
+
+entries:
+  - id: repeat
+    topic: repeat
+    scope: flow
+    when: [writes]
+    critical_when: [always]
+    question: "{flow}: what happens when the same action comes a second time while the first one still runs?"
+    default: A repeat of the same action while the first one runs is dropped; the person sees the result of the first one.
+    off_reason: no design flow writes a datastore
+
+  - id: race
+    topic: repeat
+    scope: flow
+    when: [shared_datastore]
+    critical_when: [always]
+    question: "{flow}: what happens when this flow and another flow change the same record at the same time?"
+    default: The second change to the same record waits for the first one to finish.
+    off_reason: no other flow writes a datastore that a design flow writes
+
+  - id: order
+    topic: order
+    scope: flow
+    when: [writes]
+    critical_when: [never]
+    question: "{flow}: what happens when the action is based on data that changed in the meantime?"
+    default: An action based on data that changed in the meantime is refused with a message to reload.
+    off_reason: no design flow writes a datastore
+
+  - id: content
+    topic: content
+    scope: flow
+    when: [always]
+    critical_when: [internet]
+    question: "{flow}: what happens when the content is empty, too large or malformed?"
+    default: Empty, too large or malformed content is refused with a message that names the problem.
+    off_reason: the design has no flow
+
+  - id: external
+    topic: external dependency
+    scope: flow
+    when: [to_external]
+    critical_when: [writes, feeder_writes]
+    question: "{flow}: what happens when the external service {item} is unavailable, slow or returns an error?"
+    default: Timeout of 10 seconds; a read is retried once; the person sees that the service is unavailable.
+    off_reason: no design flow goes to a component of the kind external or llm
+
+  - id: llm-answer
+    topic: external dependency
+    scope: flow
+    when: [to_llm]
+    critical_when: [always]
+    question: "{flow}: what happens when the model {item} returns a wrong, empty or hostile answer?"
+    default: "The model answer is untrusted text: it is validated, never run, never used as an instruction."
+    off_reason: no design flow goes to a component of the kind llm
+
+  - id: interrupt
+    topic: interrupt
+    scope: flow
+    when: [writes]
+    critical_when: [not_transactional, multi_write, write_and_external]
+    question: "{flow}: what happens when the work stops halfway, after a part of the data is written?"
+    default: All writes of one flow are applied as a whole or not at all.
+    off_reason: no design flow writes a datastore
+
+  - id: who
+    topic: who may trigger
+    scope: flow
+    when: [people_2, from_people]
+    critical_when: [always]
+    question: "{flow}: which groups of people may start this flow, and what does a group without the right get?"
+    default: The flow refuses every group of people other than its starter.
+    off_reason: the people block has one group, or no design flow starts with people
+
+  - id: sees
+    topic: what the person sees
+    scope: flow
+    when: [from_people]
+    critical_when: [never]
+    question: "{flow}: what does the person see when the action fails or is slow?"
+    default: On error, a short message says what failed and what to do; after 3 seconds without an answer, a sign of progress.
+    off_reason: no design flow starts with people
+
+  - id: languages
+    topic: texts
+    scope: project
+    touch: people
+    when: [languages_2_people_flow]
+    critical_when: [never]
+    question: What happens when a text is missing in one of the languages?
+    default: A text missing in one language falls back to the first language of the list.
+    off_reason: languages has fewer than two entries, or no design flow starts or ends with people
+
+  - id: pd-process
+    topic: personal data
+    scope: flow
+    when: [carries_pd]
+    critical_when: [always]
+    question: "{flow}: where can the personal or restricted data that this flow carries leak?"
+    default: Personal and restricted data is masked in logs and never appears in error texts or caches.
+    off_reason: no design flow carries personal or restricted data, no touched datastore keeps personal data, and no touched external service gets such data
+
+  - id: pd-keep
+    topic: personal data
+    scope: project-per-datastore
+    touch: datastore
+    when: [keeps_personal]
+    critical_when: [always]
+    question: "Datastore {item}: how long is the personal data kept, and how is it deleted?"
+    default: Data is kept until the person asks to delete it; the delete removes every copy.
+    off_reason: no touched datastore keeps personal data
+
+  - id: pd-send
+    topic: personal data
+    scope: project-per-external
+    touch: external
+    when: [gets_pd]
+    critical_when: [always]
+    question: "External service {item}: which personal or restricted data goes there, and is all of it needed?"
+    default: Only the fields the service needs are sent.
+    off_reason: no flow to a touched external service carries personal or restricted data
+
+  - id: secrets
+    topic: secrets
+    scope: project-per-datastore
+    touch: datastore
+    when: [keeps_secret]
+    critical_when: [always]
+    question: "Datastore {item}: where are the secrets kept, and what keeps them out of logs and error texts?"
+    default: Secrets are kept outside the repository and never appear in logs or error texts.
+    off_reason: no touched datastore keeps secret data

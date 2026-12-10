@@ -1,0 +1,11 @@
+{
+  "limit": 33050,
+  "baseline": {
+    "rules": 21087,
+    "skills": 3660,
+    "agents": 1270,
+    "session_start": 523,
+    "subagent_start": 3505
+  },
+  "stage_rules": 30000
+}

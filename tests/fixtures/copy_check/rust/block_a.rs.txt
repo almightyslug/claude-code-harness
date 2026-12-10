@@ -1,0 +1,18 @@
+fn first_part(source: i32, target: i32) -> i32 {
+    let v1 = f1(a1, b1) + c1 * 1;
+    let v2 = f2(a2, b2) + c2 * 2;
+    let v3 = f3(a3, b3) + c3 * 3;
+    let v4 = f4(a4, b4) + c4 * 4;
+    let v5 = f5(a5, b5) + c5 * 5;
+    let v6 = f6(a6, b6) + c6 * 6;
+    let v7 = f7(a7, b7) + c7 * 7;
+    let v8 = f8(a8, b8) + c8 * 8;
+    let v9 = f9(a9, b9) + c9 * 9;
+    let v10 = f10(a10, b10) + c10 * 10;
+    let v11 = f11(a11, b11) + c11 * 11;
+    let v12 = f12(a12, b12) + c12 * 12;
+    let v13 = f13(a13, b13) + c13 * 13;
+    let v14 = f14(a14, b14) + c14 * 14;
+    let v15 = f15(a15, b15) + c15 * 15;
+    v16 + 1
+}

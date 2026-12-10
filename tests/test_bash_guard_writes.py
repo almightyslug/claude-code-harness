@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.helpers import git_repo, hook_json, run_hook, temp_home
+
+
+class BashGuardWritesTest(unittest.TestCase):
+    def setUp(self):
+        self.home = temp_home()
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+        self.repo = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
+        self.tmpdir = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmpdir, ignore_errors=True)
+        git_repo(self.repo)
+        focus_dir = self.repo / ".claude" / "focus"
+        focus_dir.mkdir(parents=True)
+        (focus_dir / "A.json").write_text(json.dumps(
+            {"symptom": "s", "task": "t", "files": ["src/a.py"]}))
+
+    def call(self, command: str, event: str = "PreToolUse", session: str = "A") -> dict:
+        payload = {
+            "hook_event_name": event,
+            "session_id": session,
+            "cwd": str(self.repo),
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+        }
+        # The repo lives under the default TMPDIR, which the guard treats as a safe location.
+        cp = run_hook("bash_guard.py", payload, self.home, env={"TMPDIR": str(self.tmpdir)})
+        return hook_json(cp)
+
+    def decision(self, out: dict) -> tuple[str, str]:
+        spec = out["hookSpecificOutput"]
+        return spec["permissionDecision"], spec["permissionDecisionReason"]
+
+    def test_git_add_all_denied_with_reason(self):
+        decision, reason = self.decision(self.call("git add -A"))
+        self.assertEqual(decision, "deny")
+        self.assertIn("Stage explicit paths", reason)
+
+    def test_redirect_into_claude_home_asks_once(self):
+        command = "echo x > ~/.claude/settings.json"
+        self.assertEqual(self.decision(self.call(command))[0], "ask")
+        self.call(command, event="PostToolUse")
+        self.assertEqual(self.call(command), {})
+
+    def test_sed_inplace_outside_focus_denied(self):
+        decision, reason = self.decision(self.call("sed -i '' 's/a/b/' src/other.py"))
+        self.assertEqual(decision, "deny")
+        self.assertIn(".claude/focus/A.json", reason)
+
+    def test_sed_inplace_inside_focus_passes(self):
+        self.assertEqual(self.call("sed -i '' 's/a/b/' src/a.py"), {})
+
+    def test_build_folder_cleanup_under_focus_passes(self):
+        self.assertEqual(self.call("rm -rf dist"), {})
+
+    def test_write_to_cycle_workspace_under_focus_passes(self):
+        self.assertEqual(self.call("cat > docs/superpowers/plans/x.md <<EOF\nplan\nEOF"), {})
+
+    def test_unknown_target_naming_protected_path_asks(self):
+        command = "python3 -c \"import os; open(os.path.expanduser('~/.claude/x'),'w')\""
+        self.assertEqual(self.decision(self.call(command))[0], "ask")
+
+    def test_unknown_target_before_a_read_of_a_protected_path_passes(self):
+        for read in (
+            "grep -n x ~/.claude/workflow/models.json | head",
+            "cat ~/.claude/a.md 2>/dev/null",
+            "ls ~/.claude/; wc -l CLAUDE.md",
+        ):
+            with self.subTest(read=read):
+                write = "N=$(node num.mjs | tail -1); cat > \"src/$N-x.md\" <<'EOF'\ntext\nEOF\n"
+                self.assertEqual(self.call(write + read, session="B"), {})
+
+    def test_read_of_a_protected_path_that_can_feed_a_write_asks(self):
+        for command in (
+            'ls ~/.claude/a.md | tee "$OUT"',
+            'cat ~/.claude/a.md; echo x > "$OUT"',
+            'cat ~/.claude/a.md > "$OUT"',
+            'echo x > "$OUT"; cat $(rm ~/.claude/a.md)',
+            'while read f; do echo x > "$f"; done < <(ls ~/.claude/a.md)',
+            'echo ~/.claude/a.md; F=$(cat list); echo x > "$F"',
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.decision(self.call(command, session="B"))[0], "ask")
+
+    def test_unknown_target_otherwise_passes(self):
+        self.assertEqual(self.call('echo x > "$OUT"'), {})
+
+    def test_nested_shell_write_naming_protected_path_asks(self):
+        # One session per row: a second ask for the same guard file in a session is a parallel edit.
+        for row, command in enumerate(('bash -c "echo x > ~/.claude/settings.json"',
+                                       "echo $(echo x > ~/.claude/settings.json)",
+                                       "echo ~/.claude/x | xargs rm",
+                                       "echo $(tee ~/.claude/x)",
+                                       "sh -c 'echo > ~/.claude/x'",
+                                       "CMD='echo x > ~/.claude/x'; bash -c \"$CMD\"",
+                                       "bash -c \"$(cat /tmp/p)\" # .claude/",
+                                       "cat <<EOF\n$(tee ~/.claude/x)\nEOF")):
+            with self.subTest(command=command):
+                self.assertEqual(self.decision(self.call(command, session=f"R{row}"))[0], "ask")
+
+    def test_heredoc_fed_to_shell_is_scanned_for_writes(self):
+        for command in ("bash <<EOF\ntee ~/.claude/x\nEOF",
+                        "sh <<'EOF'\ntee ~/.claude/x\nEOF",
+                        "cat <<EOF | sh\ntee ~/.claude/x\nEOF",
+                        "bash -s <<< 'echo x > ~/.claude/x'"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decision(self.call(command))[0], "ask")
+        self.assertEqual(self.call("bash <<EOF\necho hi\nEOF"), {})
+
+    def test_read_only_substitution_naming_protected_path_passes(self):
+        for command in ("git commit -m \"$(cat <<'EOF'\nUpdate CLAUDE.md rules\nEOF\n)\"",
+                        "git diff $(git merge-base main HEAD) -- .claude/settings.json",
+                        "ls $(git rev-parse --show-toplevel)/.claude/",
+                        "cat CLAUDE.md | head -$(echo 5)",
+                        "bash -c 'cat ~/.claude/settings.json'",
+                        "git commit -F - <<EOF\nDon't touch CLAUDE.md\nEOF"):
+            with self.subTest(command=command):
+                self.assertEqual(self.call(command), {})
+
+    def test_mv_source_in_claude_home_asks(self):
+        command = "mv ~/.claude/hooks/bash_guard.py /tmp/x"
+        self.assertEqual(self.decision(self.call(command))[0], "ask")
+
+    def test_dd_output_into_claude_home_asks(self):
+        command = "dd if=/dev/zero of=$HOME/.claude/settings.json count=1"
+        self.assertEqual(self.decision(self.call(command))[0], "ask")
+
+    def test_harness_mjs_add_counts_as_config_write(self):
+        command = "node ~/.claude/tools/harness.mjs add --kind memory note"
+        self.assertEqual(self.decision(self.call(command))[0], "ask")
+
+    def test_spec_record_write_asks(self):
+        record = self.repo / ".superpowers" / "stages" / "c" / "spec.json"
+        record.parent.mkdir(parents=True)
+        record.write_text("{}")
+        (record.parent / "driver.json").write_text("{}")
+        grants = self.home / ".claude" / "state" / "stage-grants"
+        grants.mkdir(parents=True)
+        (grants / "G").write_text("")
+        rows = [
+            ("redirect", "echo x > .superpowers/stages/c/spec.json", "A1", "ask"),
+            ("redirect under grant", "echo x > .superpowers/stages/c/spec.json", "G", "ask"),
+            ("glob", "echo x > .superpowers/stages/*/spec.json", "A2", "ask"),
+            ("folder above", "mv .superpowers/stages .superpowers/old", "A3", "ask"),
+            ("driver record", "echo x > .superpowers/stages/c/driver.json", "A", None),
+            ("driver record under grant", "echo x > .superpowers/stages/c/driver.json", "G", None),
+        ]
+        for name, command, session, expected in rows:
+            with self.subTest(name):
+                out = self.call(command, session=session)
+                self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,23 @@
+{
+  "claude/skills/contract": {
+    "kind": "own"
+  },
+  "claude/skills/edge-cases": {
+    "kind": "own"
+  },
+  "claude/skills/focus": {
+    "kind": "own"
+  },
+  "claude/skills/refine": {
+    "kind": "own"
+  },
+  "claude/skills/ux-spec-review": {
+    "kind": "own"
+  },
+  "claude/skills/security-audit": {
+    "kind": "third-party",
+    "source": "https://github.com/cloudflare/security-audit-skill",
+    "commit": null,
+    "sha256": "c7970d862af9b8bfd7601f31db6d3ea638c6e833f2f8bcf81293bcdb36f3f6f4"
+  }
+}

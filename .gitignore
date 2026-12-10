@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+node_modules/
+.venv/
+# The old drop-in folder: this line keeps it out of commits while install-root.sh warns about it.
+claude/root/managed-settings.d/
+# Personal layer: only the README and the examples are tracked.
+/personal/**
+!/personal/**/
+!/personal/README.md
+!/personal/**/*.example

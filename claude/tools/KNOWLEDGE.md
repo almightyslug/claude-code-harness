@@ -1,0 +1,8 @@
+<!-- describes: claude/tools/ | verified_at: 5614e5b -->
+- counts of reviewer runs, verdicts and guard refusals in session logs: `claude/tools/_dead_weight.py`
+- the languages that the practice checks know, and the path to language rule: `claude/tools/_languages.py`
+- the files that a plan task block lists: `claude/tools/_plan_files.py`
+- explanation of a sandbox permission error on the config folder: `claude/tools/_sandbox_hint.py`
+- the lock and the JSON file helpers of the state files of a cycle folder: `claude/tools/_state.py`
+- format of the session logs: `claude/tools/_transcripts.py`
+- copies of code, the list of known copies and the map check: `claude/tools/copy_check.py`

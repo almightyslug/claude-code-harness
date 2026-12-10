@@ -1,0 +1,5 @@
+fn combine(items: &[i32], limit: i32) -> (i32, String) {
+    let mut total = 0;
+    for item in items { total = total + item * 2; }
+    (total, String::from("sum"))
+}

@@ -1,0 +1,5 @@
+function combine(items, limit) {
+  let total = 0;
+  for (const item of items) total = total + item * 2;
+  return [total, "sum"];
+}

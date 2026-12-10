@@ -1,0 +1,6 @@
+def combine(items, limit):
+    total = 0
+    for item in items:
+        total = total + item * 2
+    label = "sum"
+    return total, label

@@ -1,0 +1,32 @@
+"""Tests of the guard path rule."""
+from __future__ import annotations
+
+import sys
+import unittest
+
+from tests.helpers import TOOLS
+
+sys.path.insert(0, str(TOOLS))
+from guard_paths import is_guard  # noqa: E402
+
+
+class GuardPathsTest(unittest.TestCase):
+    def test_the_module_that_plan_check_imports_is_a_guard_path(self):
+        self.assertTrue(is_guard("claude/tools/todo-check.mjs"))
+
+    def test_home_installer_is_a_guard_path(self):
+        self.assertTrue(is_guard("install_home/main.py"))
+
+    def test_root_sources_and_installer_are_guard_paths(self):
+        for path in (
+            "install-root.sh",
+            "claude/root/managed-settings.json",
+            "claude/root/colima-mounts.yaml",
+            "install_root/main.py",
+            "install_root/files.py",
+        ):
+            self.assertTrue(is_guard(path), path)
+
+
+if __name__ == "__main__":
+    unittest.main()

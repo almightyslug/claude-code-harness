@@ -1,0 +1,77 @@
+# yaml-language-server: $schema=project-profile.schema.json
+schema: 2
+verified_at: "5614e5b"
+name: harness
+description: Rules, hooks and scripts that run the development cycle of Claude Code on the machine of the developer.
+languages: [en]
+
+zones:
+  machine:  { access: local, description: The computer of the developer. }
+  internet: { access: internet, description: Services outside the machine. }
+
+people:
+  developer: { zone: machine, description: The person who runs Claude Code with this harness. }
+
+data:
+  api-keys: { class: secret, description: The key of the Jev service in a key file outside the repository. }
+  personal-patterns: { class: personal, description: "Patterns of the owner's personal text (names, accounts, domains) in a local file of ~/.claude that no repository holds." }
+  golden-tasks: { class: restricted, description: "Golden items and their known answers. Only the owner sees them; they stay out of public repositories, so that no model trains on them." }
+
+components:
+  claude-code:       { kind: external, zone: machine, description: The Claude Code program. It sends the hook events and shows the status line. }
+  hooks:             { kind: job, zone: machine, description: "Hooks of Claude Code: guards, reminders, session context." }
+  skill-context:     { kind: job, zone: machine, description: The hook that names the stage rules files when a pipeline skill starts. }
+  tools:             { kind: job, zone: machine, description: "Scripts: report.py, task-done.sh, jev-check.mjs, public-scan.py, plan-check.mjs. plan-check.mjs checks the format of a plan and prints the longest chain of dependent tasks; with todo-check.mjs it refuses a plan that changes a file of an open TODO.md item and does not answer the item. short-path.py, with its rules in short-path.toml, tells whether a change may take the short path." }
+  push-scan:         { kind: job, zone: machine, description: ".githooks/pre-push: before git sends commits, it scans them for keys and personal text and refuses the push on a hit. .githooks/commit-msg: it refuses a commit whose subject does not start with a Conventional Commits type." }
+  profile-check:     { kind: job, zone: machine, description: "edge-questions.py and profile_check.py: they check the profile and select the edge-case questions. doc-fresh.py lists the living documents (Markdown files with a describes: header line) whose folders changed after their verified_at commit, and stamps them." }
+  cycle-stats:       { kind: job, zone: machine, description: "The script that sums the tokens, the active hours and the chain metrics of a cycle: peak context per stage, sub-agent dispatches, returned reports, owner questions on blocked tasks, dispatch prompts that match the issued prompt, the sub-agent outcome shares per agent and model, and the latest real drop of the golden set. It takes the start of the final review stage from the stage state. Its dead-weight command reads the session logs of all projects and prints the share of reviewer runs that asked for changes, the tokens of the runs, and the refusal count of each guard hook." }
+  install:           { kind: job, zone: machine, description: "install.sh of this repository. It tells the owner when the root files differ from the repository, installs the personal layer from personal/ of the main checkout, and copies the launch agents of personal/launchd/ to ~/Library/LaunchAgents/." }
+  install-root:      { kind: job, zone: machine, description: "install-root.sh: the developer runs it with sudo; it installs the managed settings of Claude Code and the colima mounts from personal/root/ of the main checkout as root-owned files." }
+  root-files:        { kind: datastore, zone: machine, transactional: false, description: "The managed settings of Claude Code in /Library/Application Support/ClaudeCode and the colima.yaml of the default colima profile, owned by root." }
+  colima:            { kind: external, zone: machine, description: "The virtual machine that runs the Docker daemon; it shares only ~/repos." }
+  context-budget:    { kind: job, zone: machine, description: The script and the test that measure the start-up context. }
+  stage-runner:      { kind: job, zone: machine, description: "stage.py: the stage sessions, the step machine of the spec stage and the driver command of the orchestrator. The driver appends the outcome of each sub-agent report to the outcome log in ~/.claude/state. For a small plan the final review stage skips the whole-branch review. task answer --accept completes a stopped task with a findings log entry." }
+  harness-state:     { kind: datastore, zone: machine, transactional: false, description: "State in ~/.claude: deferred operations, focus, logs, approval marks." }
+  repo-files:        { kind: datastore, zone: machine, transactional: false, description: "Files in project repositories: findings logs, profiles, schema copies." }
+  home-config:       { kind: datastore, zone: machine, transactional: false, keeps: [personal-patterns], description: ~/.claude. }
+  credentials-files: { kind: datastore, zone: machine, transactional: false, keeps: [api-keys], description: The key files outside the repository. }
+  github:            { kind: external, zone: internet, description: "Push, pull requests, checks." }
+  jev:               { kind: external, zone: internet, description: The spec coverage check. }
+  anthropic-api:     { kind: external, zone: internet, description: "The Anthropic API at api.anthropic.com. The managed sandbox allowlist lets every sandboxed command reach it." }
+  stage-session:     { kind: llm, zone: machine, description: A headless Claude Code session (claude -p) that runs one pipeline stage. }
+  golden:         { kind: job, zone: machine, description: "golden.py: runs the golden items through claude -p, grades them in code, writes the result log, and notifies the owner of a real drop." }
+  golden-items:   { kind: datastore, zone: machine, transactional: false, keeps: [golden-tasks], description: "The private repository ~/repos/personal/dev/harness/golden-sets: reviewer and implementer items with their answers and the calibration record." }
+  golden-work:    { kind: datastore, zone: machine, transactional: false, description: "Temporary work folders of the items: the review files and the work tree of an implementer item." }
+  golden-session: { kind: llm, zone: machine, description: "A claude -p session that dispatches one harness agent on one golden item." }
+  launchd:        { kind: external, zone: machine, description: "macOS launchd: it starts golden.py on Saturday." }
+  practices-check: { kind: job, zone: machine, description: "practices-check.py: it finds the languages of a project repository (Python, TypeScript and JavaScript, Rust, shell), checks that the repository configures the analyzers of each language with the required rules and that the check command of the plan runs them, and prints each missing item. It also checks that the check command runs the copy check and that the copy of the copy check in the project is the same as the file of the harness. plan-check.mjs runs it and refuses a plan whose first task does not add the missing analyzers." }
+  copy-check: { kind: job, zone: machine, description: "The copy check: a Python script that the harness keeps and that each project holds as a copy of the file. The check command of the project runs it. It runs jscpd, finds functions with one name in two files of the project (Python, Rust, JavaScript and TypeScript, shell, parsed with tree-sitter), compares their normalized bodies, and fails on each copy that the list of known copies in the project does not hold. A separate command of it writes the list of known copies." }
+  jscpd: { kind: external, zone: machine, description: "jscpd, the token-based copy detector, at a pinned version. The copy check runs it and reads its JSON report." }
+  package-registries: { kind: external, zone: internet, host: registry.npmjs.org, description: "The npm registry and PyPI. The project installs jscpd and tree-sitter from them at pinned versions." }
+
+flows:
+  hook-events:        { from: claude-code, to: hooks, writes: [harness-state, repo-files] }
+  skill-start:        { from: claude-code, to: skill-context, writes: [harness-state] }
+  run-tools:          { from: developer, to: tools, writes: [harness-state, repo-files] }
+  hooks-run-tools:    { from: hooks, to: tools, description: "bash_guard.py runs short-path.py and text-lint.mjs as a subprocess. They read the git state and the files of the project repository." }
+  tools-github:       { from: tools, to: github, auth: token }
+  tools-jev:          { from: tools, to: jev, auth: token, carries: [api-keys] }
+  run-profile-check:  { from: developer, to: profile-check, writes: [repo-files] }
+  run-cycle-stats:    { from: developer, to: cycle-stats, writes: [harness-state] }
+  run-install:        { from: developer, to: install, writes: [home-config] }
+  run-install-root:   { from: developer, to: install-root, writes: [root-files] }
+  run-push-scan:      { from: developer, to: push-scan, description: A git push or a git commit of the developer starts the hooks. }
+  run-context-budget: { from: developer, to: context-budget }
+  run-stage:          { from: developer, to: stage-runner, writes: [harness-state, repo-files] }
+  stage-call:         { from: stage-runner, to: stage-session }
+  stage-session-api:  { from: stage-session, to: anthropic-api, auth: token, description: "The model calls of a stage session that a sandboxed command starts. They go through the sandbox proxy." }
+  stage-jev:          { from: stage-runner, to: jev, auth: token, carries: [api-keys] }
+  stage-report:       { from: stage-runner, to: developer, description: The result text of a stage. }
+  schedule-golden: { from: launchd, to: golden, writes: [harness-state, golden-work] }
+  run-golden:      { from: developer, to: golden, writes: [harness-state, golden-items, golden-work] }
+  golden-call:     { from: golden, to: golden-session, carries: [golden-tasks] }
+  golden-notice:   { from: golden, to: developer, description: "A desktop notification of a real drop." }
+  run-practices-check: { from: developer, to: practices-check, description: "The plan stage session or the developer runs it on a project repository. It reads the files of the repository and writes nothing." }
+  run-copy-check: { from: developer, to: copy-check, writes: [repo-files], description: "The check command of the project, or the developer, runs the copy check. The check reads the files of the project and writes nothing. Its baseline command writes the list of known copies in the project repository." }
+  copy-check-jscpd: { from: copy-check, to: jscpd, description: "The copy check runs jscpd on the project. jscpd writes its JSON report to a temporary folder outside the repository." }
+  install-check-tools: { from: developer, to: package-registries, auth: none, description: "The developer or the plan task installs jscpd and tree-sitter at pinned versions as development dependencies of the project." }

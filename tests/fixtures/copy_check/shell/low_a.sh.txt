@@ -1,0 +1,7 @@
+summarize() {
+  local count=0
+  for item in "$@"; do
+    if [ "$item" -gt 0 ]; then count=$((count + 1)); fi
+  done
+  echo "$count"
+}

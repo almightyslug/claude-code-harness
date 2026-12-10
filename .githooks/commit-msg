@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Refuse a commit whose subject has no Conventional Commits type. Enable once per clone:
+#   git config core.hooksPath .githooks
+set -euo pipefail
+
+subject="$(grep -v -e '^#' -e '^[[:space:]]*$' "$1" | head -n 1 || true)"
+types='feat|fix|docs|refactor|test|perf|build|ci|chore|style|revert'
+# Git writes the Merge, Revert, fixup! and squash! subjects itself.
+if printf '%s\n' "$subject" | grep -qE "^(($types)(\([^()]+\))?!?: [^[:space:]]|Merge |Revert \"|fixup! |squash! )"; then
+  exit 0
+fi
+echo "commit-msg: the subject must start with a type and a colon, for example \"fix(plan-check): stop on a self reference\"." >&2
+echo "commit-msg: types: feat, fix, docs, refactor, test, perf, build, ci, chore, style, revert." >&2
+echo "commit-msg: subject: ${subject:-<empty>}" >&2
+exit 1

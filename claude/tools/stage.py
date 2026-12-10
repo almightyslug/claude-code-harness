@@ -1,0 +1,1369 @@
+#!/usr/bin/env python3
+"""Start, resume, stop and read the headless stage sessions of a development cycle."""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "hooks"))
+import _sandbox_hint  # noqa: E402
+
+_sandbox_hint.install("stage.py")
+from _paths import STAGE_SESSION_VAR, main_repo_root, marker_path, marker_root  # noqa: E402
+from _state import load_json, replace_json, state_lock  # noqa: E402
+from spec_steps import (  # noqa: E402
+    APPROVAL_KINDS,
+    STEP_NAMES,
+    Refusal,
+    Usage,
+    approve,
+    evaluate,
+    file_sha256,
+    locate,
+    make_cycle,
+    read_record,
+    spec_next,
+)
+from task_accept import task_accept  # noqa: E402
+from guard_paths import is_guard  # noqa: E402
+from task_driver import (  # noqa: E402
+    DRIVER_FILE,
+    REVIEW_LINE,
+    block_value,
+    take_session_end,
+    task_answer,
+    task_block,
+    task_checks,
+    task_next,
+    task_numbers,
+    task_reset,
+)
+
+STAGES = ("plan", "execution", "final-review")
+PLAN_STEPS = ("write", "check", "review", "fix")
+SUMMARY_MAX = 2000
+MAX_QUESTIONS = 4
+MAX_OPTIONS = 4
+MAX_REPORT_LINES = 40
+LOG_TAIL_LINES = 20
+LOG_LINE_MAX = 300
+TIME_FORMAT = "%Y-%m-%d %H:%M"
+SPEC_LINE = re.compile(r"\*\*Spec:\*\*[^`]*`([^`]+)`")
+RESULT_KEYS = {"stage", "status", "summary", "artifacts", "needs"}
+PREVIOUS_STAGE = {"execution": "plan", "final-review": "execution"}
+STAGE_COMMAND = "python3 ~/.claude/tools/stage.py"
+GRANT_STAGES = ("execution", "final-review")
+GRANT_LINE = "The owner granted the right to edit agent configuration (~/.claude, .claude/, CLAUDE.md) for the rest of this stage."
+EXIT_CODES = {"done": 0, "failed": 1, "questions": 0, "blocked": 3}
+SANDBOX_REFUSAL = "the command runs inside the sandbox: run stage.py as its own Bash call, with nothing before or after it"
+SOCKET_CHECK_OFF_VAR = "HARNESS_STAGE_NO_SOCKET_CHECK"
+STDERR_TAIL = 2000
+REASON_TAIL = 300
+START_TIMEOUT = 10
+START_POLL = 0.1
+START_FAILED = "the stage session is unavailable: "
+CLAUDE_MODEL = "opus"
+WORKFLOW_DIR = "~/.claude/workflow"
+CONTINUE_PROMPT = (
+    "The stage was interrupted. Compare the progress ledger with the git commits, "
+    "do not repeat finished work, and continue the stage. "
+    "When the stage ends, write the output file of your first prompt."
+)
+LIMIT_ERROR = re.compile(r"hit your (?:[\w-]+ )?limit|usage limit", re.IGNORECASE)
+LIMIT_API_ERROR = "usage_limit_reached"
+RESET_TEXT = re.compile(r"resets\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?", re.IGNORECASE)
+LIMIT_MARGIN = 60
+LIMIT_UNREADABLE_WAIT = 1800
+LIMIT_UNREADABLE_MAX = 10
+ERROR_TEXT_MAX = 500
+LIMIT_RETRY = "The usage limit has reset. Continue the stage where it stopped."
+STOP_WAIT = 10
+KILL_WAIT = 5
+RESTART_MAX = 2
+RESTART_NOTE = (
+    " The session before this one ended while the {agent} of task {task} had not handed back, "
+    "and that agent stopped with the session. Run python3 ~/.claude/tools/stage.py task reset --plan {plan} "
+    "before the first task next."
+)
+
+
+@dataclass
+class Cycle:
+    root: Path
+    name: str
+    folder: Path
+    spec: Path
+    plan: Path | None
+    docs: list[Path]
+
+
+class ArgumentParser(argparse.ArgumentParser):
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
+
+    def error(self, message):
+        raise Usage(message)
+
+
+def now_utc() -> datetime:
+    """Return the current time in UTC; the only clock of this tool."""
+    return datetime.now(timezone.utc)
+
+
+def parse_time(text: str) -> datetime:
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def reset_time(text: str, now: datetime) -> datetime | None:
+    """Return the next moment after now that the usage limit text names, or None."""
+    match = RESET_TEXT.search(text)
+    if not match:
+        return None
+    hour, minute = int(match.group(1)), int(match.group(2) or 0)
+    if not 1 <= hour <= 12 or minute > 59:
+        return None
+    hour = hour % 12 + (12 if match.group(3).lower() == "pm" else 0)
+    if match.group(4):
+        try:
+            local_now = now.astimezone(ZoneInfo(match.group(4)))
+        except (KeyError, ValueError, OSError):
+            return None
+    else:
+        local_now = now.astimezone().replace(tzinfo=None)
+    moment = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if moment <= local_now:
+        moment += timedelta(days=1)
+    return moment.astimezone(timezone.utc)
+
+
+def local_time(moment: datetime) -> str:
+    return moment.astimezone().strftime(TIME_FORMAT)
+
+
+def find_cycle(stage: str, spec: str | None, plan: str | None, cwd: Path) -> Cycle:
+    """Locate the cycle of a stage from its --spec or --plan; raise Usage on a defect."""
+    if stage not in STAGES:
+        raise Usage(f"unknown stage {stage!r}")
+    root = main_repo_root(str(cwd))
+    if root is None:
+        raise Usage("not inside a git repository")
+    root_path = Path(root)
+    if spec is not None and plan is not None:
+        raise Usage("--spec and --plan exclude each other")
+    if stage == "plan":
+        if spec is None:
+            raise Usage("stage plan takes --spec")
+        spec_path = existing_file(cwd, spec, "--spec")
+        plan_path = None
+    else:
+        if plan is None:
+            raise Usage(f"stage {stage} takes --plan")
+        plan_path = existing_file(cwd, plan, "--plan")
+        match = SPEC_LINE.search(plan_path.read_text())
+        if not match:
+            raise Usage(f"{plan_path.name} has no **Spec:** line with a backticked path")
+        spec_path = root_path / match.group(1)
+        if not spec_path.is_file():
+            raise Usage(f"the spec {match.group(1)} of the plan does not exist")
+    if not spec_path.name.endswith("-design.md"):
+        raise Usage(f"the spec file name {spec_path.name} must end with -design.md")
+    name = spec_path.name[: -len("-design.md")]
+    docs = [spec_path]
+    if stage == "plan":
+        contract = spec_path.with_name(f"{name}-contract.json")
+        if contract.is_file():
+            docs.append(contract)
+    else:
+        docs = [plan_path, spec_path]
+    return Cycle(root_path, name, root_path / ".superpowers" / "stages" / name, spec_path, plan_path, docs)
+
+
+def existing_file(cwd: Path, value: str, option: str) -> Path:
+    if not value:
+        raise Usage(f"{option} is empty")
+    path = Path(os.path.realpath(cwd / value))
+    if not path.is_file():
+        raise Usage(f"{value} does not exist")
+    return path
+
+
+def is_text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def is_index(value: object, size: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value < size
+
+
+def message_artifact(cycle: Cycle) -> str:
+    return f".superpowers/stages/{cycle.name}/final-review-message.md"
+
+
+def check_result(data: object, stage: str, cycle: Cycle) -> str | None:
+    """Return None for a valid result file, else the defect text."""
+    if not isinstance(data, dict):
+        return "the result is not a JSON object"
+    unknown = sorted(set(data) - RESULT_KEYS)
+    if unknown:
+        return f"unknown keys: {', '.join(unknown)}"
+    if data.get("stage") != stage:
+        return f"stage must be {stage!r}"
+    if data.get("status") not in ("done", "blocked"):
+        return "status must be done or blocked"
+    summary = data.get("summary")
+    if not is_text(summary) or len(summary) > SUMMARY_MAX:
+        return f"summary must be a text of 1 to {SUMMARY_MAX} characters"
+    artifacts = data.get("artifacts")
+    if not isinstance(artifacts, list) or not all(is_text(a) for a in artifacts):
+        return "artifacts must be a list of paths"
+    for artifact in artifacts:
+        path = Path(artifact)
+        if path.is_absolute() or ".." in path.parts:
+            return f"artifact {artifact} is not a repository-relative path"
+    if stage == "plan":
+        needs = data.get("needs")
+        if not isinstance(needs, dict) or set(needs) != {"config"} or not isinstance(needs["config"], bool):
+            return "needs must be an object with a boolean config"
+    elif "needs" in data:
+        return f"the {stage} result has no needs"
+    if stage == "final-review" and data["status"] == "done":
+        message = message_artifact(cycle)
+        if message not in artifacts:
+            return f"artifacts must name {message}"
+        if not (cycle.root / message).is_file():
+            return f"{message} is missing"
+    return None
+
+
+def check_option(option: object) -> bool:
+    return (
+        isinstance(option, dict)
+        and set(option) == {"label", "description"}
+        and is_text(option["label"])
+        and is_text(option["description"])
+    )
+
+
+def check_questions(data: object, stage: str) -> str | None:
+    """Return None for a valid questions file, else the defect text."""
+    if not isinstance(data, dict) or set(data) != {"stage", "questions"}:
+        return "the questions file must be an object with stage and questions"
+    if data["stage"] != stage:
+        return f"stage must be {stage!r}"
+    questions = data["questions"]
+    if not isinstance(questions, list) or not 1 <= len(questions) <= MAX_QUESTIONS:
+        return f"questions must be a list of 1 to {MAX_QUESTIONS}"
+    seen = set()
+    for question in questions:
+        if not isinstance(question, dict) or set(question) != {"id", "question", "options", "recommended"}:
+            return "each question needs id, question, options and recommended"
+        if not is_text(question["id"]) or question["id"] in seen:
+            return f"question id {question['id']!r} is empty or repeated"
+        seen.add(question["id"])
+        if not is_text(question["question"]):
+            return f"question {question['id']} has no text"
+        options = question["options"]
+        if not isinstance(options, list) or not 2 <= len(options) <= MAX_OPTIONS:
+            return f"question {question['id']} needs 2 to {MAX_OPTIONS} options"
+        if not all(check_option(o) for o in options):
+            return f"each option of {question['id']} needs a label and a description"
+        if not is_index(question["recommended"], len(options)):
+            return f"recommended of {question['id']} is not an option index"
+    return None
+
+
+def check_answers(data: object, questions: dict) -> str | None:
+    """Return None for valid answers to the questions file, else the defect text."""
+    if not isinstance(data, dict) or set(data) != {"answers"} or not isinstance(data["answers"], dict):
+        return "the answers file must be an object with answers"
+    sizes = {q["id"]: len(q["options"]) for q in questions["questions"]}
+    answers = data["answers"]
+    if set(answers) != set(sizes):
+        return f"answers must cover exactly the questions {', '.join(sizes)}"
+    for qid, answer in answers.items():
+        if not isinstance(answer, dict) or len(answer) != 1:
+            return f"answer {qid} must hold option or text"
+        if "option" in answer:
+            if not is_index(answer["option"], sizes[qid]):
+                return f"option of {qid} is not an option index"
+        elif not is_text(answer.get("text")):
+            return f"answer {qid} must hold option or a non-empty text"
+    return None
+
+
+def state_path(cycle: Cycle, stage: str) -> Path:
+    return cycle.folder / f"{stage}.json"
+
+
+def read_state(cycle: Cycle, stage: str) -> dict | None:
+    """Return the state of a stage, or None when it never started."""
+    data, defect = load_json(state_path(cycle, stage))
+    if defect == "missing":
+        return None
+    if defect or not isinstance(data, dict):
+        raise ValueError(f"{state_path(cycle, stage)}: {defect or 'not a JSON object'}")
+    return data
+
+
+def write_state(cycle: Cycle, stage: str, state: dict, own_step: bool = False) -> None:
+    """Write the state of a stage under the state lock; own_step False keeps the step of the file on disk."""
+    cycle.folder.mkdir(parents=True, exist_ok=True)
+    path = state_path(cycle, stage)
+    with state_lock(cycle.folder):
+        if not own_step:
+            on_disk, _ = load_json(path)
+            state = {key: value for key, value in state.items() if key != "step"}
+            if isinstance(on_disk, dict) and "step" in on_disk:
+                state["step"] = on_disk["step"]
+        replace_json(path, state)
+
+
+def set_plan_step(value: str, plan: str, cwd: Path) -> None:
+    """Set the step in plan.json of the cycle of a plan when that file holds a running state."""
+    root = main_repo_root(str(cwd))
+    if root is None:
+        return
+    folder = Path(root) / ".superpowers" / "stages" / re.sub(r"\.md$", "", os.path.basename(plan))
+    path = folder / "plan.json"
+    if not path.is_file():
+        return
+    with state_lock(folder):
+        data, defect = load_json(path)
+        if defect is None and isinstance(data, dict) and data.get("status") == "running":
+            data["step"] = value
+            replace_json(path, data)
+
+
+def pid_alive(pid: object) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def state_label(state: dict | None) -> str:
+    if state is None:
+        return "not started"
+    status = state.get("status", "unknown")
+    if status == "running" and not (pid_alive(state.get("runner_pid")) or pid_alive(state.get("claude_pid"))):
+        return "running (interrupted)"
+    return status
+
+
+def worktree_roots(root: Path) -> list[Path]:
+    out = subprocess.run(
+        ["git", "-C", str(root), "worktree", "list", "--porcelain"],
+        capture_output=True, text=True, timeout=10,
+    ).stdout
+    roots = [root]
+    for line in out.splitlines():
+        if line.startswith("worktree "):
+            path = Path(line[len("worktree "):])
+            if path not in roots:
+                roots.append(path)
+    return roots
+
+
+def last_ledger_entry(cycle: Cycle) -> str | None:
+    ledgers = [
+        base / ".superpowers" / "sdd" / cycle.plan.stem / "progress.md"
+        for base in worktree_roots(cycle.root)
+    ]
+    ledgers = [path for path in ledgers if path.is_file()]
+    if not ledgers:
+        return None
+    newest = max(ledgers, key=lambda path: path.stat().st_mtime)
+    entries = [line.strip() for line in newest.read_text().splitlines() if line.strip()]
+    return entries[-1] if entries else None
+
+
+def log_tail(path: Path) -> list[str]:
+    try:
+        lines = path.read_text().splitlines()
+    except FileNotFoundError:
+        return []
+    return [line[:LOG_LINE_MAX] for line in lines[-LOG_TAIL_LINES:]]
+
+
+def running_lines(cycle: Cycle, stage: str, state: dict) -> list[str]:
+    lines = []
+    if state.get("started"):
+        started = parse_time(state["started"])
+        minutes = int((now_utc() - started).total_seconds() // 60)
+        lines.append(f"started: {local_time(started)} ({minutes} min ago)")
+    if cycle.plan is not None and stage != "plan":
+        entry = last_ledger_entry(cycle)
+        if entry:
+            lines.append(f"ledger: {entry}")
+    if state.get("wait_until"):
+        lines.append(f"waiting for the usage limit until: {local_time(parse_time(state['wait_until']))}")
+    return lines
+
+
+def report(cycle: Cycle, stage: str) -> str:
+    """Return the text of start, resume and show for one stage, at most 40 lines."""
+    state = read_state(cycle, stage)
+    lines = [f"stage: {stage}", f"state: {state_label(state)}"]
+    if state is not None:
+        status = state.get("status")
+        if status == "running":
+            lines += running_lines(cycle, stage, state)
+        if status == "questions":
+            lines.append(f"questions: {cycle.folder / f'{stage}-questions.json'}")
+        if status == "done" and stage == "final-review":
+            lines.append(f"message: {cycle.folder / 'final-review-message.md'}")
+        if status == "failed" or (status == "blocked" and state.get("reason")):
+            lines.append(f"reason: {state.get('reason', 'unknown')}")
+            lines += log_tail(cycle.folder / f"{stage}.log")
+        if status in ("done", "blocked"):
+            result, defect = load_json(cycle.folder / f"{stage}-result.json")
+            if defect is None and isinstance(result, dict) and isinstance(result.get("summary"), str):
+                lines += f"summary: {result['summary']}".splitlines()
+    return "\n".join(lines[:MAX_REPORT_LINES]) + "\n"
+
+
+def list_cycles(root: Path) -> str:
+    stages_dir = root / ".superpowers" / "stages"
+    if not stages_dir.is_dir():
+        return "no cycles\n"
+    lines = []
+    for folder in sorted(p for p in stages_dir.iterdir() if p.is_dir()):
+        cycle = Cycle(root, folder.name, folder, folder, None, [])
+        cells = ", ".join(f"{s} {state_label(read_state(cycle, s))}" for s in STAGES)
+        lines.append(f"{folder.name}: {cells}")
+    return "\n".join(lines[:MAX_REPORT_LINES]) + "\n" if lines else "no cycles\n"
+
+
+PROMPT_HEAD = (
+    "You are the {stage} stage session of a development cycle, started by stage.py. "
+    "No person reads this session while it runs. "
+    "Read these rules files in full before any other step: {rules}. "
+    "Read in full these documents, and do not change them: {docs}. "
+    "The cycle folder is {folder}. "
+    "This stage may edit agent configuration: {config}. "
+)
+
+PROMPT_SCOPE = {
+    "plan": (
+        "Run the plan stage of plan.md: write the plan to {plan}, then run the plan check, "
+        "the plan review and its fix rounds. "
+    ),
+    "execution": (
+        "Run the execution stage: run python3 ~/.claude/tools/stage.py task next --plan {plan}, "
+        "do the action it prints, run python3 ~/.claude/tools/stage.py task accept after each "
+        "hand-back, and read execution.md and common.md for the judgments that an action names. "
+        "When the action is end-session, end your turn at once: stage.py continues in a new session. "
+        "After a dispatch or a resume of an agent, wait for its hand-back before you end your turn: "
+        "the end of your turn ends this session and stops every agent that still runs. "
+        "Stop before end of cycle step 1. "
+    ),
+    "final-review": (
+        "for each logged finding that is not Minor and whose Status is not \"accepted by the owner\", "
+        "ask the owner through the questions file. "
+        "Ask at most 4 questions per questions file and use several rounds when more findings "
+        "need a decision. Ask one question per such finding, with the options "
+        "fix now, defer to TODO.md, reject. After the answers arrive, dispatch the approved fixes "
+        "with their re-review. Write the end-of-cycle message to {message}, in the owner's language, and name it "
+        "in artifacts. In the message, list each entry with the Status \"accepted by the owner\" "
+        "with the result \"{accepted_result}\". "
+    ),
+}
+
+FULL_STEPS = "Run end of cycle steps 1 to 3 of execution.md and the first part of step 4: "
+SMALL_STEPS = (
+    "The plan is small: it has {tasks} tasks, no task has the line Review: risky, "
+    "and the branch changes no guard path. Skip end of cycle steps 1 and 2 of execution.md. "
+    "Run step 3 and the first part of step 4: "
+)
+SMALL_MESSAGE = (
+    "In the end-of-cycle message, the first line after the close output is this text, "
+    "translated into the owner's language: \"{skip_line}\" "
+)
+SKIP_LINE = (
+    "The whole-branch review did not run: the plan has {tasks} tasks (at most 4), no task is marked as risky, "
+    "and the branch changes no protected file (hooks, settings, the stage tools)."
+)
+ACCEPTED_RESULT = "stop accepted by the owner, the cause is still open: check it before the merge"
+MAX_SMALL_TASKS = 4
+
+PROMPT_TAIL = (
+    "When the stage ends, write {result} with this JSON: {result_example}. "
+    "status is done, or blocked when you cannot go on for a reason that is not an owner question; "
+    "the summary says why. The summary has at most 2000 characters and is in the owner's language. "
+    "artifacts lists repository-relative paths. {needs}"
+    "When you need an owner decision, write {questions} with this JSON: {questions_example}, "
+    "then end your turn. A questions file holds 1 to 4 questions with 2 to 4 options each; "
+    "recommended is an option index. Write the result file or the questions file in one turn, never both. "
+    "Questions are in English. Each question is self-contained: it says what the stage was doing, "
+    "what the problem is and what each option changes for the owner, and it names no plan task number, "
+    "spec section or file that the owner has not seen. When the answers arrive, go on with the stage."
+)
+
+PLAN_NEEDS = 'needs is {"config": true} when a plan task edits a file under ~/.claude, else {"config": false}. '
+
+
+def repo_path(cycle: Cycle, path: Path) -> str:
+    try:
+        return str(path.relative_to(cycle.root))
+    except ValueError:
+        return str(path)
+
+
+def default_branch(root: Path) -> str:
+    """Return the ref of the default branch: the target of origin/HEAD, else main."""
+    result = subprocess.run(
+        ["git", "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+        cwd=root, capture_output=True, text=True,
+    )
+    return result.stdout.strip() if result.returncode == 0 and result.stdout.strip() else "main"
+
+
+def branch_files(root: Path) -> list[str] | None:
+    """Return the paths that the branch changes against the default branch, or None when git fails."""
+    base = subprocess.run(
+        ["git", "merge-base", "HEAD", default_branch(root)], cwd=root, capture_output=True, text=True,
+    )
+    if base.returncode != 0:
+        return None
+    diff = subprocess.run(
+        ["git", "diff", "-z", "--name-only", "--no-renames", f"{base.stdout.strip()}..HEAD"],
+        cwd=root, capture_output=True, text=True,
+    )
+    if diff.returncode != 0:
+        return None
+    return [path for path in diff.stdout.split("\0") if path]
+
+
+def small_plan_tasks(cycle: Cycle) -> int | None:
+    """Return the task count when the plan is small, else None."""
+    text = cycle.plan.read_text()
+    numbers = task_numbers(text)
+    if len(numbers) > MAX_SMALL_TASKS:
+        return None
+    if any(block_value(task_block(text, number), REVIEW_LINE) == "risky" for number in numbers):
+        return None
+    files = branch_files(cycle.root)
+    if not files or any(is_guard(path) for path in files):
+        return None
+    return len(numbers)
+
+
+def build_prompt(cycle: Cycle, stage: str, grant_config: bool) -> str:
+    """Return the first prompt of a stage session."""
+    rules = "execution.md" if stage != "plan" else "plan.md"
+    result_example = {"stage": stage, "status": "done", "summary": "<text>", "artifacts": ["<path>"]}
+    if stage == "plan":
+        result_example["needs"] = {"config": False}
+    questions_example = {
+        "stage": stage,
+        "questions": [{
+            "id": "q1", "question": "<text>",
+            "options": [{"label": "<text>", "description": "<text>"}], "recommended": 0,
+        }],
+    }
+    values = {
+        "stage": stage,
+        "rules": f"{WORKFLOW_DIR}/{rules} and {WORKFLOW_DIR}/common.md",
+        "docs": ", ".join(repo_path(cycle, path) for path in cycle.docs),
+        "folder": str(cycle.folder),
+        "config": "yes" if grant_config else "no",
+        "plan": f"docs/superpowers/plans/{cycle.name}.md",
+        "message": "final-review-message.md in the cycle folder",
+        "result": f"{stage}-result.json in the cycle folder",
+        "questions": f"{stage}-questions.json in the cycle folder",
+        "result_example": json.dumps(result_example),
+        "questions_example": json.dumps(questions_example),
+        "needs": PLAN_NEEDS if stage == "plan" else "",
+        "accepted_result": ACCEPTED_RESULT,
+    }
+    scope = PROMPT_SCOPE[stage]
+    if stage == "final-review":
+        tasks = small_plan_tasks(cycle)
+        values["tasks"] = tasks
+        values["skip_line"] = SKIP_LINE.format(tasks=tasks)
+        scope = FULL_STEPS + scope if tasks is None else SMALL_STEPS + scope + SMALL_MESSAGE
+    return (PROMPT_HEAD + scope + PROMPT_TAIL).format(**values)
+
+
+def zulu(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def take_lock(cycle: Cycle, stage: str) -> int:
+    """Take the exclusive lock of a stage and return its descriptor; raise Refusal when it is held."""
+    created = not cycle.folder.exists()
+    cycle.folder.mkdir(parents=True, exist_ok=True)
+    if created:
+        script = os.path.join(os.path.dirname(os.path.realpath(__file__)), "repo-local-ignore.sh")
+        subprocess.run([script, ".superpowers/"], cwd=cycle.root, capture_output=True, check=False)
+    fd = os.open(cycle.folder / f"{stage}.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise Refusal(f"the {stage} stage already runs") from None
+    return fd
+
+
+def check_spec_stage(cycle: Cycle) -> None:
+    """Raise Refusal naming the first open step of the spec stage."""
+    spec_cycle = make_cycle(cycle.root, cycle.spec, repo_path(cycle, cycle.spec))
+    record, _ = read_record(spec_cycle)
+    result = evaluate(spec_cycle, record, run_jev=False)
+    if result.step > len(STEP_NAMES):
+        return
+    line = f"the spec stage is not done: step {result.step} ({STEP_NAMES[result.step - 1]}) is open; run stage.py spec next"
+    if result.changed:
+        after = "the contract approval" if result.step == 4 else "the coverage check"
+        line += f"; {result.changed} changed after {after}"
+    raise Refusal(line)
+
+
+def check_start(cycle: Cycle, stage: str, state: dict | None, restart: bool, grant_config: bool) -> None:
+    """Raise Refusal when the stage order or the state of the stage forbids a start."""
+    if stage == "plan":
+        check_spec_stage(cycle)
+    previous = PREVIOUS_STAGE.get(stage)
+    if previous is not None:
+        before = read_state(cycle, previous)
+        if before is None or before.get("status") != "done":
+            raise Refusal(f"the {previous} stage is not done")
+    status = state.get("status") if state else None
+    if status == "questions":
+        raise Refusal(f"the {stage} stage waits for answers: use resume")
+    if status == "done" and not restart:
+        raise Refusal(f"the {stage} stage is done: use --restart to run it again")
+    if status == "running" and grant_config:
+        raise Refusal(f"the {stage} stage continues with its stored grant: run start without --grant-config")
+
+
+def new_state(cycle: Cycle, grant_config: bool, previous: dict | None) -> dict:
+    """Return the state of a new session; calls carries over within the cycle folder."""
+    return {
+        "session_id": str(uuid.uuid4()),
+        "status": "running",
+        "docs": [{"path": repo_path(cycle, path), "sha256": file_sha256(path)} for path in cycle.docs],
+        "grant_config": grant_config,
+        "limit_waits": 0,
+        "started": zulu(now_utc()),
+        "ended": None,
+        "reason": None,
+        "calls": (previous or {}).get("calls", 0),
+    }
+
+
+def rotate_outputs(cycle: Cycle, stage: str, calls: int) -> None:
+    for kind in ("result", "questions", "answers"):
+        path = cycle.folder / f"{stage}-{kind}.json"
+        if path.exists():
+            os.replace(path, cycle.folder / f"{stage}-{kind}.{calls}.json")
+
+
+def append_log(cycle: Cycle, stage: str, code: int | None, stdout: str, stderr: str) -> None:
+    line = " ".join(stdout.split("\n")).strip()
+    if not line:
+        line = json.dumps({"exit": code, "stderr": stderr[-STDERR_TAIL:]})
+    with open(cycle.folder / f"{stage}.log", "a") as log:
+        log.write(line + "\n")
+
+
+def home_dir() -> Path:
+    return Path(os.path.expanduser("~"))
+
+
+def grant_file(session_id: str) -> Path:
+    """Return the file whose existence grants the config gate to a stage session."""
+    return home_dir() / ".claude" / "state" / "stage-grants" / session_id
+
+
+def write_grant(session_id: str) -> None:
+    path = grant_file(session_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch()
+
+
+def write_marker(cycle: Cycle, session_id: str) -> None:
+    """Write the config-gate approval marker of a granted session; the hook reads the real path of HOME."""
+    root = marker_root(str(cycle.root))
+    folder = Path(os.path.realpath(home_dir())) / ".claude" / "state" / "config-gate"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / os.path.basename(marker_path(session_id, root))).write_text(root + "\n")
+
+
+def has_transcript(cycle: Cycle, session_id: str) -> bool:
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or str(home_dir() / ".claude")
+    key = re.sub(r"[^A-Za-z0-9]", "-", str(cycle.root))
+    return (Path(config) / "projects" / key / f"{session_id}.jsonl").is_file()
+
+
+def session_started(cycle: Cycle, session_id: str, proc: subprocess.Popen) -> bool:
+    """Wait up to START_TIMEOUT seconds for the transcript file or the end of the process."""
+    deadline = time.monotonic() + START_TIMEOUT
+    while not has_transcript(cycle, session_id):
+        if proc.poll() is not None:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        threading.Event().wait(START_POLL)
+    return True
+
+
+def run_claude(
+    cycle: Cycle, stage: str, state: dict, prompt: str, lock_fd: int, resume: bool
+) -> tuple[int | None, str, str]:
+    """Run one claude call in its own session and return its exit code, stdout and stderr."""
+    out_path, err_path = cycle.folder / f"{stage}.out", cycle.folder / f"{stage}.err"
+    add_dir = ["--add-dir", str(home_dir() / ".claude")] if grant_file(state["session_id"]).exists() else []
+    command = [
+        "claude", "-p", *add_dir, "--resume" if resume else "--session-id", state["session_id"],
+        "--permission-mode", "auto", "--model", CLAUDE_MODEL, "--output-format", "json", prompt,
+    ]
+    code: int | None = None
+    with open(out_path, "wb") as out, open(err_path, "wb") as err:
+        try:
+            proc = subprocess.Popen(
+                command, cwd=cycle.root, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                pass_fds=(lock_fd,), start_new_session=True,
+                env={**os.environ, STAGE_SESSION_VAR: state["session_id"]},
+            )
+        except OSError as error:
+            err.write(f"{START_FAILED}claude did not start: {error}".encode())
+        else:
+            state["claude_pid"] = proc.pid
+            write_state(cycle, stage, state)
+            if resume or session_started(cycle, state["session_id"], proc):
+                code = proc.wait()
+            else:
+                err.write(f"{START_FAILED}no transcript after 10 seconds".encode())
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+    stdout = out_path.read_text(errors="replace")
+    stderr = err_path.read_text(errors="replace")
+    append_log(cycle, stage, code, stdout, stderr)
+    return code, stdout, stderr
+
+
+def call_error(code: int | None, stdout: str, stderr: str) -> str | None:
+    """Return the error text of a failed claude call, or None."""
+    if code is None:
+        return stderr[-REASON_TAIL:].strip()
+    if code != 0:
+        return f"claude exited with {code}: {stderr[-REASON_TAIL:].strip()}"
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        return f"claude output is not JSON: {stdout[-REASON_TAIL:].strip()}"
+    if isinstance(data, dict) and data.get("is_error"):
+        return f"claude reported an error: {str(data.get('result', ''))[-REASON_TAIL:]}"
+    return None
+
+
+def is_limit(stdout: str, stderr: str) -> bool:
+    """Tell whether a failed claude call stopped at the usage limit: by its api_error field, else by its text."""
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        data = None
+    if isinstance(data, dict) and data.get("api_error") == LIMIT_API_ERROR:
+        return True
+    return bool(LIMIT_ERROR.search(stdout) or LIMIT_ERROR.search(stderr))
+
+
+def judge_outputs(cycle: Cycle, stage: str) -> tuple[str, str | None]:
+    """Validate the output files of a call; return the new status and, for failed, the reason."""
+    result_path = cycle.folder / f"{stage}-result.json"
+    questions_path = cycle.folder / f"{stage}-questions.json"
+    has_result, has_questions = result_path.exists(), questions_path.exists()
+    if has_result and has_questions:
+        return "failed", "both the result file and the questions file exist"
+    if not has_result and not has_questions:
+        return "failed", "no result file and no questions file"
+    path = result_path if has_result else questions_path
+    data, defect = load_json(path)
+    if defect is None:
+        defect = check_result(data, stage, cycle) if has_result else check_questions(data, stage)
+    if defect:
+        return "failed", f"{path.name}: {defect}"
+    return (data["status"] if has_result else "questions"), None
+
+
+def changed_document(cycle: Cycle, state: dict) -> str | None:
+    """Return the path of the first document whose SHA-256 differs from the state, or None."""
+    for entry in state["docs"]:
+        path = cycle.root / entry["path"]
+        if not path.is_file() or file_sha256(path) != entry["sha256"]:
+            return entry["path"]
+    return None
+
+
+def settle(cycle: Cycle, stage: str, state: dict, status: str, reason: str | None) -> int:
+    """Store the end state of a call, print the report and return the exit code."""
+    state.update(status=status, reason=reason, ended=zulu(now_utc()))
+    state.pop("runner_pid", None)
+    state.pop("claude_pid", None)
+    write_state(cycle, stage, state)
+    print(report(cycle, stage), end="")
+    return EXIT_CODES[status]
+
+
+def conclude(cycle: Cycle, stage: str, state: dict) -> int:
+    """Set the state from the output files of the last call and return the exit code."""
+    status, reason = judge_outputs(cycle, stage)
+    if status in ("done", "questions"):
+        changed = changed_document(cycle, state)
+        if changed:
+            status, reason = "failed", f"the document {changed} changed during the call"
+    return settle(cycle, stage, state, status, reason)
+
+
+def continuation(cycle: Cycle, stage: str, state: dict, text: str) -> tuple[str, bool]:
+    """Return the prompt and the resume flag that continue the session of a stage."""
+    if has_transcript(cycle, state["session_id"]):
+        return text, True
+    return build_prompt(cycle, stage, grant_file(state["session_id"]).exists()), False
+
+
+def attempt(cycle: Cycle, stage: str, state: dict, prompt: str, lock_fd: int, resume: bool) -> tuple[int | None, str, str]:
+    """Run one claude call of a session and record it in the state."""
+    rotate_outputs(cycle, stage, state["calls"])
+    state["calls"] += 1
+    state.update(status="running", ended=None, reason=None, runner_pid=os.getpid())
+    write_state(cycle, stage, state)
+    if grant_file(state["session_id"]).exists():
+        write_marker(cycle, state["session_id"])
+    return run_claude(cycle, stage, state, prompt, lock_fd, resume)
+
+
+def wait_for_limit(cycle: Cycle, stage: str, state: dict, text: str) -> str | None:
+    """Sleep until the usage limit resets while the lock stays held; return a failure reason, or None."""
+    reset = reset_time(text, now_utc())
+    if reset is None:
+        if state.get("limit_waits", 0) >= LIMIT_UNREADABLE_MAX:
+            return f"the usage limit gave no reset time in {LIMIT_UNREADABLE_MAX} waits"
+        state["limit_waits"] = state.get("limit_waits", 0) + 1
+        seconds = LIMIT_UNREADABLE_WAIT
+    else:
+        state["limit_waits"] = 0
+        seconds = int((reset - now_utc()).total_seconds()) + LIMIT_MARGIN
+    state["wait_until"] = zulu(now_utc() + timedelta(seconds=seconds))
+    state.pop("claude_pid", None)
+    write_state(cycle, stage, state)
+    time.sleep(seconds)
+    state.pop("wait_until")
+    write_state(cycle, stage, state)
+    return None
+
+
+def has_output(cycle: Cycle, stage: str) -> bool:
+    return any((cycle.folder / f"{stage}-{kind}.json").exists() for kind in ("result", "questions"))
+
+
+def ends_session(cycle: Cycle, stage: str) -> bool:
+    """Tell whether an execution call ended its session for the next plan task, and clear the driver mark."""
+    if stage != "execution" or has_output(cycle, stage):
+        return False
+    try:
+        return take_session_end(cycle.folder)
+    except Refusal:
+        return False
+
+
+def next_task_session(cycle: Cycle, stage: str, state: dict) -> str:
+    """Give the state a new session for the next plan task, carry the grant over, and return its first prompt."""
+    granted = grant_file(state["session_id"]).exists()
+    state["session_id"] = str(uuid.uuid4())
+    if granted:
+        write_grant(state["session_id"])
+    write_state(cycle, stage, state)
+    return build_prompt(cycle, stage, granted)
+
+
+def open_task(cycle: Cycle, stage: str) -> dict | None:
+    """Return the task number and the agent of an execution call that ended without output while an agent of the
+    current plan task had not handed back, else None."""
+    if stage != "execution" or has_output(cycle, stage):
+        return None
+    driver, defect = load_json(cycle.folder / DRIVER_FILE)
+    if defect or not isinstance(driver, dict):
+        return None
+    agent = driver.get("running") or driver.get("issued")
+    if not isinstance(agent, dict):
+        return None
+    return {"task": driver.get("task"), "agent": agent.get("agent")}
+
+
+def restart_task_session(cycle: Cycle, stage: str, state: dict, task: dict, restarts: int) -> str:
+    """Give the state a new session for the open plan task, log the restart, and return its first prompt."""
+    prompt = next_task_session(cycle, stage, state)
+    record = {"restart": restarts, "task": task["task"], "agent": task["agent"], "session_id": state["session_id"]}
+    with open(cycle.folder / f"{stage}.log", "a") as log:
+        log.write(json.dumps(record) + "\n")
+    return prompt + RESTART_NOTE.format(**task, plan=repo_path(cycle, cycle.plan))
+
+
+def malformed_request(cycle: Cycle, stage: str, reason: str | None) -> str:
+    """Return the fixed request that asks the session to rewrite its output file."""
+    return (
+        f"Your output file is malformed: {reason}. Write exactly one of "
+        f"{cycle.folder / f'{stage}-result.json'} and {cycle.folder / f'{stage}-questions.json'} "
+        "in the format of your first prompt, then end your turn."
+    )
+
+
+def run_call(
+    cycle: Cycle, stage: str, state: dict, prompt: str, lock_fd: int, resume: bool, malformed_retried: bool = False
+) -> int:
+    """Run the calls of a session until the stage settles and return the exit code of the command."""
+    error_retried = False
+    restarts = 0
+    while True:
+        code, stdout, stderr = attempt(cycle, stage, state, prompt, lock_fd, resume)
+        error = call_error(code, stdout, stderr)
+        if error:
+            limit = is_limit(stdout, stderr)
+            if limit:
+                reason = wait_for_limit(cycle, stage, state, f"{stdout}\n{stderr}")
+                if reason:
+                    return settle(cycle, stage, state, "failed", reason)
+            if ends_session(cycle, stage):
+                prompt, resume = next_task_session(cycle, stage, state), False
+                error_retried = malformed_retried = False
+                restarts = 0
+                continue
+            if limit:
+                text = LIMIT_RETRY
+            elif error_retried:
+                return settle(cycle, stage, state, "failed", error)
+            else:
+                error_retried = True
+                text = f"The last call failed: {error[:ERROR_TEXT_MAX]}. Continue the stage where it stopped."
+            prompt, resume = continuation(cycle, stage, state, text)
+            continue
+        state["limit_waits"] = 0
+        if ends_session(cycle, stage):
+            prompt, resume = next_task_session(cycle, stage, state), False
+            error_retried = malformed_retried = False
+            restarts = 0
+            continue
+        task = open_task(cycle, stage)
+        if task is not None:
+            if restarts == RESTART_MAX:
+                reason = (
+                    f"the stage session ended {RESTART_MAX + 1} times in a row while the {task['agent']} "
+                    f"of task {task['task']} had not handed back"
+                )
+                return settle(cycle, stage, state, "blocked", reason)
+            restarts += 1
+            prompt, resume = restart_task_session(cycle, stage, state, task, restarts), False
+            error_retried = malformed_retried = False
+            continue
+        status, reason = judge_outputs(cycle, stage)
+        if status != "failed" or malformed_retried:
+            return conclude(cycle, stage, state)
+        malformed_retried = True
+        prompt, resume = continuation(cycle, stage, state, malformed_request(cycle, stage, reason))
+
+
+def continue_interrupted(cycle: Cycle, stage: str, state: dict, lock_fd: int) -> int:
+    """Settle the output of an interrupted stage, start the session of the next plan task, or continue the session."""
+    if ends_session(cycle, stage):
+        return run_call(cycle, stage, state, next_task_session(cycle, stage, state), lock_fd, resume=False)
+    if has_output(cycle, stage):
+        reason = judge_outputs(cycle, stage)[1]
+        if reason is None:
+            return conclude(cycle, stage, state)
+        prompt, resume = continuation(cycle, stage, state, malformed_request(cycle, stage, reason))
+        return run_call(cycle, stage, state, prompt, lock_fd, resume, malformed_retried=True)
+    prompt, resume = continuation(cycle, stage, state, CONTINUE_PROMPT)
+    return run_call(cycle, stage, state, prompt, lock_fd, resume)
+
+
+def check_outside_sandbox() -> None:
+    """Raise Refusal when this process may not bind a Unix socket, which the claude session of a stage needs."""
+    if os.environ.get(SOCKET_CHECK_OFF_VAR):
+        return
+    try:
+        with tempfile.TemporaryDirectory() as folder, socket.socket(socket.AF_UNIX) as probe:
+            probe.bind(os.path.join(folder, "probe.sock"))
+    except PermissionError as error:
+        raise Refusal(SANDBOX_REFUSAL) from error
+
+
+def start(cycle: Cycle, stage: str, grant_config: bool, restart: bool) -> int:
+    """Run the start command of a stage and return its exit code."""
+    check_outside_sandbox()
+    lock_fd = take_lock(cycle, stage)
+    try:
+        previous = read_state(cycle, stage)
+        check_start(cycle, stage, previous, restart, grant_config)
+        if previous is not None and previous.get("status") == "running":
+            return continue_interrupted(cycle, stage, previous, lock_fd)
+        state = new_state(cycle, grant_config, previous)
+        if stage == "plan":
+            state["step"] = "write"
+            write_state(cycle, stage, state, own_step=True)
+        if grant_config:
+            write_grant(state["session_id"])
+        prompt = build_prompt(cycle, stage, grant_config)
+        return run_call(cycle, stage, state, prompt, lock_fd, resume=False)
+    finally:
+        os.close(lock_fd)
+
+
+def check_resume(cycle: Cycle, stage: str, state: dict | None) -> str:
+    """Return the answers text to send, or raise Refusal when the stage cannot resume."""
+    if state is None:
+        raise Refusal(f"the {stage} stage was never started: use start")
+    status = state.get("status")
+    if status != "questions":
+        raise Refusal(f"the {stage} stage is {status}: resume needs the state questions")
+    answers_path = cycle.folder / f"{stage}-answers.json"
+    data, defect = load_json(answers_path)
+    if defect is None:
+        questions, questions_defect = load_json(cycle.folder / f"{stage}-questions.json")
+        if questions_defect or check_questions(questions, stage):
+            raise Refusal(f"{stage}-questions.json is not valid: use start --restart")
+        defect = check_answers(data, questions)
+    if defect:
+        raise Refusal(f"{answers_path.name}: {defect}")
+    return answers_path.read_text()
+
+
+def resume(cycle: Cycle, stage: str, grant_config: bool) -> int:
+    """Run the resume command of a stage and return its exit code."""
+    check_outside_sandbox()
+    lock_fd = take_lock(cycle, stage)
+    try:
+        state = read_state(cycle, stage)
+        prompt = check_resume(cycle, stage, state)
+        session_id = state["session_id"]
+        if grant_config:
+            write_grant(session_id)
+        if grant_file(session_id).exists() and state.get("grant_config") is not True:
+            state["grant_config"] = True
+            write_state(cycle, stage, state)
+        if grant_config:
+            prompt = GRANT_LINE + "\n" + prompt
+        return run_call(cycle, stage, state, prompt, lock_fd, resume=True)
+    finally:
+        os.close(lock_fd)
+
+
+def wait_for_lock(cycle: Cycle, stage: str, seconds: float) -> int | None:
+    """Take the lock of a stage within the time and return its descriptor, else None."""
+    deadline = time.monotonic() + seconds
+    fd = os.open(cycle.folder / f"{stage}.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                os.close(fd)
+                return None
+            time.sleep(0.05)
+
+
+def send_signal(state: dict, sig: int) -> None:
+    runner, claude = state.get("runner_pid"), state.get("claude_pid")
+    try:
+        if pid_alive(runner):
+            os.kill(runner, sig)
+        if pid_alive(claude):
+            os.killpg(claude, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def stop(cycle: Cycle, stage: str) -> int:
+    """End the processes of a running stage, set it failed and return the exit code."""
+    state = read_state(cycle, stage)
+    if state is None or state.get("status") != "running":
+        raise Refusal(f"the {stage} stage does not run")
+    probe = wait_for_lock(cycle, stage, 0)
+    if probe is not None:
+        os.close(probe)
+        raise Refusal(f"the {stage} stage does not run")
+    send_signal(state, signal.SIGTERM)
+    lock_fd = wait_for_lock(cycle, stage, STOP_WAIT)
+    if lock_fd is None:
+        send_signal(state, signal.SIGKILL)
+        lock_fd = wait_for_lock(cycle, stage, KILL_WAIT)
+    if lock_fd is None:
+        print(f"stage.py: could not stop the {stage} stage", file=sys.stderr)
+        return 1
+    try:
+        state = read_state(cycle, stage) or state
+        state.update(status="failed", reason="stopped by the owner", ended=zulu(now_utc()))
+        state.pop("runner_pid", None)
+        state.pop("claude_pid", None)
+        write_state(cycle, stage, state)
+        print(report(cycle, stage), end="")
+        return 0
+    finally:
+        os.close(lock_fd)
+
+
+SEGMENT_STAGES = ("spec", "plan", "execution", "final-review")
+SEGMENT_MAX_AGE = 14 * 86400
+SEGMENT_YELLOW, SEGMENT_RED, SEGMENT_OFF = "\033[33m", "\033[31m", "\033[0m"
+SEGMENT_COLOURS = {"questions": SEGMENT_YELLOW, "blocked": SEGMENT_YELLOW, "failed": SEGMENT_RED}
+LEDGER_TASK = re.compile(r"^Task (\d+)")
+PLAN_TASK_HEADING = re.compile(r"^### Task \d+:", re.M)
+
+
+def newest_state_files(root: Path) -> dict[str, Path]:
+    """Return the state files of the cycle folder that holds the newest one, by stage."""
+    best_time, best_files = -1.0, {}
+    for folder in (root / ".superpowers" / "stages").iterdir():
+        files = {s: folder / f"{s}.json" for s in SEGMENT_STAGES if (folder / f"{s}.json").is_file()}
+        if not files:
+            continue
+        newest = max(path.stat().st_mtime for path in files.values())
+        if newest > best_time:
+            best_time, best_files = newest, files
+    return best_files
+
+
+def execution_progress(root: Path, state: dict) -> str:
+    plan = root / state["docs"][0]["path"]
+    total = len(PLAN_TASK_HEADING.findall(plan.read_text()))
+    ledgers = [base / ".superpowers" / "sdd" / plan.stem / "progress.md" for base in worktree_roots(root)]
+    ledgers = [path for path in ledgers if path.is_file()]
+    if not ledgers or not total:
+        return ""
+    newest = max(ledgers, key=lambda path: path.stat().st_mtime)
+    numbers = [m.group(1) for line in newest.read_text().splitlines() if (m := LEDGER_TASK.match(line))]
+    return f"{numbers[-1]}/{total}" if numbers else ""
+
+
+def segment_body(stage: str, state: dict, root: Path) -> str:
+    if stage == "spec":
+        step = state["step"]
+        if type(step) is not int or not 1 <= step <= len(STEP_NAMES) + 1:
+            return ""
+        return "spec done" if step > len(STEP_NAMES) else f"spec {step}/{len(STEP_NAMES)} {STEP_NAMES[step - 1]}"
+    status = state["status"]
+    if status == "running":
+        if stage == "plan":
+            step = state.get("step")
+            return f"plan {step}" if step in PLAN_STEPS else "plan"
+        if stage == "execution":
+            return " ".join(filter(None, ("execution", execution_progress(root, state))))
+        return stage
+    allowed = ("questions", "failed", "blocked") if stage == "final-review" else ("questions", "failed", "blocked", "done")
+    if status not in allowed:
+        return ""
+    text = f"{stage} {status}"
+    colour = SEGMENT_COLOURS.get(status)
+    return f"{colour}{text}{SEGMENT_OFF}" if colour else text
+
+
+def segment_text(cwd: Path, now: float) -> str:
+    """Return the stage segment of the status line for the repository of cwd; empty when there is none."""
+    root = main_repo_root(str(cwd))
+    if root is None:
+        return ""
+    files = newest_state_files(Path(root))
+    if not files:
+        return ""
+    stage = next(s for s in reversed(SEGMENT_STAGES) if s in files)
+    path = files[stage]
+    if now - path.stat().st_mtime > SEGMENT_MAX_AGE:
+        return ""
+    state = json.loads(path.read_text())
+    return segment_body(stage, state, Path(root)) if isinstance(state, dict) else ""
+
+
+def segment_command() -> int:
+    """Print the stage segment; any failure prints nothing."""
+    try:
+        text = segment_text(Path.cwd(), time.time())
+    except Exception:
+        text = ""
+    sys.stdout.write(text)
+    return 0
+
+
+def start_line(stage: str, spec_arg: str, plan_rel: str, grant: bool) -> str:
+    option = f"--spec {spec_arg}" if stage == "plan" else f"--plan {plan_rel}"
+    return f"run: {STAGE_COMMAND} start {stage} {option}{' --grant-config' if grant else ''}"
+
+
+def blocked_reason(cycle: Cycle, stage: str, state: dict) -> str:
+    """Return the reason of a blocked or failed stage: the state reason, else the result summary."""
+    if state.get("reason"):
+        return str(state["reason"])
+    result, defect = load_json(cycle.folder / f"{stage}-result.json")
+    if defect is None and isinstance(result, dict) and isinstance(result.get("summary"), str):
+        return result["summary"]
+    return "unknown"
+
+
+def cycle_next(spec_arg: str, cwd: Path) -> int:
+    """Print the next action of the main session for the cycle of a spec."""
+    spec_cycle = locate(spec_arg, cwd)
+    record, _ = read_record(spec_cycle)
+    if evaluate(spec_cycle, record, run_jev=False).step <= len(STEP_NAMES):
+        print(f"run: {STAGE_COMMAND} spec next --spec {spec_arg}")
+        return 0
+    cycle = Cycle(spec_cycle.root, spec_cycle.name, spec_cycle.folder, spec_cycle.spec, None, [])
+    plan_rel = f"docs/superpowers/plans/{cycle.name}.md"
+    plan_result, defect = load_json(cycle.folder / "plan-result.json")
+    needs = plan_result.get("needs") if defect is None and isinstance(plan_result, dict) else None
+    config = isinstance(needs, dict) and needs.get("config") is True
+    for stage in STAGES:
+        state = read_state(cycle, stage)
+        status = state.get("status") if state else None
+        grant = config and stage in GRANT_STAGES
+        if status is None:
+            print(start_line(stage, spec_arg, plan_rel, grant))
+        elif status == "running" and pid_alive(state.get("runner_pid")):
+            print(f"wait: {stage}")
+        elif status == "running":
+            print(start_line(stage, spec_arg, plan_rel, False))
+        elif status == "questions":
+            print(f"relay: {cycle.folder / f'{stage}-questions.json'}")
+        elif status in ("blocked", "failed"):
+            print(f"ask: {stage} {status}: {blocked_reason(cycle, stage, state)}")
+        elif status != "done":
+            raise Refusal(f"the {stage} stage has the unknown state {status}")
+        elif stage == "final-review":
+            print(f"show: {cycle.folder / 'final-review-message.md'}")
+            print("end of cycle: deferred operations, pull request, merge")
+        else:
+            continue
+        return 0
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = ArgumentParser(prog="stage.py", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True, parser_class=ArgumentParser)
+    for name in ("start", "resume", "stop"):
+        sub = commands.add_parser(name)
+        sub.add_argument("stage", choices=STAGES)
+        sub.add_argument("--spec")
+        sub.add_argument("--plan")
+        if name in ("start", "resume"):
+            sub.add_argument("--grant-config", action="store_true")
+        if name == "start":
+            sub.add_argument("--restart", action="store_true")
+    show = commands.add_parser("show")
+    show.add_argument("stage", nargs="?", choices=STAGES)
+    show.add_argument("--spec")
+    show.add_argument("--plan")
+    spec = commands.add_parser("spec")
+    spec_commands = spec.add_subparsers(dest="spec_command", required=True, parser_class=ArgumentParser)
+    spec_commands.add_parser("next").add_argument("--spec", required=True)
+    approve_parser = spec_commands.add_parser("approve")
+    approve_parser.add_argument("kind", choices=APPROVAL_KINDS)
+    approve_parser.add_argument("--spec", required=True)
+    cycle_parser = commands.add_parser("cycle")
+    cycle_commands = cycle_parser.add_subparsers(dest="cycle_command", required=True, parser_class=ArgumentParser)
+    cycle_commands.add_parser("next").add_argument("--spec", required=True)
+    step = commands.add_parser("step")
+    step.add_argument("value", choices=PLAN_STEPS)
+    step.add_argument("--plan", required=True)
+    commands.add_parser("segment")
+    task = commands.add_parser("task")
+    task_commands = task.add_subparsers(dest="task_command", required=True, parser_class=ArgumentParser)
+    task_next_parser = task_commands.add_parser("next")
+    task_next_parser.add_argument("--plan", required=True)
+    task_next_parser.add_argument("--from", dest="start_from", type=int)
+    task_commands.add_parser("reset").add_argument("--plan", required=True)
+    task_accept_parser = task_commands.add_parser("accept")
+    task_accept_parser.add_argument("--plan", required=True)
+    task_accept_parser.add_argument("--agent", required=True)
+    task_accept_parser.add_argument("--file")
+    task_answer_parser = task_commands.add_parser("answer")
+    task_answer_parser.add_argument("--plan", required=True)
+    answer_kind = task_answer_parser.add_mutually_exclusive_group(required=True)
+    answer_kind.add_argument("--resume", action="store_true")
+    answer_kind.add_argument("--dispatch", dest="alias")
+    answer_kind.add_argument("--cap", dest="deferred", type=int)
+    answer_kind.add_argument("--accept", type=int)
+    task_checks_parser = task_commands.add_parser("checks")
+    task_checks_parser.add_argument("--plan", required=True)
+    task_checks_parser.add_argument("check_command", nargs="*")
+    return parser
+
+
+def main(argv: list[str]) -> int:
+    """Run one command and return its exit code."""
+    try:
+        args = build_parser().parse_args(argv)
+        if args.command == "segment":
+            return segment_command()
+        cwd = Path.cwd()
+        if args.command == "spec":
+            if args.spec_command == "approve":
+                return approve(args.kind, args.spec, cwd)
+            return spec_next(args.spec, cwd)
+        if args.command == "cycle":
+            return cycle_next(args.spec, cwd)
+        if args.command == "task":
+            if args.task_command == "next":
+                return task_next(args.plan, cwd, args.start_from)
+            if args.task_command == "accept":
+                return task_accept(args.plan, cwd, args.agent, args.file)
+            if args.task_command == "answer":
+                return task_answer(args.plan, cwd, args.resume, args.alias, args.deferred, args.accept)
+            if args.task_command == "checks":
+                return task_checks(args.plan, cwd, args.check_command)
+            return task_reset(args.plan, cwd)
+        if args.command == "step":
+            set_plan_step(args.value, args.plan, cwd)
+            return 0
+        if args.command == "show" and args.stage is None:
+            if args.spec is not None or args.plan is not None:
+                raise Usage("--spec and --plan need a stage")
+            root = main_repo_root(str(cwd))
+            if root is None:
+                raise Usage("not inside a git repository")
+            print(list_cycles(Path(root)), end="")
+            return 0
+        cycle = find_cycle(args.stage, args.spec, args.plan, cwd)
+        if args.command == "show":
+            print(report(cycle, args.stage), end="")
+            return 0
+        if args.command == "start":
+            return start(cycle, args.stage, args.grant_config, args.restart)
+        if args.command == "resume":
+            return resume(cycle, args.stage, args.grant_config)
+        return stop(cycle, args.stage)
+    except Usage as error:
+        print(f"stage.py: {error}", file=sys.stderr)
+        return 64
+    except Refusal as error:
+        print(f"stage.py: {error}", file=sys.stderr)
+        return 4
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

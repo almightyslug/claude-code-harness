@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "entries": {
+    "prompt": {
+      "prompt-ui-change-look-at-it-in-a-headless-browser-befor": {
+        "id": "prompt-ui-change-look-at-it-in-a-headless-browser-befor",
+        "kind": "prompt",
+        "title": "UI change: look at it in a headless browser before showing it",
+        "content": "After any change to templates or CSS, before you report or show the UI to the user, take screenshots with the Playwright CLI and look at them: `playwright screenshot --viewport-size=1280,800 --full-page <url> <scratchpad>/shots/<name>.png`, the same at 1920,1080, then Read each PNG. Check for overlap, clipped text, empty gaps, wrapped names, and interactive states (an open <details>). When a layout ignores a style, read the browser console for Content-Security-Policy errors.\nWhy: text assertions in tests do not see rendering. On 2026-09-19 inline style attributes were dropped by the app's CSP (style-src 'self'), a fixed-layout table fell back to equal columns and its cells overlapped, with every test green; the user sent annotated screenshots three times before the cause was found.\nHow to apply: run the screenshots yourself before every UI hand-over. Put the same requirement in every dispatch brief for a sub-agent that edits templates or CSS, and tell it to use no inline style attribute when the app has a CSP. Installed 2026-09-19 with `uv tool install playwright && playwright install chromium` (Chromium in ~/Library/Caches/ms-playwright); run `which playwright` before you rely on it.",
+        "path": "",
+        "reason": "2026-09-19: three screenshot rounds from the user for a CSP-dropped inline style that no test could see",
+        "created_at": "2026-09-19T15:00:11.226Z",
+        "updated_at": "2026-09-19T15:00:11.226Z",
+        "version": 1
+      }
+    },
+    "memory": {},
+    "skill": {},
+    "subagent": {}
+  }
+}
