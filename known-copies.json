@@ -67,6 +67,206 @@
       "reason": ""
     },
     {
+      "id": "ed5389b5",
+      "kind": "jscpd",
+      "files": [
+        "claude/skills/security-audit/advise.test.cjs",
+        "claude/skills/security-audit/deps/scan-deps.test.cjs"
+      ],
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "31f749a3",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/advise.test.cjs",
+        "claude/skills/security-audit/deps/scan-deps.test.cjs"
+      ],
+      "name": "repoWith",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "3a7bf7e5",
+      "kind": "jscpd",
+      "files": [
+        "claude/skills/security-audit/advise.test.cjs",
+        "claude/skills/security-audit/diff-review/gate.test.cjs"
+      ],
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "fd62dd4b",
+      "kind": "jscpd",
+      "files": [
+        "claude/skills/security-audit/advise.test.cjs",
+        "claude/skills/security-audit/unit-review/merge-units.test.cjs"
+      ],
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "dbf9a0a5",
+      "kind": "jscpd",
+      "files": [
+        "claude/skills/security-audit/advise.test.cjs",
+        "claude/skills/security-audit/validate-coverage-ledger.test.cjs"
+      ],
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "bcb2a46c",
+      "kind": "jscpd",
+      "files": [
+        "claude/skills/security-audit/advise.test.cjs",
+        "claude/skills/security-audit/validate-findings.test.cjs"
+      ],
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "aba3b373",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/delegate/run-agents.cjs",
+        "claude/skills/security-audit/deps/scan-deps.cjs"
+      ],
+      "name": "main",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "a9d1ce0d",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/deps/scan-deps.test.cjs",
+        "claude/skills/security-audit/unit-review/merge-units.test.cjs"
+      ],
+      "name": "repoWith",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "b6cc3fa9",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/deps/scan-deps.test.cjs",
+        "claude/skills/security-audit/unit-review/plan-units.test.cjs"
+      ],
+      "name": "repoWith",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "c1fa4c5e",
+      "kind": "jscpd",
+      "files": [
+        "claude/skills/security-audit/diff-review/build-packet.cjs",
+        "claude/skills/security-audit/diff-review/gate.cjs"
+      ],
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "459ab8b2",
+      "kind": "jscpd",
+      "files": [
+        "claude/skills/security-audit/diff-review/build-packet.test.cjs",
+        "claude/skills/security-audit/unit-review/plan-units.test.cjs"
+      ],
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "cc1e6693",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/diff-review/gate.cjs",
+        "claude/skills/security-audit/unit-review/merge-units.cjs"
+      ],
+      "name": "countLines",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "9344f22f",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/diff-review/gate.test.cjs",
+        "claude/skills/security-audit/unit-review/cross-unit.test.cjs"
+      ],
+      "name": "finding",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "0b84c7eb",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/diff-review/gate.test.cjs",
+        "claude/skills/security-audit/unit-review/merge-units.test.cjs"
+      ],
+      "name": "finding",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "7261d49d",
+      "kind": "jscpd",
+      "files": [
+        "claude/skills/security-audit/diff-review/gate.test.cjs",
+        "claude/skills/security-audit/validate-findings.test.cjs"
+      ],
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "171576a7",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/framework-defaults.cjs",
+        "claude/skills/security-audit/org-context.cjs"
+      ],
+      "name": "render",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "29431388",
+      "kind": "jscpd",
+      "files": [
+        "claude/skills/security-audit/unit-review/cross-unit.cjs",
+        "claude/skills/security-audit/unit-review/merge-units.cjs"
+      ],
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "3a4aabdd",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/unit-review/cross-unit.cjs",
+        "claude/skills/security-audit/unit-review/merge-units.cjs"
+      ],
+      "name": "readJson",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "7e4230d2",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/unit-review/cross-unit.test.cjs",
+        "claude/skills/security-audit/unit-review/merge-units.test.cjs"
+      ],
+      "name": "finding",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
       "id": "acb67fa7",
       "kind": "jscpd",
       "files": [
@@ -110,6 +310,17 @@
       "reason": ""
     },
     {
+      "id": "7a7b442d",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/validate-coverage-ledger.cjs",
+        "claude/skills/security-audit/validate-findings.cjs"
+      ],
+      "name": "openWithoutFollowing",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
       "id": "6375b980",
       "kind": "same-name",
       "files": [
@@ -117,17 +328,6 @@
         "claude/skills/security-audit/validate-findings.cjs"
       ],
       "name": "readFileWithinLimit",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "0c29905a",
-      "kind": "same-name",
-      "files": [
-        "claude/skills/security-audit/validate-coverage-ledger.cjs",
-        "claude/skills/security-audit/validate-findings.cjs"
-      ],
-      "name": "run",
       "status": "found",
       "reason": ""
     },
@@ -175,6 +375,17 @@
       "reason": ""
     },
     {
+      "id": "f3b75aef",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/validate-coverage-ledger.test.cjs",
+        "claude/skills/security-audit/validate-findings.test.cjs"
+      ],
+      "name": "fifoOrSkip",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
       "id": "235ece94",
       "kind": "same-name",
       "files": [
@@ -184,6 +395,61 @@
       "name": "runCli",
       "status": "found",
       "reason": ""
+    },
+    {
+      "id": "3b93290c",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/validate-coverage-ledger.test.cjs",
+        "claude/skills/security-audit/validate-findings.test.cjs"
+      ],
+      "name": "runValidator",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "3bc4cc52",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/validate-coverage-ledger.test.cjs",
+        "claude/skills/security-audit/validate-findings.test.cjs"
+      ],
+      "name": "symlinkOrSkip",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "2d98782c",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/validate-coverage-ledger.test.cjs",
+        "claude/skills/security-audit/validate-findings.test.cjs"
+      ],
+      "name": "withTemporaryDirectory",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "5e8ce660",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/validate-coverage-ledger.test.cjs",
+        "claude/skills/security-audit/validate-findings.test.cjs"
+      ],
+      "name": "writeFiles",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
+    },
+    {
+      "id": "22ed3c28",
+      "kind": "same-name",
+      "files": [
+        "claude/skills/security-audit/validate-coverage-ledger.test.cjs",
+        "claude/skills/security-audit/validate-findings.test.cjs"
+      ],
+      "name": "writeHideOpenFlagsPreload",
+      "status": "kept",
+      "reason": "third-party code of security-audit; only an upstream update changes it"
     },
     {
       "id": "ccd30ee6",

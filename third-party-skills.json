@@ -17,7 +17,7 @@
   "claude/skills/security-audit": {
     "kind": "third-party",
     "source": "https://github.com/cloudflare/security-audit-skill",
-    "commit": null,
-    "sha256": "c7970d862af9b8bfd7601f31db6d3ea638c6e833f2f8bcf81293bcdb36f3f6f4"
+    "commit": "0af7d42f2e1f57bcf3b9fe9fb461f2798d84fcb4",
+    "sha256": "57fecb174185c1f65ff356be3d3c03341f2af6b5259b491e1522bfa1c2b3e3f5"
   }
 }
