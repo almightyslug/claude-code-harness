@@ -27,7 +27,8 @@ how. Applies to you and must be copied into every delegation prompt.
   the harm in words. When the fix costs more, ask the owner with the question
   tool and give both numbers and their sources. Record the item in TODO.md as
   "won't fix" only when the owner chooses it. Time already spent does not
-  count.
+  count. A task that the owner asks for in the current message needs no
+  computation.
 - **A review finding is never "won't fix" by your own decision.** Fix it, or
   give it to the owner with what it risks in words: in a cycle through the
   findings log, else through the question tool. This applies to a defect of
