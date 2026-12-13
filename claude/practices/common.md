@@ -286,7 +286,7 @@ Examples of a guard, a choice and a named constant:
 - Changed by: administrator
 - Default: 20 MB - the largest file of the usual use is a 12 MB scan (source: measurement)
 - Minimum: 1 MB - below it a one-page scan is refused (source: judgement)
-- Maximum: 200 MB - above it, max_parallel_uploads at its maximum of 4 needs more than the 1 GB of memory of the upload worker (source: document https://platform.example/machine-sizes)
+- Maximum: 200 MB - above it, max_parallel_uploads at its maximum of 4 leaves less than 200 MB of the 1 GB of memory of the upload worker for the worker itself (source: document https://platform.example/machine-sizes)
 - Shares: memory of the upload worker with max_parallel_uploads; both at their maximum, 4 uploads at 200 MB use 800 MB of the 1 GB
 
 ### rows_per_page
@@ -306,8 +306,8 @@ Examples of a guard, a choice and a named constant:
 - Caused by: an outside mail server that refuses or does not answer
 - Controls: how many times one message is sent before the job reports a failure
 - Changed by: nobody
-- Value: 3 - with a backoff of 1, 2 and 4 seconds a temporary refusal clears, and a person gets the failure within 10 seconds (source: judgement)
-- Shares: time of the send worker with the other jobs of the queue; 3 attempts hold the worker for at most 7 seconds per message
+- Value: 3 - with waits of 1 and 2 seconds between the attempts a temporary refusal clears, and a person gets the failure within 10 seconds (source: judgement)
+- Shares: time of the send worker with the other jobs of the queue; 3 attempts hold the worker for 3 seconds of waits plus 3 sends of at most 2 seconds each (the send timeout), 9 seconds per message
 ```
 
 Each project keeps its numbers in the register `docs/LIMITS.md`. A change that adds or changes a number updates its entry there, and creates the file when the project has none. The plan task that adds or changes a number lists `docs/LIMITS.md` in its files.
