@@ -14,6 +14,14 @@ not repeat that check. Look for what it cannot see:
   that no step produces, a check whose input no format carries.
 - Rules with gaps or overlaps: ordering, missing-data cases, boundary values,
   unset or default values.
+- Numbers: check the `## Added or changed numbers` section against "Numbers"
+  in `~/.claude/practices/common.md`. Report a range whose only reason is a
+  type, database or protocol limit; a number that the spec uses and the
+  section does not list; a number whose `Exact answer:` names a place that
+  gives the answer; a guard whose `Caused by:` names no cause that can occur
+  (our own shipped file, an already checked value); and a
+  `Maximum: none (owner decision)` that the contract does not hold as an owner
+  decision.
 - Checks without a class: every requirement that adds a check, a guard, a
   validation or a filter names the class it closes and its point of control.
   A missing class, or a point of control that an agent can reach by writing
@@ -33,5 +41,10 @@ Before the verdict, list the behaviors you considered and set aside, one line
 each, with the reason.
 
 Output: issues grouped Critical / Important / Minor. For each: spec section,
-what is wrong, a concrete failing example, why it matters, how to fix. Then the
+what is wrong, a concrete failing example, why it matters, how to fix.
+After the issues, a section `## Numbers` with one line per number of the spec
+section: the name, `accepted` or the id of the finding, and the reason in one
+sentence. Give each issue an id for this (C1, I1, M1). When the spec section is
+`none`, the body is `none`.
+Then the
 verdict: Approve | Approve with fixes | Revise. Keep it compact.

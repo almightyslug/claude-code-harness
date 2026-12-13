@@ -196,6 +196,7 @@ SPEC_FILES = {"spec.json", "spec.lock", "spec-logic-review-1.md", "spec-logic-re
 APPROVAL_TIME = "2026-10-19T10:00:00Z"
 SPEC_BODY = (
     "## 1. Intent\n\nToday the owner sees X. After this change the owner sees Y.\n\n"
+    "## Added or changed numbers\n\nnone\n\n"
     "## 2. Changes\n\n### 2.1 One\n\n- Class: c.\n- Point of control: p.\n- Residual: r.\n"
 )
 SPEC_TEXT = "# Spec\n\nUser-visible change: no\n\n" + SPEC_BODY

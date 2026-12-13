@@ -31,6 +31,10 @@ SPEC_TEXT = "\n".join([
     "After this change one command runs X.",
     "The rest of the intent.",
     "",
+    "## Added or changed numbers",
+    "",
+    "none",
+    "",
     "## 2. Changes",
     "",
 ]) + "\n"
@@ -39,6 +43,7 @@ PLAN_TEXT = "\n".join([
     "# D Implementation Plan",
     "",
     f"**Spec:** `{SPEC_REL}`",
+    "**Pull request title:** `feat: write a and b`",
     "",
     "### Task 1: Write a",
     "",

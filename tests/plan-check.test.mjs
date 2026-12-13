@@ -67,7 +67,10 @@ test("check reports a code path without a failing test", () => {
 	assert.match(res.stdout, /^Task 4: no failing test$/m);
 });
 
-function onePlan(modelText, extra = "", head = "**Checks:** `make test`\n\n") {
+const CHECKS = "**Checks:** `make test`\n";
+const TITLE = "**Pull request title:** `feat: do the work`\n";
+
+function onePlan(modelText, extra = "", head = `${CHECKS}${TITLE}\n`) {
 	const dir = gitRepo();
 	const file = path.join(dir, "plan.md");
 	writeFileSync(
@@ -86,7 +89,7 @@ function planOf(blocks) {
 			return `### Task ${n}: T${n}\n\n**Model:** sonnet\n${extra}\n**Files:**\n${items}`;
 		})
 		.join("\n");
-	writeFileSync(file, `**Checks:** \`make test\`\n\n${body}`);
+	writeFileSync(file, `${CHECKS}${TITLE}\n${body}`);
 	return file;
 }
 
@@ -160,7 +163,7 @@ for (const [name, blocks, expected] of GRAPH_CASES) {
 test("check prints no Graph line for a plan with no tasks", () => {
 	const dir = gitRepo();
 	const file = path.join(dir, "plan.md");
-	writeFileSync(file, "**Checks:** `make test`\n");
+	writeFileSync(file, CHECKS + TITLE);
 	const res = run(["check", file]);
 	assert.equal(res.status, 0, res.stdout + res.stderr);
 	assert.equal(res.stdout, "");
@@ -206,7 +209,7 @@ const CHECKS_CASES = [
 ];
 for (const [head, ok] of CHECKS_CASES) {
 	test(`check needs a Checks line in the plan head: ${JSON.stringify(head)}`, () => {
-		const res = run(["check", onePlan("sonnet", "", head)]);
+		const res = run(["check", onePlan("sonnet", "", `${TITLE}\n${head}`)]);
 		if (ok) {
 			assert.equal(res.status, 0, res.stdout + res.stderr);
 			return;
@@ -220,8 +223,37 @@ for (const [head, ok] of CHECKS_CASES) {
 }
 
 test("check rejects a Checks line that follows the first task", () => {
-	const res = run(["check", onePlan("sonnet", "Checks: make test\n", "")]);
+	const res = run(["check", onePlan("sonnet", "Checks: make test\n", `${TITLE}\n`)]);
 	assert.equal(res.status, 1);
+});
+
+const NO_TITLE = "Plan head: no Pull request title: line";
+const BAD_TITLE = (title) =>
+	`Plan head: the Pull request title: "${title}" does not start with a Conventional Commits type, for example "feat(server): show the build times"`;
+const TITLE_CASES = [
+	["**Pull request title:** `feat(call): read the lengths`\n", null],
+	["Pull request title: fix: keep the exit code\n", null],
+	["**Pull request title:** `feat(api)!: rename the settings`\n", null],
+	["", NO_TITLE],
+	["**Pull request title:**\n", NO_TITLE],
+	["```\nPull request title: feat: fenced\n```\n", NO_TITLE],
+	["**Pull request title:** `The limits Implementation Plan`\n", BAD_TITLE("The limits Implementation Plan")],
+	["**Pull request title:** `feat add the limits`\n", BAD_TITLE("feat add the limits")],
+	["**Pull request title:** `feature: add the limits`\n", BAD_TITLE("feature: add the limits")],
+	["**Pull request title:** `feat:`\n", BAD_TITLE("feat:")],
+];
+for (const [line, defect] of TITLE_CASES) {
+	test(`check reads the Pull request title line: ${JSON.stringify(line)}`, () => {
+		const res = run(["check", onePlan("sonnet", "", `${CHECKS}${line}\n`)]);
+		assert.equal(res.status, defect === null ? 0 : 1, res.stdout + res.stderr);
+		if (defect !== null) assert.equal(res.stdout.trim(), defect);
+	});
+}
+
+test("check rejects a Pull request title line that follows the first task", () => {
+	const res = run(["check", onePlan("sonnet", TITLE, `${CHECKS}\n`)]);
+	assert.equal(res.status, 1);
+	assert.equal(res.stdout.trim(), NO_TITLE);
 });
 
 test("check reads the Review line", () => {
@@ -380,7 +412,7 @@ function analyzerRepo(files, planText) {
 function analyzerPlan({ checks = "make check", analyzers = "", modify = ["Makefile"], spec = "" }) {
 	const files = modify.map((f) => `- Modify: \`${f}\`\n`).join("");
 	return (
-		`**Checks:** \`${checks}\`\n${spec}\n### Task 1: T\n\n**Model:** sonnet\n**Depends on:** none\n${analyzers}\n` +
+		`**Checks:** \`${checks}\`\n${TITLE}${spec}\n### Task 1: T\n\n**Model:** sonnet\n**Depends on:** none\n${analyzers}\n` +
 		`**Files:**\n${files}\n- [ ] **Step 1: Write the failing test**\n\nExpected: FAIL\n`
 	);
 }

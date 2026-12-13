@@ -102,7 +102,14 @@ if [ "${open_prs:-0}" = "0" ]; then
     exit 2
   fi
   create_body="$(mktemp)"
-  trap 'rm -f "$create_body"' EXIT
+  title_file="$(mktemp)"
+  trap 'rm -f "$create_body" "$title_file"' EXIT
+  printf '%s\n' "$title" > "$title_file"
+  title_hook="$(git rev-parse --show-toplevel)/.githooks/commit-msg"
+  if [ -x "$title_hook" ] && ! "$title_hook" "$title_file"; then
+    echo "task-done: .githooks/commit-msg refuses the pull request title \"$title\"" >&2
+    exit 2
+  fi
   { cat "$body_file"; printf '\n\n%s\n' "$ATTRIBUTION"; } > "$create_body"
   gh_write pr create --draft --base "$default_branch" --head "$branch" --title "$title" --body-file "$create_body" \
     || { echo "task-done: cannot open the pull request" >&2; exit 2; }

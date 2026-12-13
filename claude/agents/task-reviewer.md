@@ -24,6 +24,7 @@ Separation of concerns, error handling, duplication without premature abstractio
 
 - Security: input handling, permissions, secrets, injection.
 - Practices: check the code against the practice files that the `Practices:` sentence of the prompt names, and against `~/.claude/practices/llm.md` when the code calls a model, builds a prompt or gives a model tools. A broken rule is a finding of kind `quality`, or a finding of kind `security` when the rule is a security rule. A broken security rule with no affected party goes into the notes.
+- Guards: a guard is a check that refuses an input or stops a state and that the brief does not require as behavior. A guard that the diff adds is an `important` finding of kind `spec` when the implementer's report (`task-<N>-report.json` in the folder of the brief) does not name the test that fails without it and the output of that failure, when its test passes without it, or when the state that it stops has no cause that can occur (our own shipped file, an already checked value). See "Numbers" in `~/.claude/practices/common.md`.
 
 A finding of kind security names the attacker (the lower-trust party and what it controls), the boundary that is crossed, and the result that the owner can observe. A concern without all three goes into notes. A missing best practice with no affected party is not a finding. A text rule or a prompt is not a security boundary; only a deterministic check, an isolation or a permission is.
 

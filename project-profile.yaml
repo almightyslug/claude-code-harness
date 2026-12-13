@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=project-profile.schema.json
 schema: 2
-verified_at: "5614e5b"
+verified_at: "eb0b1e4"
 name: harness
 description: Rules, hooks and scripts that run the development cycle of Claude Code on the machine of the developer.
 languages: [en]
@@ -32,7 +32,7 @@ components:
   context-budget:    { kind: job, zone: machine, description: The script and the test that measure the start-up context. }
   stage-runner:      { kind: job, zone: machine, description: "stage.py: the stage sessions, the step machine of the spec stage and the driver command of the orchestrator. The driver appends the outcome of each sub-agent report to the outcome log in ~/.claude/state. For a small plan the final review stage skips the whole-branch review. task answer --accept completes a stopped task with a findings log entry." }
   harness-state:     { kind: datastore, zone: machine, transactional: false, description: "State in ~/.claude: deferred operations, focus, logs, approval marks." }
-  repo-files:        { kind: datastore, zone: machine, transactional: false, description: "Files in project repositories: findings logs, profiles, schema copies." }
+  repo-files:        { kind: datastore, zone: machine, transactional: false, description: "Files in project repositories: findings logs, profiles, schema copies, the register of numbers docs/LIMITS.md." }
   home-config:       { kind: datastore, zone: machine, transactional: false, keeps: [personal-patterns], description: ~/.claude. }
   credentials-files: { kind: datastore, zone: machine, transactional: false, keeps: [api-keys], description: The key files outside the repository. }
   github:            { kind: external, zone: internet, description: "Push, pull requests, checks." }

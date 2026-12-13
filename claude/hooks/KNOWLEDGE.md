@@ -1,4 +1,4 @@
-<!-- describes: claude/hooks/ | verified_at: 5614e5b -->
+<!-- describes: claude/hooks/ | verified_at: eb0b1e4 -->
 - store of deferred irreversible commands: `claude/hooks/_deferred.py`
 - classification of a Bash command as ordinary, a rule violation or irreversible: `claude/hooks/_destructive.py`
 - denial of a compound Bash command that holds a sandbox-excluded program: `claude/hooks/_excluded.py`
