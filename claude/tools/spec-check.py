@@ -52,15 +52,25 @@ def starts_sentence(body: str, word: str) -> bool:
     )
 
 
+FENCE = re.compile(r"(`{3,}|~{3,})(.*)")
+
+
 def without_fences(text: str) -> str:
     """Blank the lines of fenced code blocks, fence lines included."""
     out = []
-    inside = False
+    opening = ""
     for line in text.split("\n"):
-        fence = line.startswith(("```", "~~~"))
-        out.append("" if inside or fence else line)
-        if fence:
-            inside = not inside
+        m = FENCE.fullmatch(line)
+        if opening:
+            if m and m.group(1)[0] == opening[0] and len(m.group(1)) >= len(opening) \
+                    and not m.group(2).strip():
+                opening = ""
+            out.append("")
+        elif m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            opening = m.group(1)
+            out.append("")
+        else:
+            out.append(line)
     return "\n".join(out)
 
 

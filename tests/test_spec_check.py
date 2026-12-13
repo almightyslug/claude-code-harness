@@ -208,6 +208,25 @@ class SpecCheckTest(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(run_check(with_numbers(body)), (1, line + "\n"))
 
+    def test_numbers_section_fences_nest_and_mix(self):
+        bad = CONSTANT.replace(" (source: judgement)", "")
+        line = f'### MAX_SEND_ATTEMPTS: "Value: 3 - a temporary refusal clears" has no source at its end; write "Value: {V}"'
+        hidden = [
+            "````md\n```python\n# comment\n```\n````\n",
+            "```\n~~~\n```\n",
+            "```\nsome text\n``` text\n```\n",
+            "~~~\n```\n~~~\n",
+        ]
+        for fence in hidden:
+            with self.subTest(fence=fence):
+                self.assertEqual(run_check(with_numbers(SETTING + "\n" + fence + "\n" + bad)),
+                                 (1, line + "\n"))
+                self.assertEqual(run_check(with_numbers(SETTING + "\n" + fence)), (0, ""))
+        inline = "```x``` is inline code.\n\n"
+        self.assertEqual(run_check(with_numbers(SETTING + "\n" + inline + bad)), (1, line + "\n"))
+        nested = "````md\n```\n## Added or changed numbers\n```\n````\n"
+        self.assertEqual(run_check(with_numbers(SETTING + "\n" + nested)), (0, ""))
+
     def test_numbers_section_is_required_once(self):
         section = "## Added or changed numbers\n\nnone\n\n"
         missing = 'no "## Added or changed numbers" section; add it with the body "none" when the change adds or changes no number, else with one ### subsection per number ' + FORMAT
