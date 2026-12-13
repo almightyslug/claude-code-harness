@@ -31,6 +31,10 @@ SPEC_TEXT = "\n".join([
     "After this change one command runs X.",
     "The rest of the intent.",
     "",
+    "## Added or changed numbers",
+    "",
+    "none",
+    "",
     "## 2. Changes",
     "",
 ]) + "\n"
