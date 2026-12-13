@@ -222,6 +222,130 @@ Good: `log.exception("export failed"); return JSONResponse({"error": "internal e
 Bad: `first = rows[0]`
 Good: `first = rows[0] if rows else None`
 
+## Numbers
+
+A number is a value that the code, a configuration or a schema of the change holds as a named constant or a setting, and that sizes or limits a count, a time, memory, disk or money. Example values in prose, test fixture values and fixed codes that a protocol or a tool defines (an exit code of a command, an HTTP status) are outside this rule. A value that the change makes up to stand for a state, such as -1 for "unknown", is inside it, and rule 3 forbids that value.
+
+Apply these rules before you choose a value or a range:
+
+1. Exact answer first. Look for the answer in the library, the tool, the database, the type or the setting that owns it. Read its documentation or code. If it gives the answer, use it and add no number.
+2. Name who or what can cause the state that the guard stops: a user, a model, an outside system, a hang, a full disk. Our own shipped file or an already checked value is no cause. With no cause, add no guard. A value counts as already checked only when the check is in the same trust zone. Data from a request, from a model or from a file of another party is checked at its own trust boundary, also when a caller checked it before.
+3. Unknown is not a number. Use the optional type of the language. Never turn a missing value into 0, -1 or a success.
+4. One source. Read or import a value that another place owns. Never copy it.
+5. A correct input that the number refuses is a defect to fix or an owner decision. A note in a document does not close it.
+6. Deletion test. Each guard has a test that fails when only this guard is removed. If all tests pass without the guard, remove the guard or add the missing test.
+
+A guard is a check that refuses an input or stops a state: a condition that raises, returns early, clamps a value or skips work. Rules 2, 3 and 6 also apply to a guard with no number, for example a check that a file of the shipped image exists, or a branch for a state that an earlier check already excludes. For a guard that the plan task does not require as behavior, the implementer report names the guard, the test of rule 6 and the output of its failure.
+
+For each number that a change adds or changes, answer these questions:
+
+1. Is it necessary, and what does it protect or control?
+2. Who changes it: nobody (a named constant), or an administrator or a user (a setting)? A number is a named constant unless a real installation needs another value. A setting names that installation and the reason why it changes the value.
+3. Default: why does this value fit a usual installation?
+4. Minimum: what is the smallest value with which the feature still does useful work, and what breaks below it?
+5. Maximum: what is the largest value that is sane for the largest expected installation, and what breaks above it? A type, database or protocol limit is only a ceiling for the maximum. It is never the reason for the maximum.
+6. Combination: which other settings use the same resource (memory, disk, time, money), and what happens when all of them are at their maximum?
+7. Source: does each value come from a measurement, a document or a judgement? The owner sees each `judgement` value marked as such.
+
+When a number uses a resource of the platform that the project runs on (CPU, memory or disk of a machine or a container), the maximum and the combination come from the machine size that the project uses. Find the documentation of that platform and give its link in the `document` source. The largest size that the platform offers is only a ceiling. The project states its platform and its machine sizes in its own `CLAUDE.md` or `AGENTS.md`. When it does not state them, ask the owner, mark the values that depend on the answer `judgement`, and propose the line for that file.
+
+- "No maximum" is permitted only as an explicit decision of the owner.
+- The code refuses a value outside the range, and the message names the range.
+- Tests cover the minimum, the maximum, and the nearest value outside the range on each side in the unit of the setting (for an integer: one below and one above).
+- A text that proposes a larger value has a case for a setting that is at its maximum.
+
+A spec has exactly one section `## Added or changed numbers`; the heading may carry a section number. Its body is the word `none`, or one `###` subsection per number, with the name of the number as the heading. Prose before the first subsection is permitted. `spec-check.py` checks this format:
+
+```
+- Was: <the values before the change> | new
+- Exact answer: <what was examined, and why it does not give the answer>
+- Caused by: <who or what can cause the state that the number stops> | none - <what the choice decides>
+- Controls: <what it protects or controls>
+- Changed by: nobody | administrator | user
+- Value: <value> - <reason> (source: <source>)
+- Default: <value> - <reason> (source: <source>)
+- Minimum: <value> - <what breaks below it> (source: <source>)
+- Maximum: <value> - <what breaks above it> (source: <source>)
+- Shares: <the other settings that use the same resource, and what happens when all are at their maximum> | none
+```
+
+- A constant (`Changed by: nobody`) has the `Value:` line and no `Default:`, `Minimum:` or `Maximum:` line. A setting (`Changed by: administrator` or `user`) has `Default:`, `Minimum:` and `Maximum:` and no `Value:` line. All other lines are present in every subsection, each with text.
+- `Was:` gives the values before the change, for example `Was: default 8, minimum 1, maximum 64`, or the word `new`. A change of one value of a setting gives all three values of the range, each with its reason and its source.
+- The value ends at the first ` - ` (a hyphen with a space on each side). The reason follows it, and `(source: <source>)` ends the line. `<source>` is `measurement`, `judgement` or `document <URL>`, with an `http://` or `https://` URL.
+- `Maximum: none (owner decision)` is the one form with no value, reason and source.
+- A guard names its cause in `Caused by:`. A choice that stops no state (a page size, a default sort order) writes `Caused by: none - <what the choice decides>`. `Exact answer:` names what was examined for a choice too, because another place can own the value.
+
+Examples of a guard, a choice and a named constant:
+
+```
+### max_upload_size
+- Was: new
+- Exact answer: the web framework has no upload limit by default, and the storage service accepts objects up to 5 TB; neither gives a limit for this form
+- Caused by: a user who uploads a file through the form
+- Controls: the size of one uploaded file
+- Changed by: administrator
+- Default: 20 MB - the largest file of the usual use is a 12 MB scan (source: measurement)
+- Minimum: 1 MB - below it a one-page scan is refused (source: judgement)
+- Maximum: 200 MB - above it, max_parallel_uploads at its maximum of 4 needs more than the 1 GB of memory of the upload worker (source: document https://platform.example/machine-sizes)
+- Shares: memory of the upload worker with max_parallel_uploads; both at their maximum, 4 uploads at 200 MB use 800 MB of the 1 GB
+
+### rows_per_page
+- Was: new
+- Exact answer: the table component has no default page size; no other setting of the project holds one
+- Caused by: none - a choice: how many rows a person sees on one page of the list
+- Controls: the number of rows on one page of the list
+- Changed by: user
+- Default: 50 - one page fits a usual screen at the usual row height (source: judgement)
+- Minimum: 10 - below it a person pages too often to scan the list (source: judgement)
+- Maximum: 500 - above it one page takes more than 1 second to render (source: measurement)
+- Shares: none
+
+### MAX_SEND_ATTEMPTS
+- Was: new
+- Exact answer: the mail client has no retry of its own; the queue retries a whole job, not one send
+- Caused by: an outside mail server that refuses or does not answer
+- Controls: how many times one message is sent before the job reports a failure
+- Changed by: nobody
+- Value: 3 - with a backoff of 1, 2 and 4 seconds a temporary refusal clears, and a person gets the failure within 10 seconds (source: judgement)
+- Shares: time of the send worker with the other jobs of the queue; 3 attempts hold the worker for at most 7 seconds per message
+```
+
+Each project keeps its numbers in the register `docs/LIMITS.md`. A change that adds or changes a number updates its entry there, and creates the file when the project has none. The plan task that adds or changes a number lists `docs/LIMITS.md` in its files.
+
+- The first line of the file is: `This register lists the numbers that a change added or changed since <date of the first entry>. An older number appears only after a change touches it.`
+- An entry is a subsection in the format of the spec, with its sources and `judgement` marks, and two more lines at its end, `Review:` in one of its two forms:
+
+```
+- Where: <file:line where the code holds the number>
+- Review: <cycle name> - accepted - <reason in one sentence>
+- Review: <cycle name> - finding fixed | owner decision - <the finding and its outcome in one sentence>
+```
+
+- Entries are in the alphabetical order of their headings. When two numbers in different files have the same name, the heading of each adds its file: `### timeout (server/jobs.py)`.
+- The `Review:` line takes the decision of the spec logic review. For a number that first appears in the code, it takes the decision of the task review, or of the branch review when the task had no task review. The implementer writes `accepted` with the reason when the entry is made, and the fix round of a finding corrects the line.
+- A `Review:` line is complete without other files: it gives the finding and its outcome in words, because the stage folder of a cycle is not in git.
+
+Bad: `max_parallel_builds: int = Field(ge=1, le=2**63 - 1)` (the type limit is the reason; 1000 parallel builds use up the memory of the server)
+Good: `max_parallel_builds: int = Field(default=4, ge=1, le=16)`, with the message `max_parallel_builds must be from 1 to 16, got 1000`, and a spec entry that gives the reason and the source of 4, 1 and 16
+
+Bad:
+```python
+MAX_LOOKAHEAD_MONTHS = 60
+
+next_run = cron.next_run(expression, now)
+if next_run > now + months(MAX_LOOKAHEAD_MONTHS):
+    raise ValueError("the schedule has no run in 60 months")
+```
+(the cron library already raises an error for a date that never occurs; the number refuses `0 0 29 2 *` near a century year that is not a leap year, a correct input)
+Good:
+```python
+try:
+    next_run = cron.next_run(expression, now)
+except cron.NoRunError as error:
+    raise ValueError(f"the schedule never runs: {expression}") from error
+```
+(the library that owns the answer gives it; the change adds no number)
+
 ## Analyzer exceptions
 
 An exception uses the native mechanism of its analyzer, at the line or the item, never for a whole module or file. Each exception names the finding (for an advisory, its id) and a reason.

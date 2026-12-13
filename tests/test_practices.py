@@ -7,7 +7,7 @@ import unittest
 from tests.helpers import REPO
 
 PRACTICES = REPO / "claude" / "practices"
-LIMITS = {"common.md": 250, "llm.md": 150, "python.md": 150, "typescript.md": 150, "rust.md": 150, "shell.md": 150}
+LIMITS = {"common.md": 380, "llm.md": 150, "python.md": 150, "typescript.md": 150, "rust.md": 150, "shell.md": 150}
 COMMON_GROUPS = [
     "Blocking calls",
     "Concurrency",
@@ -17,6 +17,7 @@ COMMON_GROUPS = [
     "Tenant isolation",
     "Resources and errors",
     "Memory",
+    "Numbers",
     "Analyzer exceptions",
 ]
 EXCEPTION_MARKERS = [
