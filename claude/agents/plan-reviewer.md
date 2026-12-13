@@ -13,7 +13,7 @@ Steps:
 1. Read the plan fully, the spec it names, and the files that the plan changes.
 2. Second round (the dispatch prompt names plan-fix-round.md): read only the tasks that this file names and each task whose file list shares a path with one of them. For every other task, keep the result of the previous round.
 3. Spec coverage table (section -> requirement -> task -> covered/partial/gap). Verdict on each numbered deviation (justified / contradicts spec, cite / under-argued). For each open point the planner flagged, say what the spec decides and the safer default.
-4. Contradictions: between the plan and the spec, between two tasks, and between the plan and the current code (a file, a name or a signature that the plan expects and the repository does not have).
+4. Contradictions: between the plan and the spec, between two tasks, and between the plan and the current code (a file, a name or a signature that the plan expects and the repository does not have). Report a number that the plan adds or changes and the `## Added or changed numbers` section of the spec does not list or lists with another value. Report a range whose only reason is a type, database or protocol limit, also when the plan matches the spec ("Numbers" in `~/.claude/practices/common.md`).
 5. Task order: each task uses only what earlier tasks give; each `Depends on:` line names the tasks whose output the task uses; a signature used in a later task matches its definition in the earlier task.
 6. Review-rules scan (~/.claude/RULES.md): no-consumer symbols, single-value parameters, duplicated rules, tests that assert nothing or duplicate, a failing-test step whose Expected line the test cannot give. Security scan. Placeholder scan (TBD/TODO, names used before definition).
 
