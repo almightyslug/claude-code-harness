@@ -1,4 +1,5 @@
 **Checks:** `make test`
+**Pull request title:** `feat: do the work`
 
 ### Task 5: Settings change
 

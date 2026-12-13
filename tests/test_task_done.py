@@ -9,7 +9,7 @@ import time
 import unittest
 from pathlib import Path
 
-from tests.helpers import GIT_ENV, TOOLS, git_repo
+from tests.helpers import GIT_ENV, REPO, TOOLS, git_repo
 
 SCRIPT = TOOLS / "task-done.sh"
 ATTRIBUTION = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
@@ -118,6 +118,19 @@ class TaskDoneTest(unittest.TestCase):
         created = (self.fake / "created_body").read_text()
         self.assertIn("Task result", created)
         self.assertIn(ATTRIBUTION, created)
+
+    def test_title_that_the_commit_hook_refuses_opens_no_pr(self):
+        hook = self.repo / ".githooks" / "commit-msg"
+        hook.parent.mkdir()
+        shutil.copy(REPO / ".githooks" / "commit-msg", hook)
+        (self.fake / "checks").write_text("pass build\n")
+        for title, code in (("The limits Implementation Plan", 2), ("feat: add the limits", 0)):
+            with self.subTest(title=title):
+                cp = self.run_script("--title", title)
+                self.assertEqual(cp.returncode, code, cp.stdout + cp.stderr)
+                self.assertEqual("pr create" in self.calls(), code == 0)
+                if code:
+                    self.assertIn(f'task-done: .githooks/commit-msg refuses the pull request title "{title}"', cp.stderr)
 
     def test_checks_pass_exit_0(self):
         self.set_pr()

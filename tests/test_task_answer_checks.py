@@ -297,7 +297,7 @@ class AnswerChecksTest(unittest.TestCase):
                 cp = self.run_ok(d, *checks)
                 body = d.workspace / "task-1-body.md"
                 argv = (self.tmp(d) / "done-argv").read_text().splitlines()
-                self.assertEqual(argv, ["--body-file", str(body), "--title", "D Implementation Plan"])
+                self.assertEqual(argv, ["--body-file", str(body), "--title", "feat: write a and b"])
                 text = body.read_text()
                 for part in ("Task 1: Write a", "done", "approve"):
                     self.assertIn(part, text)
@@ -385,6 +385,25 @@ class AnswerChecksTest(unittest.TestCase):
         for plan, expected in rows:
             with self.subTest(plan=plan):
                 self.assertEqual(task_driver.local_checks(plan), expected)
+
+    def test_pull_request_title_reads_only_the_plan_head(self):
+        rows = [
+            ("# P\n\n**Pull request title:** `fix(a): b`\n\n### Task 1: A\n", "fix(a): b"),
+            ("# P\n\nPull request title: fix: b\n", "fix: b"),
+            ("# P\n\n### Task 1: A\n\nPull request title: fix: late\n", None),
+            ("# P\n\n```\nPull request title: fix: fenced\n```\n", None),
+        ]
+        for plan, expected in rows:
+            with self.subTest(plan=plan):
+                self.assertEqual(task_driver.pull_request_title(plan), expected)
+
+    def test_last_task_without_a_title_line_names_the_missing_line(self):
+        d = self.make(ONE_TASK_PLAN.replace("**Pull request title:** `feat: write a and b`\n", ""))
+        self.checks_at(d)
+        cp = run_driver(d, "checks", "--plan", PLAN_REL)
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("Pull request title:", cp.stderr)
+        self.assertFalse((self.tmp(d) / "done-argv").exists())
 
     def test_checks_caller_command(self):
         checks = ("checks", "--plan", PLAN_REL, "--")

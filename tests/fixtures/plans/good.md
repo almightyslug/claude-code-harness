@@ -1,6 +1,7 @@
 # Plan
 
 **Checks:** `make test`
+**Pull request title:** `feat: do the work`
 
 ## Pre-flight probes
 

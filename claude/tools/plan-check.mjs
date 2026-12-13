@@ -112,15 +112,28 @@ function describeTask(task) {
 	return { model, review, depends, files, tests, modified, analyzers, noTest, failingTest };
 }
 
-/** Returns the command of the Checks: line in the plan head, without backticks, or null. */
-function checksCommand(text) {
+const CHECKS_LINE = /^\**Checks:\**[ \t]*`?([^`\s*].*)$/;
+const TITLE_LINE = /^\**Pull request title:\**[ \t]*`?([^`\s*].*)$/;
+const COMMIT_SUBJECT =
+	/^(?:feat|fix|docs|refactor|test|perf|build|ci|chore|style|revert)(?:\([^()]+\))?!?: \S/;
+
+/** Returns the value of a line in the plan head, without backticks, or null. */
+function headValue(text, pattern) {
 	for (const { line, fenced } of fencedLines(text.split("\n"))) {
 		if (fenced) continue;
 		if (/^#+[ \t]+Task[ \t]+[0-9]+/.test(line)) return null;
-		const match = line.match(/^\**Checks:\**[ \t]*`?([^`\s*].*)$/);
+		const match = line.match(pattern);
 		if (match) return match[1].split("`")[0].trim();
 	}
 	return null;
+}
+
+function titleDefects(title) {
+	if (title === null) return ["Plan head: no Pull request title: line"];
+	if (COMMIT_SUBJECT.test(title)) return [];
+	return [
+		`Plan head: the Pull request title: "${title}" does not start with a Conventional Commits type, for example "feat(server): show the build times"`,
+	];
 }
 
 /** Parses a Depends on value: [] for none, the task numbers of a list of distinct numbers, else null. */
@@ -257,9 +270,10 @@ function installDefects(label, lines) {
 function checkPlan(text, planPath) {
 	const allowed = allowedModelWords();
 	const defects = [];
-	const checks = checksCommand(text);
+	const checks = headValue(text, CHECKS_LINE);
 	if (checks === null)
 		defects.push("Plan head: no Checks: line with the local test command of the repo");
+	defects.push(...titleDefects(headValue(text, TITLE_LINE)));
 	defects.push(...installDefects("Plan head", planHead(text)));
 	const reasons = [];
 	const tasks = parseTasks(text);

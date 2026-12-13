@@ -49,6 +49,7 @@ MODEL_LINE = re.compile(r"^\**Model:\**\s*(.*)$")
 REVIEW_LINE = re.compile(r"^\**Review:\**\s*(.*)$")
 FAILING_TEST = re.compile(r"Write the failing tests?", re.IGNORECASE)
 CHECKS_LINE = re.compile(r"^\**Checks:\**\s*`?(.*?)`?\s*$")
+TITLE_LINE = re.compile(r"^\**Pull request title:\**\s*`?(.*?)`?\s*$")
 FIRST_WORD = re.compile(r"^\s*([A-Za-z0-9-]+)")
 TASK_HEADING = re.compile(r"^### Task (\d+)\b")
 ANY_TASK_HEADING = re.compile(r"^#+[ \t]+Task[ \t]+[0-9]+")
@@ -736,8 +737,8 @@ def needs_review(block: str, check_output: str) -> bool:
     return not skips_review_by_plan(block) or any(line.startswith("defect:") for line in check_output.splitlines())
 
 
-def local_checks(plan_text: str) -> str | None:
-    """Return the command of the Checks: line of the plan head, else None."""
+def head_value(plan_text: str, pattern: re.Pattern[str]) -> str | None:
+    """Return the value of the first line of the plan head that matches pattern, else None."""
     in_fence = False
     for line in plan_lines(plan_text):
         if line.startswith("```"):
@@ -746,17 +747,20 @@ def local_checks(plan_text: str) -> str | None:
             continue
         if ANY_TASK_HEADING.match(line):
             return None
-        match = CHECKS_LINE.match(line)
+        match = pattern.match(line)
         if match and match.group(1):
             return match.group(1)
     return None
 
 
-def plan_title(ctx: Context, plan_text: str) -> str:
-    for line in plan_lines(plan_text):
-        if line.startswith("# "):
-            return line[2:].strip()
-    return ctx.plan.stem
+def local_checks(plan_text: str) -> str | None:
+    """Return the command of the Checks: line of the plan head, else None."""
+    return head_value(plan_text, CHECKS_LINE)
+
+
+def pull_request_title(plan_text: str) -> str | None:
+    """Return the title of the Pull request title: line of the plan head, else None."""
+    return head_value(plan_text, TITLE_LINE)
 
 
 def report_value(path: Path, key: str, allowed: tuple[str, ...]) -> str:
@@ -796,9 +800,12 @@ def run_checks(ctx: Context, task: dict, number: int, plan_text: str,
         script = Path.home() / ".claude" / "tools" / "task-done.sh"
         if not script.is_file():
             raise Refusal(f"{script} does not exist")
+        title = pull_request_title(plan_text)
+        if title is None:
+            raise Refusal(f"{ctx.plan}: the plan head has no Pull request title: line; add it")
         where = "task-done.sh"
         run = ["bash", str(script), "--body-file", str(write_body(ctx, task, number, plan_text)),
-               "--title", plan_title(ctx, plan_text)]
+               "--title", title]
         if local:
             proc = run_tool(["bash", "-c", local], ctx.cwd)
             if proc.returncode != 0:
