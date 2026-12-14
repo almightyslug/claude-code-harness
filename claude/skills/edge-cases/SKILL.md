@@ -20,20 +20,20 @@ language, translated as close to the text as the language permits.
    from the content of the project, in the format of `profile-format.md`
    (this directory). The draft has a `verified_at` line with any 7 hexadecimal
    characters, because `stamp` replaces the value of that line and exits 1
-   without it. Run
+   without it. When the project has no `project-profile.schema.json`, run
    `python3 ~/.claude/tools/edge-questions.py schema <repo>`: it writes the
-   schema copy next to the profile. Then run
+   harness schema as the first schema of the project. Then run
    `python3 ~/.claude/tools/edge-questions.py validate <repo>/project-profile.yaml`.
    Exit 0 means the draft passes. Exit 1 prints one defect line for each
    defect: fix the draft and run `validate` again until it exits 0. Go to the
    profile confirmation, then run `stamp`. A new profile and a rewritten profile have
    the first line `# yaml-language-server: $schema=project-profile.schema.json`
-   and a schema copy next to them.
+   and the project schema next to them.
 2. A profile exists: run `python3 ~/.claude/tools/edge-questions.py stale <repo>`.
    Exit 0 is fresh. Exit 1 is stale and the script prints the changed paths.
    When the script says that the profile is in format 1, write the profile
    again in format 2 (`profile-format.md`) from the code and from the old
-   file, run `schema <repo>`, then run
+   file, then run
    `python3 ~/.claude/tools/edge-questions.py validate <repo>/project-profile.yaml`.
    Exit 0 means the draft passes. Exit 1 prints one defect line for each
    defect: fix the draft and run `validate` again until it exits 0. Do the
@@ -45,6 +45,8 @@ language, translated as close to the text as the language permits.
    class, components (programs, datastores and external services) and flows
    (who calls whom and what is written on the way). Below is one line per
    component.»
+   When the project schema still describes format 1, tell the owner; the
+   owner replaces the schema.
 3. Stale: read the changed files.
    - The profile needs a change: update the profile, do the profile
      confirmation, then run `python3 ~/.claude/tools/edge-questions.py stamp <repo>`.
@@ -54,7 +56,16 @@ language, translated as close to the text as the language permits.
      changed: tests/test_report.py, docs/usage.md, claude/tools/report.py,
      README.md. None of them adds or changes a zone, a group of people, data,
      a component or a flow.» The line names up to ten paths, then the rest as a count.
-4. Living documents: run `python3 ~/.claude/tools/doc-fresh.py stale <repo>`.
+4. The schema belongs to the project: `project-profile.schema.json` next to
+   the profile, committed by the owner. It can differ from the harness
+   schema. `schema <repo>` never changes an existing file. Never edit the
+   project schema to make the profile pass: when a defect line needs a
+   schema change, show the line to the owner and wait until the owner
+   changes and commits the schema. A line that starts with `note:` names a
+   field that the edge-case questions need and the profile does not have,
+   and what is not asked because of it; the profile is valid. Show each note
+   to the owner in the project check.
+5. Living documents: run `python3 ~/.claude/tools/doc-fresh.py stale <repo>`.
    Exit 0 is fresh. Exit 1 prints each stale document with the changed paths
    of its folders, or a defect of its first line. For each stale document,
    read the changed files and the document, update the parts that no longer
@@ -131,8 +142,9 @@ Build the batch from `<date>-<topic>-questions.json`, with its texts
 (`question`, `default`, `topic`, `reason`) in the owner's language, in this
 order:
 
-1. Project check: the freshness line, when the profile needed no change, and
-   the skipped topics, one line each with its reason.
+1. Project check: the freshness line, when the profile needed no change, the
+   skipped topics, one line each with its reason, and each line of `gaps`,
+   in plain words.
 2. Count: right after `select`, one sentence before the first call: «First I ask
    N important questions in forms with answer options, then I show the list
    of the other cases with default answers; you can accept it as a whole or

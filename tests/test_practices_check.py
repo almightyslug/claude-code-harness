@@ -299,7 +299,7 @@ class PracticesCheckTest(unittest.TestCase):
         spec.loader.exec_module(profile_check)
         profile, errors = profile_check.load_profile(REPO / "project-profile.yaml")
         self.assertEqual(errors, [])
-        schema = json.loads((REPO / "claude/skills/edge-cases/project-profile.schema.json").read_text())
+        schema = json.loads((REPO / "project-profile.schema.json").read_text())
         self.assertEqual(profile_check.check_profile(profile, schema), [])
         self.assertIn("practices-check", profile["components"])
         self.assertIn("run-practices-check", profile["flows"])

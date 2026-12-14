@@ -358,17 +358,17 @@ class SelectCliTest(unittest.TestCase):
             self.assertEqual(item["reason"], "the design has no flow")
 
     def test_design_file_lines(self):
-        no_transactional = (", transactional: true", "")
+        wrong_zone = ("db: {kind: datastore, zone: cloud", "db: {kind: datastore, zone: moon")
         list_flows = ("flows: {}", "flows: []")
         rows = [
             ("unknown top key", None, "inputs: {}\n", "design: unknown key inputs"),
             ("block is a list", None, "flows: []\n", "design: flows must be a mapping"),
             ("key two times", None, "flows:\n  a: {from: clients, to: bot}\n  a: {from: clients, to: bot}\n",
              f"{self.design}: key a occurs two times"),
-            ("design object breaks a rule", None, "flows:\n  booking: {from: clients, to: bot}\n",
-             "design: flows[booking]: missing key auth (the flow is open to the internet)"),
-            ("profile object breaks a rule", no_transactional, READ_DESIGN_YAML,
-             "components[db]: missing key transactional"),
+            ("design object breaks a rule", None, "flows:\n  booking: {from: clients, to: ghost}\n",
+             "design: flows[booking]: to ghost is not defined"),
+            ("profile object breaks a rule", wrong_zone, READ_DESIGN_YAML,
+             "components[db]: zone moon is not defined"),
             ("profile block is a list", list_flows, READ_DESIGN_YAML, "profile: flows must be a mapping"),
             ("design object not a mapping", None, "flows: {booking: 5}\n",
              "design: flows: booking must be a mapping"),

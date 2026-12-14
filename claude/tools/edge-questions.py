@@ -16,7 +16,7 @@ from typing import Callable, NamedTuple
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 import profile_check
-from profile_check import BLOCKS, access_of, open_to_internet
+from profile_check import BLOCKS, HARNESS_SCHEMA, access_of, open_to_internet, tool_view
 
 _MISSING_LIBRARY = profile_check.missing_library()
 if _MISSING_LIBRARY:
@@ -26,7 +26,6 @@ if _MISSING_LIBRARY:
 import yaml
 
 _HASH = re.compile(r"[0-9a-fA-F]{7,40}")
-SOURCE_SCHEMA = Path(__file__).resolve().parent.parent / "skills" / "edge-cases" / "project-profile.schema.json"
 
 
 def _resolve(spec: dict, schema: dict) -> dict:
@@ -97,30 +96,43 @@ def write_whole(path: Path, data: bytes) -> None:
         raise
 
 
-def _copy_defect(folder: Path) -> list[str]:
+def project_schema(folder: Path) -> tuple[dict, list[str]]:
+    """Read the schema of the project next to its profile; return it and its defect lines."""
+    path = Path(folder) / SCHEMA_COPY_NAME
+    if not path.exists():
+        return {}, [f"{SCHEMA_COPY_NAME} is missing; to start from the harness schema, run: {SCHEMA_COMMAND} {folder}"]
+    return profile_check.load_schema(path)
+
+
+def write_new(path: Path, data: bytes) -> bool:
+    """Create path with data and the mode 0o644; return False and write nothing when path exists."""
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
-        same = (folder / SCHEMA_COPY_NAME).read_bytes() == SOURCE_SCHEMA.read_bytes()
-    except FileNotFoundError:
-        return [f"{SCHEMA_COPY_NAME} is missing; run: {SCHEMA_COMMAND} {folder}"]
-    if same:
-        return []
-    return [f"{SCHEMA_COPY_NAME} differs from the harness schema; run: {SCHEMA_COMMAND} {folder}"]
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+        os.chmod(temporary, 0o644)
+        os.link(temporary, path)
+    except FileExistsError:
+        return False
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+    return True
 
 
-def read_profile(profile_path: Path) -> tuple[dict, list[str]]:
-    """Read a profile; the first failing check of the read, the old format and the schema copy gives the lines."""
+def read_profile(profile_path: Path) -> tuple[dict, dict, list[str]]:
+    """Read a profile and the schema of its project; return both and the defect lines of the read."""
     profile, defects = profile_check.load_profile(profile_path)
-    if not defects and profile_check.is_old_format(profile):
+    if defects:
+        return profile, {}, defects
+    schema, defects = project_schema(Path(profile_path).parent)
+    if defects and profile_check.is_old_format(profile):
         defects = [profile_check.OLD_FORMAT_LINE]
-    if not defects:
-        defects = _copy_defect(Path(profile_path).parent)
-    return profile, defects
+    return profile, schema, defects
 
 
 def _checked_profile(profile_path: Path) -> tuple[dict, list[str]]:
-    profile, defects = read_profile(profile_path)
+    profile, schema, defects = read_profile(profile_path)
     if not defects:
-        schema = json.loads(SOURCE_SCHEMA.read_text(encoding="utf-8"))
         defects = profile_check.check_profile(profile, schema)
     return profile, defects
 
@@ -138,6 +150,9 @@ def _git_output(repo: Path, *args: str) -> str:
 
 def changed_since(repo: Path, verified_at: str) -> list[str]:
     """List paths changed in verified_at..HEAD except the profile and its schema copy; every tracked path for an unknown commit."""
+    if verified_at is None:
+        raise ValueError(f"verified_at: missing; the freshness of the profile is not checked; "
+                         f"run: python3 ~/.claude/tools/edge-questions.py stamp {repo}")
     if not isinstance(verified_at, str) or not _HASH.fullmatch(verified_at):
         raise ValueError("verified_at: must be 7 to 40 hexadecimal characters")
     known = _git(repo, "cat-file", "-e", f"{verified_at}^{{commit}}").returncode == 0
@@ -191,8 +206,8 @@ def merge_design(profile: dict, design: dict) -> dict:
     """Return the profile with each design object put in by name; a profile block that is not a mapping stays."""
     merged = dict(profile)
     for block in BLOCKS:
-        if isinstance(profile.get(block), dict) and design.get(block):
-            merged[block] = {**profile[block], **design[block]}
+        if isinstance(profile.get(block, {}), dict) and design.get(block):
+            merged[block] = {**profile.get(block, {}), **design[block]}
     return merged
 
 
@@ -231,7 +246,7 @@ def _writes(flow: dict) -> list[str]:
 
 
 def _carries_leak(profile: dict, flow: dict) -> bool:
-    return any(profile["data"][name]["class"] in LEAK_CLASSES for name in flow.get("carries", []))
+    return any(profile["data"].get(name, {}).get("class") in LEAK_CLASSES for name in flow.get("carries", []))
 
 
 def _with_people(profile: dict, flow: dict) -> bool:
@@ -240,7 +255,7 @@ def _with_people(profile: dict, flow: dict) -> bool:
 
 def _keeps(case: _Case, data_class: str) -> bool:
     kept = case.profile["components"][case.item].get("keeps", [])
-    return any(case.profile["data"][name]["class"] == data_class for name in kept)
+    return any(case.profile["data"].get(name, {}).get("class") == data_class for name in kept)
 
 
 def _shared_datastore(case: _Case) -> bool:
@@ -259,7 +274,7 @@ PREDICATES: dict[str, Callable[[_Case], bool]] = {
     "to_llm": lambda c: _kind(c.profile, c.flow["to"]) == "llm",
     "feeder_writes": lambda c: any("writes" in other for other in c.profile["flows"].values()
                                    if other["to"] == c.flow["from"]),
-    "not_transactional": lambda c: any(not c.profile["components"][name]["transactional"]
+    "not_transactional": lambda c: any(c.profile["components"].get(name, {}).get("transactional") is False
                                        for name in _writes(c.flow)),
     "multi_write": lambda c: len(_writes(c.flow)) >= 2,
     "write_and_external": lambda c: "writes" in c.flow and _kind(c.profile, c.flow["to"]) in EXTERNAL_KINDS,
@@ -291,7 +306,7 @@ def load_catalog(path: Path = CATALOG_PATH) -> dict:
 
 
 def _touched(touch: str, item: str, merged: dict, design: dict) -> bool:
-    design_flows = design.get("flows", {}).values()
+    design_flows = [merged["flows"][name] for name in design.get("flows", {}) if name in merged["flows"]]
     if touch == "people":
         return any(_with_people(merged, flow) for flow in design_flows)
     if item in design.get("components", {}):
@@ -306,7 +321,8 @@ def _cases(entry, merged, design, profile_new):
     eid, scope = entry["id"], entry["scope"]
     if scope == FLOW_SCOPE:
         for name in design.get("flows", {}):
-            yield _Case(merged, name, merged["flows"][name], ""), f"{eid}:{name}"
+            if name in merged["flows"]:
+                yield _Case(merged, name, merged["flows"][name], ""), f"{eid}:{name}"
         return
     if scope == "project":
         if profile_new or _touched(entry["touch"], "", merged, design):
@@ -314,7 +330,7 @@ def _cases(entry, merged, design, profile_new):
         return
     kinds = ("datastore",) if scope == "project-per-datastore" else EXTERNAL_KINDS
     for name, component in merged["components"].items():
-        if component["kind"] in kinds and (profile_new or _touched(entry["touch"], name, merged, design)):
+        if component.get("kind") in kinds and (profile_new or _touched(entry["touch"], name, merged, design)):
             yield _Case(merged, "", {}, name), f"{eid}:{name}"
 
 
@@ -340,8 +356,8 @@ def _question(entry, case, ident):
 
 
 def select_questions(profile: dict, design: dict, catalog: dict, profile_new: bool) -> dict:
-    """Apply every catalog entry to the design flows and the merged profile; return questions and skipped topics."""
-    merged = merge_design(profile, design)
+    """Apply every catalog entry to the design flows and the merged profile; return questions, skipped topics and gaps."""
+    merged, gaps = tool_view(merge_design(profile, design))
     questions = []
     for entry in catalog["entries"]:
         for case, ident in _cases(entry, merged, design, profile_new):
@@ -359,18 +375,17 @@ def select_questions(profile: dict, design: dict, catalog: dict, profile_new: bo
             continue
         reason = NO_DESIGN_FLOW if design_empty else entry["off_reason"]
         skipped.append({"topic": topic, "reason": reason})
-    return {"questions": questions, "skipped": skipped}
+    return {"questions": questions, "skipped": skipped, "gaps": gaps}
 
 
 def _checked_design(profile_path: Path, design_path: Path) -> tuple[dict, dict, list[str]]:
-    profile, defects = read_profile(profile_path)
+    profile, schema, defects = read_profile(profile_path)
     if defects:
         return profile, {}, defects
     design, defects = profile_check.load_profile(design_path)
     defects = defects or check_design(design)
     if defects:
         return profile, design, defects
-    schema = json.loads(SOURCE_SCHEMA.read_text(encoding="utf-8"))
     merged = merge_design(profile, design)
     return profile, design, mark_design(profile_check.check_profile(merged, schema), design)
 
@@ -384,7 +399,7 @@ def _select_cli(args: list[str]) -> int:
     profile, design, defects = _checked_design(opts.repo / PROFILE_NAME, opts.inputs)
     if not defects:
         try:
-            changed = changed_since(opts.repo, profile["verified_at"])
+            changed = changed_since(opts.repo, profile.get("verified_at"))
             catalog = load_catalog()
         except ValueError as err:
             defects = [str(err)]
@@ -396,6 +411,8 @@ def _select_cli(args: list[str]) -> int:
     if defects:
         return 1
     result = select_questions(profile, design, catalog, profile_is_new(opts.repo))
+    for line in result["gaps"]:
+        print(f"note: {line}")
     write_whole(opts.out, (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     return 0
 
@@ -404,8 +421,9 @@ def main(argv: list[str]) -> int:
     if len(argv) >= 2 and argv[1] == "select":
         return _select_cli(argv[2:])
     if len(argv) == 3 and argv[1] == "validate":
-        _, defects = _checked_profile(Path(argv[2]))
-        for line in defects:
+        profile, defects = _checked_profile(Path(argv[2]))
+        notes = [] if defects else [f"note: {line}" for line in tool_view(profile)[1]]
+        for line in defects + notes:
             print(line)
         return 1 if defects else 0
     if len(argv) == 3 and argv[1] == "stale":
@@ -416,7 +434,7 @@ def main(argv: list[str]) -> int:
                 print(line)
             return 1
         try:
-            changed = changed_since(repo, profile["verified_at"])
+            changed = changed_since(repo, profile.get("verified_at"))
         except ValueError as err:
             print(err)
             return 1
@@ -431,10 +449,12 @@ def main(argv: list[str]) -> int:
             return 1
         return 0
     if len(argv) == 3 and argv[1] == "schema":
-        write_whole(Path(argv[2]) / SCHEMA_COPY_NAME, SOURCE_SCHEMA.read_bytes())
+        target = Path(argv[2]) / SCHEMA_COPY_NAME
+        if not write_new(target, HARNESS_SCHEMA.read_bytes()):
+            print(f"{target} exists; it belongs to the project and stays unchanged")
         return 0
     if len(argv) == 2 and argv[1] == "reference":
-        sys.stdout.write(reference_page(json.loads(SOURCE_SCHEMA.read_text(encoding="utf-8"))))
+        sys.stdout.write(reference_page(json.loads(HARNESS_SCHEMA.read_text(encoding="utf-8"))))
         return 0
     print("usage: edge-questions.py validate <profile.yaml> | stale <repo> | stamp <repo> | schema <repo> | reference"
           " | select <repo> --inputs <inputs.yaml> --out <questions.json>",
