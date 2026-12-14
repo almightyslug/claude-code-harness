@@ -1,4 +1,4 @@
-"""edge-questions.py: the schema copy next to the profile and the whole-file writes."""
+"""edge-questions.py: the project schema next to the profile and the whole-file writes."""
 from __future__ import annotations
 
 import shutil
@@ -17,9 +17,7 @@ from tests.test_edge_profile import OLD_FORMAT_LINE, load_tool
 TOOL = TOOLS / "edge-questions.py"
 SOURCE = REPO / "claude" / "skills" / "edge-cases" / "project-profile.schema.json"
 COPY_NAME = "project-profile.schema.json"
-MISSING_LINE = (f"{COPY_NAME} is missing; run: "
-                "python3 ~/.claude/tools/edge-questions.py schema {repo}")
-DIFFERS_LINE = (f"{COPY_NAME} differs from the harness schema; run: "
+MISSING_LINE = (f"{COPY_NAME} is missing; to start from the harness schema, run: "
                 "python3 ~/.claude/tools/edge-questions.py schema {repo}")
 DESIGN = "flows: {}\n"
 
@@ -28,7 +26,9 @@ def run_tool(*args):
     return subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, text=True)
 
 
-class CopyTest(unittest.TestCase):
+class RepoCase(unittest.TestCase):
+    """A git repository with a profile path, a schema path and a design file."""
+
     def setUp(self):
         self.repo = Path(tempfile.mkdtemp())
         self.work = Path(tempfile.mkdtemp())
@@ -41,6 +41,15 @@ class CopyTest(unittest.TestCase):
         self.inputs.write_text(DESIGN)
         self.out = self.work / "questions.json"
 
+    def commands(self):
+        return {
+            "validate": ("validate", str(self.profile)),
+            "stale": ("stale", str(self.repo)),
+            "select": ("select", str(self.repo), "--inputs", str(self.inputs), "--out", str(self.out)),
+        }
+
+
+class CopyTest(RepoCase):
     def stamped_repo(self):
         commit_file(self.repo, "project-profile.yaml", PROFILE_TEXT)
         write_schema_copy(self.repo)
@@ -48,13 +57,6 @@ class CopyTest(unittest.TestCase):
         git(self.repo, "commit", "-q", "-m", "copy")
         self.assertEqual(run_tool("stamp", str(self.repo)).returncode, 0)
         git(self.repo, "commit", "-q", "-am", "stamp")
-
-    def commands(self):
-        return {
-            "validate": ("validate", str(self.profile)),
-            "stale": ("stale", str(self.repo)),
-            "select": ("select", str(self.repo), "--inputs", str(self.inputs), "--out", str(self.out)),
-        }
 
     def test_schema_command_writes_the_source_bytes(self):
         cp = run_tool("schema", str(self.repo))
@@ -72,8 +74,7 @@ class CopyTest(unittest.TestCase):
             with self.subTest(name, copy="differs"):
                 self.copy.write_bytes(SOURCE.read_bytes() + b" ")
                 cp = run_tool(*args)
-                self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
-                self.assertEqual(cp.stdout.splitlines(), [DIFFERS_LINE.format(repo=self.repo)])
+                self.assertEqual((cp.returncode, cp.stdout), (0, ""), cp.stderr)
 
     def test_old_format_wins_over_the_copy(self):
         commit_file(self.repo, "project-profile.yaml", "schema: 1\nlanguages: [en]\n")
@@ -139,7 +140,6 @@ class CopyTest(unittest.TestCase):
         self.out.write_bytes(b"earlier")
         cases = {
             "stamp": (["x", "stamp", str(self.repo)], self.profile),
-            "schema": (["x", "schema", str(self.repo)], self.copy),
             "select": (["x", *self.commands()["select"]], self.out),
         }
         for name, (argv, target) in cases.items():
