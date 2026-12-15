@@ -6,7 +6,7 @@ Keep the folder in a private repository of your own.
 
 ## Folders
 
-- `claude/`: laid over `claude/` of the repository into `~/.claude`. `settings.json` is merged with the harness `settings.json`. Every other file is copied to the same path.
+- `claude/`: laid over `claude/` of the repository into `~/.claude`. `settings.json` is merged with the harness `settings.json`. Every other file is copied to the same path. `practices-exceptions.json` names the analyzers that `practices-check.py` does not ask of a repository, each with a reason.
 - `root/`: `managed-settings.json`, `managed-settings.d/*.json` and `colima-mounts.yaml`. `sudo ./install-root.sh` installs them.
 - `launchd/`: `*.plist` files. `install.sh` copies them to `~/Library/LaunchAgents/`.
 
