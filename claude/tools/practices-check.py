@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Print the analyzers that a repository lacks, in its configuration or in its check command.
 
+practices-exceptions.json in the folder above this script excepts items of a repository, each with a
+reason: {"owner/name": {"copy-check": "the reason"}}. Each exception that applies is named on stderr.
+
 Exit 0: no item is missing. Exit 1: one line per missing item on stdout. Exit 2: an error line on stdout.
 """
 from __future__ import annotations
@@ -469,6 +472,8 @@ PACKAGE_JSON_ITEMS = ("typescript-audit-ci", "typescript-audit-ci-config")
 COPY_CHECK_NAME = "copy_check.py"
 LIST_NAME = "known-copies.json"
 HARNESS_MARKER = "claude/tools/practices-check.py"
+COPY_CHECK_ITEM = "copy-check"
+EXCEPTIONS_PATH = Path(__file__).resolve().parents[1] / "practices-exceptions.json"
 
 
 def tracked_files(repo: Path) -> set[str]:
@@ -521,8 +526,44 @@ def copy_check_lines(repo: Repo, text: str, called: str, has_code: bool) -> list
     return lines
 
 
+def load_exceptions(path: Path) -> dict[str, dict[str, str]]:
+    """Return the reason of each excepted item by repository; refuse an unknown item and an empty reason."""
+    if not path.exists():
+        return {}
+    data = parse_jsonc(path.name, path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not all(isinstance(items, dict) for items in data.values()):
+        raise _fail(path.name, "the file must map each repository, as owner/name, to its items with a reason")
+    for repository, items in data.items():
+        for item, reason in items.items():
+            if item not in (*ITEM_ORDER, COPY_CHECK_ITEM):
+                raise _fail(path.name, f"{repository}: unknown item {item}")
+            if not isinstance(reason, str) or not reason.strip():
+                raise _fail(path.name, f"{repository}: {item} has no reason")
+    return data
+
+
+def repository_name(repo: Path) -> str | None:
+    """Return owner/name from the address of the remote origin, or None when there is no origin."""
+    done = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "origin"],
+                          capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        return None
+    address = done.stdout.strip().rstrip("/").removesuffix(".git")
+    return "/".join(re.split(r"[/:]", address)[-2:])
+
+
+def without_exceptions(lines: list[str], exceptions: dict[str, str], notes: TextIO) -> list[str]:
+    """Return the lines of the items with no exception; write each exception that applies to notes."""
+    items = [line.split()[1] for line in lines]
+    for item in dict.fromkeys(items):
+        if item in exceptions:
+            notes.write(f"practices-check: exception for {item}: {exceptions[item]}\n")
+    return [line for line, item in zip(lines, items, strict=True) if item not in exceptions]
+
+
 def missing_lines(repo_path: Path, checks: str, notes: TextIO) -> list[str]:
-    """Return one line per missing item."""
+    """Return one line per missing item that has no exception."""
+    exceptions = load_exceptions(EXCEPTIONS_PATH)
     tracked = tracked_files(repo_path)
     languages = {language_of(repo_path / name) for name in tracked if posixpath.basename(name) != COPY_CHECK_NAME}
     repo = Repo(repo_path, tracked, notes)
@@ -546,7 +587,7 @@ def missing_lines(repo_path: Path, checks: str, notes: TextIO) -> list[str]:
             if advice:
                 lines.append(f"missing {item_id} (configuration): {language}: {advice}")
     lines += copy_check_lines(repo, text, called, any(language in languages for language in LANGUAGES))
-    return lines
+    return without_exceptions(lines, exceptions.get(repository_name(repo_path) or "", {}), notes)
 
 
 def main(argv: list[str]) -> int:

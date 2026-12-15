@@ -433,5 +433,72 @@ class PracticesCheckTest(unittest.TestCase):
         self.assertIn(COMMAND_MISSING, cp.stdout.splitlines())
 
 
+    def run_with_exceptions(self, text: str, origin: str | None = "https://github.com/example-org/app.git",
+                            files: dict[str, str | bytes] | None = None) -> subprocess.CompletedProcess:
+        """Run an installed copy of the tool whose folder holds the exceptions file."""
+        home = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        (home / "tools").mkdir()
+        for name in ("practices-check.py", "_languages.py", "copy_check.py"):
+            shutil.copy(TOOLS / name, home / "tools" / name)
+        (home / "practices-exceptions.json").write_text(text)
+        repo = self.repo({"a.py": "x = 1\n", **FULL_PYTHON, **(files or {})}, copy_check=False)
+        if origin:
+            subprocess.run(["git", "remote", "add", "origin", origin], cwd=repo, env={**os.environ, **GIT_ENV}, check=True)
+        return subprocess.run(
+            [sys.executable, str(home / "tools" / "practices-check.py"), str(repo), "--checks", FULL_PYTHON_CHECKS],
+            capture_output=True, text=True, env={**os.environ, **GIT_ENV}, timeout=60,
+        )
+
+    def test_exception_removes_the_item_and_prints_its_reason(self):
+        text = json.dumps({"example-org/app": {"copy-check": "CI runs it"}})
+        for origin in ("https://github.com/example-org/app.git", "https://github.com/example-org/app",
+                       "git@github.com:example-org/app.git", "ssh://git@github.com/example-org/app.git/"):
+            with self.subTest(origin=origin):
+                cp = self.run_with_exceptions(text, origin)
+                self.assertEqual((cp.returncode, cp.stdout), (0, ""), cp.stderr)
+                self.assertEqual(cp.stderr, "practices-check: exception for copy-check: CI runs it\n")
+
+    def test_exception_of_another_repository_or_item_changes_nothing(self):
+        rows = [
+            ({"example-org/other": {"copy-check": "CI runs it"}}, "https://github.com/example-org/app.git"),
+            ({"example-org/app": {"copy-check": "CI runs it"}}, "https://github.com/fork-org/app.git"),
+            ({"example-org/app": {"copy-check": "CI runs it"}}, None),
+            ({"example-org/app": {"python-mypy": "another type checker"}}, "https://github.com/example-org/app.git"),
+        ]
+        for data, origin in rows:
+            with self.subTest(data=data, origin=origin):
+                cp = self.run_with_exceptions(json.dumps(data), origin)
+                self.assertEqual((cp.returncode, cp.stdout.splitlines()), (1, [COMMAND_MISSING, LIST_MISSING]))
+                self.assertEqual(cp.stderr, "")
+
+    def test_exception_keeps_the_other_missing_items(self):
+        text = json.dumps({"example-org/app": {"copy-check": "CI runs it"}})
+        cp = self.run_with_exceptions(text, files={"a.sh": "echo\n"})
+        self.assertEqual((cp.returncode, cp.stdout.splitlines()),
+                         (1, [command_line("shell-shellcheck", "shell", "shellcheck")]), cp.stderr)
+
+    def test_bad_exceptions_file_exit_2(self):
+        name = "practices-check: practices-exceptions.json: "
+        shape = name + "the file must map each repository, as owner/name, to its items with a reason"
+        rows = [
+            ("{", name + "not valid JSON at line 1"),
+            ("[]", shape),
+            ('{"example-org/app": ["copy-check"]}', shape),
+            ('{"example-org/app": {"copy-chek": "CI runs it"}}', name + "example-org/app: unknown item copy-chek"),
+            ('{"example-org/app": {"copy-check": " "}}', name + "example-org/app: copy-check has no reason"),
+            ('{"example-org/app": {"copy-check": true}}', name + "example-org/app: copy-check has no reason"),
+            ('{"example-org/other": {"copy-check": ""}}', name + "example-org/other: copy-check has no reason"),
+        ]
+        for text, expected in rows:
+            with self.subTest(text):
+                cp = self.run_with_exceptions(text)
+                self.assertEqual((cp.returncode, cp.stdout.splitlines(), cp.stderr), (2, [expected], ""))
+
+    def test_exceptions_example_is_valid(self):
+        cp = self.run_with_exceptions((REPO / "personal/claude/practices-exceptions.json.example").read_text())
+        self.assertEqual(cp.returncode, 1, cp.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

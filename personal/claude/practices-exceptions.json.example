@@ -1,0 +1,5 @@
+{
+  "example-org/example-app": {
+    "copy-check": "The CI of the project runs its own copy check"
+  }
+}
