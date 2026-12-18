@@ -1,6 +1,5 @@
 # yaml-language-server: $schema=project-profile.schema.json
 schema: 2
-verified_at: "eb0b1e4"
 name: harness
 description: Rules, hooks and scripts that run the development cycle of Claude Code on the machine of the developer.
 languages: [en]
@@ -23,13 +22,12 @@ components:
   skill-context:     { kind: job, zone: machine, description: The hook that names the stage rules files when a pipeline skill starts. }
   tools:             { kind: job, zone: machine, description: "Scripts: report.py, task-done.sh, jev-check.mjs, public-scan.py, plan-check.mjs. plan-check.mjs checks the format of a plan and prints the longest chain of dependent tasks; with todo-check.mjs it refuses a plan that changes a file of an open TODO.md item and does not answer the item. short-path.py, with its rules in short-path.toml, tells whether a change may take the short path." }
   push-scan:         { kind: job, zone: machine, description: ".githooks/pre-push: before git sends commits, it scans them for keys and personal text and refuses the push on a hit. .githooks/commit-msg: it refuses a commit whose subject does not start with a Conventional Commits type." }
-  profile-check:     { kind: job, zone: machine, description: "edge-questions.py and profile_check.py: they check the profile and select the edge-case questions. doc-fresh.py lists the living documents (Markdown files with a describes: header line) whose folders changed after their verified_at commit, and stamps them." }
+  profile-check:     { kind: job, zone: machine, description: "edge-questions.py and profile_check.py: they check the profile and select the edge-case questions." }
   cycle-stats:       { kind: job, zone: machine, description: "The script that sums the tokens, the active hours and the chain metrics of a cycle: peak context per stage, sub-agent dispatches, returned reports, owner questions on blocked tasks, dispatch prompts that match the issued prompt, the sub-agent outcome shares per agent and model, and the latest real drop of the golden set. It takes the start of the final review stage from the stage state. Its dead-weight command reads the session logs of all projects and prints the share of reviewer runs that asked for changes, the tokens of the runs, and the refusal count of each guard hook." }
   install:           { kind: job, zone: machine, description: "install.sh of this repository. It tells the owner when the root files differ from the repository, installs the personal layer from personal/ of the main checkout, and copies the launch agents of personal/launchd/ to ~/Library/LaunchAgents/." }
   install-root:      { kind: job, zone: machine, description: "install-root.sh: the developer runs it with sudo; it installs the managed settings of Claude Code and the colima mounts from personal/root/ of the main checkout as root-owned files." }
   root-files:        { kind: datastore, zone: machine, transactional: false, description: "The managed settings of Claude Code in /Library/Application Support/ClaudeCode and the colima.yaml of the default colima profile, owned by root." }
   colima:            { kind: external, zone: machine, description: "The virtual machine that runs the Docker daemon; it shares only ~/repos." }
-  context-budget:    { kind: job, zone: machine, description: The script and the test that measure the start-up context. }
   stage-runner:      { kind: job, zone: machine, description: "stage.py: the stage sessions, the step machine of the spec stage and the driver command of the orchestrator. The driver appends the outcome of each sub-agent report to the outcome log in ~/.claude/state. For a small plan the final review stage skips the whole-branch review. task answer --accept completes a stopped task with a findings log entry." }
   harness-state:     { kind: datastore, zone: machine, transactional: false, description: "State in ~/.claude: deferred operations, focus, logs, approval marks." }
   repo-files:        { kind: datastore, zone: machine, transactional: false, description: "Files in project repositories: findings logs, profiles, schema copies, the register of numbers docs/LIMITS.md." }
@@ -61,7 +59,6 @@ flows:
   run-install:        { from: developer, to: install, writes: [home-config] }
   run-install-root:   { from: developer, to: install-root, writes: [root-files] }
   run-push-scan:      { from: developer, to: push-scan, description: A git push or a git commit of the developer starts the hooks. }
-  run-context-budget: { from: developer, to: context-budget }
   run-stage:          { from: developer, to: stage-runner, writes: [harness-state, repo-files] }
   stage-call:         { from: stage-runner, to: stage-session }
   stage-session-api:  { from: stage-session, to: anthropic-api, auth: token, description: "The model calls of a stage session that a sandboxed command starts. They go through the sandbox proxy." }

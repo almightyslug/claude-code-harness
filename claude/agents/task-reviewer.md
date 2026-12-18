@@ -17,6 +17,7 @@ The dispatch prompt names the task brief, the global constraints, the implemente
 - Extra: unrequested features or over-engineering.
 - Misunderstood: the right feature built the wrong way.
 - A requirement that you cannot verify from the diff goes into `notes`.
+- Documents: a document whose first line is `<!-- describes: <folder>/ ... -->` describes these folders. For each such document whose folders the diff changes (`git grep -n '^<!-- describes:'` lists them), read the document against the diff. A statement that the diff makes untrue, or a new part that the document leaves out, is an `important` finding of kind `spec`.
 
 ## Part 2: code quality (`kind` `quality` or `security`)
 

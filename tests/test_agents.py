@@ -143,6 +143,20 @@ class AgentFilesTest(unittest.TestCase):
         for body in (task, branch):
             self.assertIn("a finding of kind `security` when the rule is a security rule", body)
 
+    def test_each_role_keeps_the_documents_of_changed_folders_true(self):
+        header = "<!-- describes:"
+        plan = " ".join((REPO / "claude" / "workflow" / "plan.md").read_text(encoding="utf-8").split())
+        texts = {
+            "plan": (plan, "its file list names this document, and the task corrects what becomes untrue in it"),
+            "implementer": (read_agent("implementer")[1], "Correct each statement that your change makes untrue"),
+            "task-reviewer": (read_agent("task-reviewer")[1], "read the document against the diff"),
+            "branch-reviewer": (read_agent("branch-reviewer")[1], "read the document against the diff"),
+        }
+        for name, (text, rule) in texts.items():
+            with self.subTest(name):
+                self.assertIn(header, text)
+                self.assertIn(rule, text)
+
     def test_security_context_sources_exist(self):
         common = (REPO / "claude" / "workflow" / "common.md").read_text(encoding="utf-8")
         sectioned = ("AI-AND-LLM.md", "SUPPLY-CHAIN-AND-RELEASE.md", "DATA-ISOLATION-AND-LIFECYCLE.md",

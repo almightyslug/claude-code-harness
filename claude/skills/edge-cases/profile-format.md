@@ -7,7 +7,6 @@ The project profile describes the system of one project: the zones where code ru
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `schema` | yes | The version of the profile format. The only value is 2. Fixed value: `2`. |
-| `verified_at` | yes | The commit at which the profile was last checked against the code: a quoted string of 7 to 40 hexadecimal characters. edge-questions.py stamp writes it. |
 | `name` | yes | The name of the project. |
 | `description` | yes | One or two sentences that say what the project is. |
 | `languages` | yes | The ISO 639-1 codes of the languages of the texts that a person sees. |

@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from tests.helpers import TOOLS, git_repo
-from tests.test_edge_freshness import COPY_NAME, PROFILE_TEXT, commit_file, git, write_schema_copy
+from tests.profile_helpers import COPY_NAME, PROFILE_TEXT, commit_file, write_schema_copy
 
 TOOL = TOOLS / "edge-questions.py"
 
@@ -44,6 +44,9 @@ class BadInputFileTest(unittest.TestCase):
         path = self.write("p.yaml", "a: [unclosed\n")
         self.assertDefectLine(run_tool("validate", str(path)))
 
+    def test_validate_non_mapping_profile(self):
+        self.assertDefectLine(run_tool("validate", str(self.write("p.yaml", "- a\n- b\n"))))
+
     def test_validate_unhashable_values(self):
         variants = {
             "list flow start": PROFILE_TEXT.replace("flows: {}", "flows: {a: {from: [x], to: b}}"),
@@ -58,19 +61,6 @@ class BadInputFileTest(unittest.TestCase):
             with self.subTest(name):
                 path = self.write("p.yaml", text)
                 self.assertDefectLine(run_tool("validate", str(path)))
-
-    def test_stale_without_profile(self):
-        repo = self.dir / "repo"
-        repo.mkdir()
-        git_repo(repo)
-        self.assertDefectLine(run_tool("stale", str(repo)))
-
-    def test_stale_with_non_mapping_profile(self):
-        repo = self.dir / "repo"
-        repo.mkdir()
-        git_repo(repo)
-        commit_file(repo, "project-profile.yaml", "- a\n- b\n")
-        self.assertDefectLine(run_tool("stale", str(repo)))
 
     def test_select_missing_files(self):
         repo = self.dir / "repo"
@@ -97,17 +87,4 @@ class BadInputFileTest(unittest.TestCase):
         env = {**os.environ, "LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0",
                "PYTHONCOERCECLOCALE": "0"}
         cp = run_tool("validate", str(path), env=env)
-        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
-
-    def test_upper_case_verified_at_is_one_verdict(self):
-        repo = self.dir / "repo"
-        repo.mkdir()
-        git_repo(repo)
-        commit_file(repo, "a.txt", "a\n")
-        head = git(repo, "rev-parse", "--short", "HEAD").upper()
-        commit_file(repo, "project-profile.yaml", PROFILE_TEXT.replace("abcdef0", head))
-        write_schema_copy(repo)
-        profile = repo / "project-profile.yaml"
-        self.assertEqual(run_tool("validate", str(profile)).returncode, 0)
-        cp = run_tool("stale", str(repo))
         self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
