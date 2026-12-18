@@ -1361,39 +1361,6 @@
       "reason": ""
     },
     {
-      "id": "8c67c59c",
-      "kind": "same-name",
-      "files": [
-        "tests/test_context_budget.py",
-        "tests/test_edge_profile.py"
-      ],
-      "name": "load_tool",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "eabe56d1",
-      "kind": "same-name",
-      "files": [
-        "tests/test_context_budget.py",
-        "tests/test_profile_check.py"
-      ],
-      "name": "load_tool",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "9c4a4ad4",
-      "kind": "same-name",
-      "files": [
-        "tests/test_context_budget.py",
-        "tests/test_short_path.py"
-      ],
-      "name": "run_tool",
-      "status": "found",
-      "reason": ""
-    },
-    {
       "id": "a70ec292",
       "kind": "same-name",
       "files": [
