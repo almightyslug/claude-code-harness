@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import stat
 import subprocess
 import sys
@@ -24,8 +23,6 @@ if _MISSING_LIBRARY:
     sys.exit(2)
 
 import yaml
-
-_HASH = re.compile(r"[0-9a-fA-F]{7,40}")
 
 
 def _resolve(spec: dict, schema: dict) -> dict:
@@ -75,7 +72,6 @@ def reference_page(schema: dict) -> str:
 PROFILE_NAME = "project-profile.yaml"
 SCHEMA_COPY_NAME = "project-profile.schema.json"
 SCHEMA_COMMAND = "python3 ~/.claude/tools/edge-questions.py schema"
-_VERIFIED_LINE = re.compile(r'^verified_at:[ \t]*(?:"[^"\n]*"|\'[^\'\n]*\'|[^\s#]*)', re.MULTILINE)
 
 
 def write_whole(path: Path, data: bytes) -> None:
@@ -137,51 +133,10 @@ def _checked_profile(profile_path: Path) -> tuple[dict, list[str]]:
     return profile, defects
 
 
-def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
-
-
-def _git_output(repo: Path, *args: str) -> str:
-    result = _git(repo, *args)
-    if result.returncode != 0:
-        raise ValueError(f"git {args[0]} failed: {result.stderr.strip()}")
-    return result.stdout
-
-
-def changed_since(repo: Path, verified_at: str) -> list[str]:
-    """List paths changed in verified_at..HEAD except the profile and its schema copy; every tracked path for an unknown commit."""
-    if verified_at is None:
-        raise ValueError(f"verified_at: missing; the freshness of the profile is not checked; "
-                         f"run: python3 ~/.claude/tools/edge-questions.py stamp {repo}")
-    if not isinstance(verified_at, str) or not _HASH.fullmatch(verified_at):
-        raise ValueError("verified_at: must be 7 to 40 hexadecimal characters")
-    known = _git(repo, "cat-file", "-e", f"{verified_at}^{{commit}}").returncode == 0
-    if known:
-        out = _git_output(repo, "diff", "--name-only", f"{verified_at}..HEAD", "--")
-    else:
-        out = _git_output(repo, "ls-files")
-    return [p for p in out.splitlines() if p and p not in (PROFILE_NAME, SCHEMA_COPY_NAME)]
-
-
 def profile_is_new(repo: Path) -> bool:
     """True when the profile file is not in HEAD."""
-    return _git(repo, "cat-file", "-e", f"HEAD:{PROFILE_NAME}").returncode != 0
-
-
-def write_verified_at(path: Path, value: str) -> None:
-    """Replace the value of the verified_at line, keeping the rest of the text."""
-    text = Path(path).read_bytes().decode()
-    new, count = _VERIFIED_LINE.subn(lambda m: f'verified_at: "{value}"', text, count=1)
-    if count == 0:
-        raise ValueError("verified_at: the profile has no verified_at line")
-    write_whole(Path(path), new.encode())
-
-
-def stamp(repo: Path) -> str:
-    """Write the short HEAD hash into the profile and return it."""
-    value = _git_output(repo, "rev-parse", "--short", "HEAD").strip()
-    write_verified_at(Path(repo) / PROFILE_NAME, value)
-    return value
+    found = subprocess.run(["git", "cat-file", "-e", f"HEAD:{PROFILE_NAME}"], cwd=repo, capture_output=True)
+    return found.returncode != 0
 
 
 CATALOG_PATH = Path(__file__).resolve().parent.parent / "skills" / "edge-cases" / "catalog.yaml"
@@ -399,13 +354,9 @@ def _select_cli(args: list[str]) -> int:
     profile, design, defects = _checked_design(opts.repo / PROFILE_NAME, opts.inputs)
     if not defects:
         try:
-            changed = changed_since(opts.repo, profile.get("verified_at"))
             catalog = load_catalog()
         except ValueError as err:
             defects = [str(err)]
-        else:
-            if changed:
-                defects = [f"{PROFILE_NAME} is stale; changed since verified_at:", *changed]
     for line in defects:
         print(line)
     if defects:
@@ -426,28 +377,6 @@ def main(argv: list[str]) -> int:
         for line in defects + notes:
             print(line)
         return 1 if defects else 0
-    if len(argv) == 3 and argv[1] == "stale":
-        repo = Path(argv[2])
-        profile, defects = _checked_profile(repo / PROFILE_NAME)
-        if defects:
-            for line in defects:
-                print(line)
-            return 1
-        try:
-            changed = changed_since(repo, profile.get("verified_at"))
-        except ValueError as err:
-            print(err)
-            return 1
-        for line in changed:
-            print(line)
-        return 1 if changed else 0
-    if len(argv) == 3 and argv[1] == "stamp":
-        try:
-            print(stamp(Path(argv[2])))
-        except ValueError as err:
-            print(err)
-            return 1
-        return 0
     if len(argv) == 3 and argv[1] == "schema":
         target = Path(argv[2]) / SCHEMA_COPY_NAME
         if not write_new(target, HARNESS_SCHEMA.read_bytes()):
@@ -456,7 +385,7 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[1] == "reference":
         sys.stdout.write(reference_page(json.loads(HARNESS_SCHEMA.read_text(encoding="utf-8"))))
         return 0
-    print("usage: edge-questions.py validate <profile.yaml> | stale <repo> | stamp <repo> | schema <repo> | reference"
+    print("usage: edge-questions.py validate <profile.yaml> | schema <repo> | reference"
           " | select <repo> --inputs <inputs.yaml> --out <questions.json>",
           file=sys.stderr)
     return 2

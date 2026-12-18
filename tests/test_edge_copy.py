@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.helpers import REPO, TOOLS, git_repo
-from tests.test_edge_freshness import PROFILE_TEXT, commit_file, git, write_schema_copy
+from tests.profile_helpers import PROFILE_TEXT, commit_file, git, write_schema_copy
 from tests.test_edge_profile import OLD_FORMAT_LINE, load_tool
 
 TOOL = TOOLS / "edge-questions.py"
@@ -44,19 +44,16 @@ class RepoCase(unittest.TestCase):
     def commands(self):
         return {
             "validate": ("validate", str(self.profile)),
-            "stale": ("stale", str(self.repo)),
             "select": ("select", str(self.repo), "--inputs", str(self.inputs), "--out", str(self.out)),
         }
 
 
 class CopyTest(RepoCase):
-    def stamped_repo(self):
+    def profile_repo(self):
         commit_file(self.repo, "project-profile.yaml", PROFILE_TEXT)
         write_schema_copy(self.repo)
         git(self.repo, "add", COPY_NAME)
         git(self.repo, "commit", "-q", "-m", "copy")
-        self.assertEqual(run_tool("stamp", str(self.repo)).returncode, 0)
-        git(self.repo, "commit", "-q", "-am", "stamp")
 
     def test_schema_command_writes_the_source_bytes(self):
         cp = run_tool("schema", str(self.repo))
@@ -64,7 +61,7 @@ class CopyTest(RepoCase):
         self.assertEqual(self.copy.read_bytes(), SOURCE.read_bytes())
 
     def test_missing_and_differing_copy(self):
-        self.stamped_repo()
+        self.profile_repo()
         for name, args in self.commands().items():
             with self.subTest(name, copy="missing"):
                 self.copy.unlink(missing_ok=True)
@@ -92,14 +89,13 @@ class CopyTest(RepoCase):
             with self.subTest(name, key="inputs"):
                 self.assertEqual(run_tool(*args).stdout.splitlines(), [OLD_FORMAT_LINE])
 
-    def test_stale_order(self):
-        commit_file(self.repo, "src/a.py", "x = 1\n")
+    def test_defect_order(self):
         commit_file(self.repo, "project-profile.yaml", "schema: 1\nlanguages: [en]\n")
         steps = [
             ("old format", [OLD_FORMAT_LINE]),
             ("no copy", [MISSING_LINE.format(repo=self.repo)]),
             ("copy fixed", ["profile: unknown key owner"]),
-            ("defect fixed", ["src/a.py"]),
+            ("defect fixed", []),
         ]
         for label, expected in steps:
             if label == "no copy":
@@ -109,24 +105,13 @@ class CopyTest(RepoCase):
             if label == "defect fixed":
                 commit_file(self.repo, "project-profile.yaml", PROFILE_TEXT)
             with self.subTest(label):
-                cp = run_tool("stale", str(self.repo))
-                self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+                cp = run_tool("validate", str(self.profile))
+                self.assertEqual(cp.returncode, 1 if expected else 0, cp.stdout + cp.stderr)
                 self.assertEqual(cp.stdout.splitlines(), expected)
 
-    def test_copy_is_not_a_changed_file(self):
-        commit_file(self.repo, "project-profile.yaml", PROFILE_TEXT)
-        self.assertEqual(run_tool("stamp", str(self.repo)).returncode, 0)
-        git(self.repo, "commit", "-q", "-am", "stamp")
-        write_schema_copy(self.repo)
-        git(self.repo, "add", COPY_NAME)
-        git(self.repo, "commit", "-q", "-m", "copy")
-        cp = run_tool("stale", str(self.repo))
-        self.assertEqual((cp.returncode, cp.stdout), (0, ""), cp.stderr)
-
     def test_whole_write_leaves_no_temp_file(self):
-        self.stamped_repo()
+        self.profile_repo()
         self.assertEqual(run_tool("schema", str(self.repo)).returncode, 0)
-        self.assertEqual(run_tool("stamp", str(self.repo)).returncode, 0)
         cp = run_tool(*self.commands()["select"])
         self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
         for folder in (self.repo, self.work):
@@ -135,32 +120,24 @@ class CopyTest(RepoCase):
             self.assertEqual(leftovers, [])
 
     def test_failed_write_keeps_the_earlier_file(self):
-        self.stamped_repo()
+        self.profile_repo()
         tool = load_tool()
         self.out.write_bytes(b"earlier")
-        cases = {
-            "stamp": (["x", "stamp", str(self.repo)], self.profile),
-            "select": (["x", *self.commands()["select"]], self.out),
-        }
-        for name, (argv, target) in cases.items():
-            with self.subTest(name):
-                self.copy.write_bytes(SOURCE.read_bytes())
-                before = target.read_bytes()
-                folders = {p: sorted(p.name for p in p.iterdir()) for p in (target.parent,)}
-                with mock.patch.object(tool.os, "replace", side_effect=OSError("disk full")):
-                    with self.assertRaises(OSError):
-                        tool.main(argv)
-                self.assertEqual(target.read_bytes(), before)
-                for folder, names in folders.items():
-                    self.assertEqual(sorted(p.name for p in folder.iterdir()), names)
+        names = sorted(p.name for p in self.work.iterdir())
+        with mock.patch.object(tool.os, "replace", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                tool.main(["x", *self.commands()["select"]])
+        self.assertEqual(self.out.read_bytes(), b"earlier")
+        self.assertEqual(sorted(p.name for p in self.work.iterdir()), names)
 
     def test_whole_write_keeps_mode(self):
-        self.stamped_repo()
+        self.profile_repo()
         for mode in (0o644, 0o640):
             with self.subTest(mode=oct(mode)):
-                self.profile.chmod(mode)
-                self.assertEqual(run_tool("stamp", str(self.repo)).returncode, 0)
-                self.assertEqual(stat.S_IMODE(self.profile.stat().st_mode), mode)
+                self.out.write_bytes(b"earlier")
+                self.out.chmod(mode)
+                self.assertEqual(run_tool(*self.commands()["select"]).returncode, 0)
+                self.assertEqual(stat.S_IMODE(self.out.stat().st_mode), mode)
         self.copy.unlink()
         self.assertEqual(run_tool("schema", str(self.repo)).returncode, 0)
         self.assertEqual(stat.S_IMODE(self.copy.stat().st_mode), 0o644)

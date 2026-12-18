@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 from tests.helpers import REPO, git_repo
-from tests.test_edge_freshness import COPY_NAME, commit_file, git, write_schema_copy
+from tests.profile_helpers import COPY_NAME, commit_file, git, write_schema_copy
 from tests.test_edge_profile import OLD_FORMAT_LINE, load_tool
 
 TOOL = REPO / "claude" / "tools" / "edge-questions.py"
@@ -23,7 +23,6 @@ SCHEMA = REPO / "claude" / "skills" / "edge-cases" / "project-profile.schema.jso
 def base_profile():
     return {
         "schema": 2,
-        "verified_at": "abcdef0",
         "name": "demo",
         "description": "A test project.",
         "languages": ["ru"],
@@ -277,7 +276,6 @@ class SelectTest(unittest.TestCase):
 
 PROFILE_YAML = """\
 schema: 2
-verified_at: "abcdef0"
 name: demo
 description: A test project.
 languages: [ru]
@@ -325,21 +323,21 @@ class SelectCliTest(unittest.TestCase):
     def select(self):
         return self.run_tool("select", str(self.repo), "--inputs", str(self.design), "--out", str(self.out))
 
-    def test_cli_select_refuses_stale(self):
-        cp = self.select()
-        self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
-        self.assertIn("src/a.py", cp.stdout)
-        self.assertFalse(self.out.exists())
-
-        self.assertEqual(self.run_tool("stamp", str(self.repo)).returncode, 0)
+    def test_cli_select_passes_after_a_later_commit(self):
         cp = self.select()
         self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
         data = json.loads(self.out.read_text(encoding="utf-8"))
         self.assertIn("repeat:booking", [q["id"] for q in data["questions"]])
         self.assertIn("skipped", data)
 
+    def test_profile_is_new(self):
+        tool = load_tool()
+        self.assertFalse(tool.profile_is_new(self.repo))
+        git(self.repo, "rm", "-q", "project-profile.yaml")
+        git(self.repo, "commit", "-q", "-m", "remove the profile")
+        self.assertTrue(tool.profile_is_new(self.repo))
+
     def test_cli_select_refuses_invalid_inputs(self):
-        self.run_tool("stamp", str(self.repo))
         self.design.write_text(DESIGN_YAML + "    color: red\n")
         cp = self.select()
         self.assertEqual(cp.returncode, 1)
@@ -347,7 +345,6 @@ class SelectCliTest(unittest.TestCase):
         self.assertFalse(self.out.exists())
 
     def test_empty_design_file(self):
-        self.run_tool("stamp", str(self.repo))
         self.design.write_text("")
         cp = self.select()
         self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
@@ -373,12 +370,11 @@ class SelectCliTest(unittest.TestCase):
             ("design object not a mapping", None, "flows: {booking: 5}\n",
              "design: flows: booking must be a mapping"),
         ]
-        self.run_tool("stamp", str(self.repo))
         profile = self.repo / "project-profile.yaml"
-        stamped = profile.read_text()
+        valid = profile.read_text()
         for label, profile_change, design_text, expected in rows:
             with self.subTest(label):
-                profile.write_text(stamped.replace(*profile_change) if profile_change else stamped)
+                profile.write_text(valid.replace(*profile_change) if profile_change else valid)
                 self.design.write_text(design_text)
                 cp = self.select()
                 self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
@@ -387,7 +383,6 @@ class SelectCliTest(unittest.TestCase):
                 self.assertFalse(self.out.exists())
 
     def test_design_replaces_a_datastore_with_a_service(self):
-        self.run_tool("stamp", str(self.repo))
         self.design.write_text("components:\n  db: {kind: service, zone: cloud}\n")
         cp = self.select()
         self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)

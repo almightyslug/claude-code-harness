@@ -8,12 +8,10 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import GIT_ENV, TOOLS
 from tests.stage_helpers import (
     CONTRACT_REL,
     HAS_PROFILE_LIBS,
@@ -25,7 +23,7 @@ from tests.stage_helpers import (
     run_stage,
     stage_repo,
 )
-from tests.test_edge_freshness import COPY_NAME, PROFILE_TEXT, write_schema_copy
+from tests.profile_helpers import PROFILE_TEXT, commit_file, write_schema_copy
 
 NAME = "2026-10-19-x"
 FOLDER = f".superpowers/stages/{NAME}"
@@ -40,7 +38,7 @@ STEP_NAMES = (
 )
 ACTIONS = (
     "Brainstorming: the builder check does not run. After the owner approves the design, "
-    "run the edge-cases skill, section 1 (profile and document freshness).",
+    "run the edge-cases skill, section 1 (profile).",
     f"After the owner approves the design, run the edge-cases skill, sections 2 and 3: "
     f"write {NAME}-inputs.yaml, run edge-questions.py select, ask the owner the batch.",
     f"Run the edge-cases skill, section 4, and the contract skill, step 1: "
@@ -164,43 +162,15 @@ class SpecNextTest(unittest.TestCase):
         self.assertFalse((self.fake / "jev-calls.jsonl").exists())
 
     @unittest.skipUnless(HAS_PROFILE_LIBS, NEEDS_PROFILE_LIBS)
-    def test_fresh_profile_closes_step_one(self):
+    def test_valid_profile_closes_step_one(self):
         build_spec_cycle(self.repo, 0)
-        env = {**os.environ, **GIT_ENV}
-        (self.repo / "project-profile.yaml").write_text(PROFILE_TEXT)
-        write_schema_copy(self.repo)
-        subprocess.run(["git", "add", "-f", "project-profile.yaml", COPY_NAME],
-                       cwd=self.repo, env=env, check=True)
-        subprocess.run(["git", "commit", "-q", "-m", "profile"], cwd=self.repo, env=env, check=True)
+        profile = self.repo / "project-profile.yaml"
         self.assertEqual(out(self.next())[0], header(1))
-        subprocess.run([sys.executable, str(TOOLS / "edge-questions.py"), "stamp", str(self.repo)],
-                       check=True, capture_output=True)
-        subprocess.run(["git", "add", "project-profile.yaml"], cwd=self.repo, env=env, check=True)
-        subprocess.run(["git", "commit", "-q", "-m", "stamp"], cwd=self.repo, env=env, check=True)
-        self.assertEqual(out(self.next())[0], header(2))
-
-    @unittest.skipUnless(HAS_PROFILE_LIBS, NEEDS_PROFILE_LIBS)
-    def test_stale_living_document_keeps_step_one_open(self):
-        build_spec_cycle(self.repo, 0)
-        env = {**os.environ, **GIT_ENV}
-        git = lambda *args: subprocess.run(["git", *args], cwd=self.repo, env=env, check=True,
-                                           capture_output=True, text=True).stdout
-        (self.repo / "project-profile.yaml").write_text(PROFILE_TEXT)
         write_schema_copy(self.repo)
-        base = git("rev-parse", "--short", "HEAD").strip()
-        (self.repo / "docs").mkdir(exist_ok=True)
-        (self.repo / "docs" / "ARCHITECTURE.md").write_text(f"<!-- describes: src/ | verified_at: {base} -->\n")
-        (self.repo / "src").mkdir(exist_ok=True)
-        (self.repo / "src" / "a.py").write_text("x = 1\n")
-        git("add", "-f", "project-profile.yaml", COPY_NAME, "docs/ARCHITECTURE.md", "src/a.py")
-        git("commit", "-q", "-m", "profile, document and code")
-        subprocess.run([sys.executable, str(TOOLS / "edge-questions.py"), "stamp", str(self.repo)],
-                       check=True, capture_output=True)
-        git("add", "project-profile.yaml")
-        git("commit", "-q", "-m", "stamp the profile")
+        profile.write_text(PROFILE_TEXT + "owner: me\n")
         self.assertEqual(out(self.next())[0], header(1))
-        subprocess.run([sys.executable, str(TOOLS / "doc-fresh.py"), "stamp", str(self.repo), "docs/ARCHITECTURE.md"],
-                       check=True, capture_output=True)
+        commit_file(self.repo, "project-profile.yaml", PROFILE_TEXT)
+        commit_file(self.repo, "src/a.py", "x = 1\n")
         self.assertEqual(out(self.next())[0], header(2))
 
     def test_empty_and_malformed_files(self):

@@ -1,4 +1,4 @@
-<!-- describes: install_home/ | verified_at: eb0b1e4 -->
+<!-- describes: install_home/ -->
 - load, merge and sandbox check of settings.json, and its atomic write: `install_home/settings.py`
 - entry of the home install run and of the link entry list: `install_home/main.py`
 - backup, copy, cleanup and state file of the home install: `install_home/files.py`
