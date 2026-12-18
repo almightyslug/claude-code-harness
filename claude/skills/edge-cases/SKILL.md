@@ -14,30 +14,27 @@ The script is `~/.claude/tools/edge-questions.py`.
 Every text in quotes «...» below is fixed. Show it to the owner in the owner's
 language, translated as close to the text as the language permits.
 
-## 1. Profile and document freshness
+## 1. Profile
 
 1. No profile in the project: draft `project-profile.yaml` from the code or
    from the content of the project, in the format of `profile-format.md`
-   (this directory). The draft has a `verified_at` line with any 7 hexadecimal
-   characters, because `stamp` replaces the value of that line and exits 1
-   without it. When the project has no `project-profile.schema.json`, run
+   (this directory). When the project has no `project-profile.schema.json`, run
    `python3 ~/.claude/tools/edge-questions.py schema <repo>`: it writes the
    harness schema as the first schema of the project. Then run
    `python3 ~/.claude/tools/edge-questions.py validate <repo>/project-profile.yaml`.
    Exit 0 means the draft passes. Exit 1 prints one defect line for each
    defect: fix the draft and run `validate` again until it exits 0. Go to the
-   profile confirmation, then run `stamp`. A new profile and a rewritten profile have
-   the first line `# yaml-language-server: $schema=project-profile.schema.json`
+   profile confirmation. A new profile and a rewritten profile have the first
+   line `# yaml-language-server: $schema=project-profile.schema.json`
    and the project schema next to them.
-2. A profile exists: run `python3 ~/.claude/tools/edge-questions.py stale <repo>`.
-   Exit 0 is fresh. Exit 1 is stale and the script prints the changed paths.
+2. A profile exists: run
+   `python3 ~/.claude/tools/edge-questions.py validate <repo>/project-profile.yaml`.
+   Exit 0 means the profile passes. Exit 1 prints one defect line for each
+   defect: fix the profile and run `validate` again until it exits 0, then do
+   the profile confirmation.
    When the script says that the profile is in format 1, write the profile
    again in format 2 (`profile-format.md`) from the code and from the old
-   file, then run
-   `python3 ~/.claude/tools/edge-questions.py validate <repo>/project-profile.yaml`.
-   Exit 0 means the draft passes. Exit 1 prints one defect line for each
-   defect: fix the draft and run `validate` again until it exits 0. Do the
-   profile confirmation, then run `stamp`.
+   file, and run `validate` in the same way.
    The frame of that confirmation starts with this fixed text: «The profile of
    this project was in the old format. I wrote it again in the new one. The
    new profile describes: zones (where the code runs and who can reach it: this
@@ -47,16 +44,7 @@ language, translated as close to the text as the language permits.
    component.»
    When the project schema still describes format 1, tell the owner; the
    owner replaces the schema.
-3. Stale: read the changed files.
-   - The profile needs a change: update the profile, do the profile
-     confirmation, then run `python3 ~/.claude/tools/edge-questions.py stamp <repo>`.
-   - The profile needs no change (docs, tests, a refactor): run `stamp` and ask
-     no question. Write the freshness line at the top of the batch, for
-     example «The project profile did not change. Since the last check 4 files
-     changed: tests/test_report.py, docs/usage.md, claude/tools/report.py,
-     README.md. None of them adds or changes a zone, a group of people, data,
-     a component or a flow.» The line names up to ten paths, then the rest as a count.
-4. The schema belongs to the project: `project-profile.schema.json` next to
+3. The schema belongs to the project: `project-profile.schema.json` next to
    the profile, committed by the owner. It can differ from the harness
    schema. `schema <repo>` never changes an existing file. Never edit the
    project schema to make the profile pass: when a defect line needs a
@@ -65,15 +53,6 @@ language, translated as close to the text as the language permits.
    field that the edge-case questions need and the profile does not have,
    and what is not asked because of it; the profile is valid. Show each note
    to the owner in the project check.
-5. Living documents: run `python3 ~/.claude/tools/doc-fresh.py stale <repo>`.
-   Exit 0 is fresh. Exit 1 prints each stale document with the changed paths
-   of its folders, or a defect of its first line. For each stale document,
-   read the changed files and the document, update the parts that no longer
-   describe the code, then run
-   `python3 ~/.claude/tools/doc-fresh.py stamp <repo> <document>`. Write one
-   freshness line per document at the top of the batch, for example
-   «services/server/ARCHITECTURE.md: since the last check 3 files changed in
-   services/server/; I updated the section on the store.»
 
 The frame comes first, before the profile confirmation and in plain words:
 what the design builds, one sentence per new or changed input with a plain
@@ -86,8 +65,8 @@ the questions are chosen. Then the profile confirmation.
 
 Concrete-words rule: a field name (`writes`, `access`) or an object name
 (`run-cycle-stats`) never stands alone in any line that the agent composes for
-the owner: the profile confirmation lines, the freshness line, the skipped
-topic lines, the questions and the default lines. Give the real name (file,
+the owner: the profile confirmation lines, the skipped topic lines,
+the questions and the default lines. Give the real name (file,
 script, folder) and say what the field means. Example of a skipped topic:
 «I do not ask about a repeat: no new script or hook stores anything.»
 
@@ -112,10 +91,12 @@ When the profile is new in the project, add this line to the project's
 components and flows. A change that adds or changes one of them updates it.
 Its format is `project-profile.schema.json`."
 
-Plan rules: the first plan task lists `project-profile.yaml` and the stamped
-living documents in its files and commits their change. The plan has one task that merges the zones,
-people, data, components and flows of the design file into
-`project-profile.yaml`, with no `stamp`.
+Plan rules: when this section changed `project-profile.yaml`, the first plan
+task lists it in its files and commits the change. The plan has one task that
+merges the zones, people, data, components and flows of the design file into
+`project-profile.yaml`. A plan task that changes a folder of a document with
+the first line `<!-- describes: <folder>/ ... -->` also corrects what becomes
+untrue in this document.
 
 ## 2. Design inputs
 
@@ -133,8 +114,8 @@ Then run:
 python3 ~/.claude/tools/edge-questions.py select <repo> --inputs docs/superpowers/specs/<date>-<topic>-inputs.yaml --out docs/superpowers/specs/<date>-<topic>-questions.json
 ```
 
-Exit 1 is a defect or a stale profile: fix what the script names and run it
-again. Never commit the inputs file or the questions file.
+Exit 1 is a defect: fix what the script names and run it again.
+Never commit the inputs file or the questions file.
 
 ## 3. The batch for the owner
 
@@ -142,19 +123,18 @@ Build the batch from `<date>-<topic>-questions.json`, with its texts
 (`question`, `default`, `topic`, `reason`) in the owner's language, in this
 order:
 
-1. Project check: the freshness line, when the profile needed no change, the
-   skipped topics, one line each with its reason, and each line of `gaps`,
-   in plain words.
+1. Project check: the skipped topics, one line each with its reason, and each
+   line of `gaps`, in plain words.
 2. Count: right after `select`, one sentence before the first call: «First I ask
    N important questions in forms with answer options, then I show the list
    of the other cases with default answers; you can accept it as a whole or
    change single lines.» N is the number of critical questions.
-3. First call, first question: «Is the project described correctly: the
-   profile line and the skipped topics above?» with the options «Correct»
+3. First call, first question: «Is the project described correctly: do
+   the reasons of the skipped topics above fit it?» with the options «Correct»
    (recommended) and «The profile needs a fix» (description: «Write what
    changed in the project; I update the profile and ask only the new
    questions»). On the second option:
-   update the profile, do the profile confirmation, run `stamp`, copy
+   update the profile, do the profile confirmation, copy
    `<date>-<topic>-questions.json` to a second file, run `select` again, and
    compare the new file with the copy. Keep the answers given in the same call
    by question id, and go on with the re-check batch.

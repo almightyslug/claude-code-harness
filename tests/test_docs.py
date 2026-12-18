@@ -170,8 +170,6 @@ class DocsTest(unittest.TestCase):
         self.assertIn("description:", front)
         skill = " ".join(raw.split())
         needles = (
-            "edge-questions.py stale",
-            "edge-questions.py stamp",
             "edge-questions.py select",
             "-inputs.yaml",
             "-questions.json",
@@ -186,7 +184,7 @@ class DocsTest(unittest.TestCase):
         self.assertIn("edge-questions.py schema", skill)
         self.assertIn("edge-questions.py validate", skill)
         self.assertNotIn("checks the draft", skill)
-        self.assertIn("verified_at", skill)
+        self.assertNotIn("verified_at", skill)
         self.assertNotIn("profile-format.yaml", skill)
         self.assertFalse((CLAUDE / "skills/edge-cases/profile-format.yaml").exists())
 

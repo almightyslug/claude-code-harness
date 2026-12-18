@@ -9,7 +9,7 @@ from pathlib import Path
 
 from tests.helpers import REPO, TOOLS
 from tests.test_edge_copy import RepoCase
-from tests.test_edge_freshness import PROFILE_TEXT, commit_file, git
+from tests.profile_helpers import PROFILE_TEXT, commit_file, git
 
 TOOL = TOOLS / "edge-questions.py"
 SOURCE = REPO / "claude" / "skills" / "edge-cases" / "project-profile.schema.json"
@@ -58,14 +58,12 @@ class OwnSchemaTest(RepoCase):
         super().setUp()
         self.schema = self.copy
 
-    def stamped(self, profile_text: str, schema_text: str) -> None:
+    def committed(self, profile_text: str, schema_text: str) -> None:
         self.schema.write_text(schema_text)
         git(self.repo, "add", SCHEMA_NAME)
         commit_file(self.repo, "project-profile.yaml", profile_text)
-        self.assertEqual(run_tool("stamp", str(self.repo)).returncode, 0)
-        git(self.repo, "commit", "-q", "-am", "stamp")
 
-    def assert_lines(self, expected_code: int, check, names=("validate", "stale", "select")) -> None:
+    def assert_lines(self, expected_code: int, check, names=("validate", "select")) -> None:
         for name in names:
             with self.subTest(name):
                 cp = run_tool(*self.commands()[name])
@@ -74,35 +72,31 @@ class OwnSchemaTest(RepoCase):
                 check(cp.stdout.splitlines())
 
     def test_own_field_passes(self):
-        self.stamped(JOB_PROFILE, json.dumps(schema_with_schedule()))
+        self.committed(JOB_PROFILE, json.dumps(schema_with_schedule()))
         self.assert_lines(0, lambda lines: self.assertEqual(lines, []))
 
     def test_missing_optional_field_passes(self):
-        self.stamped(JOB_PROFILE.replace(", schedule: '0 3 * * *'", ""), json.dumps(schema_with_schedule()))
+        self.committed(JOB_PROFILE.replace(", schedule: '0 3 * * *'", ""), json.dumps(schema_with_schedule()))
         self.assert_lines(0, lambda lines: self.assertEqual(lines, []))
 
     def test_own_field_with_a_wrong_value(self):
-        self.stamped(JOB_PROFILE.replace("'0 3 * * *'", "5"), json.dumps(schema_with_schedule()))
+        self.committed(JOB_PROFILE.replace("'0 3 * * *'", "5"), json.dumps(schema_with_schedule()))
         self.assert_lines(1, lambda lines: self.assertEqual(
             lines, ["components[nightly]: schedule must be a text"]))
 
     def test_missing_required_field_names_it(self):
-        self.stamped(OTHER_PROFILE.replace("{port: 8080}", "{}"), json.dumps(OTHER_SCHEMA))
+        self.committed(OTHER_PROFILE.replace("{port: 8080}", "{}"), json.dumps(OTHER_SCHEMA))
         self.assert_lines(1, lambda lines: self.assertEqual(lines, ["services.api: missing key port"]))
 
     def test_missing_optional_block_is_named_by_the_tools(self):
-        self.stamped(NO_FLOWS_PROFILE, json.dumps(schema_without_required_flows()))
-        self.assert_lines(0, lambda lines: self.assertEqual(lines, [NOTE.format("flows")]),
-                          names=("validate", "select"))
-        self.assert_lines(0, lambda lines: self.assertEqual(lines, []), names=("stale",))
+        self.committed(NO_FLOWS_PROFILE, json.dumps(schema_without_required_flows()))
+        self.assert_lines(0, lambda lines: self.assertEqual(lines, [NOTE.format("flows")]))
         self.assertEqual(json.loads(self.out.read_text())["gaps"], [NOTE.format("flows")[len("note: "):]])
 
     def test_other_structure_names_the_missing_blocks(self):
-        self.stamped(OTHER_PROFILE, json.dumps(OTHER_SCHEMA))
+        self.committed(OTHER_PROFILE, json.dumps(OTHER_SCHEMA))
         blocks = ("zones", "people", "data", "components", "flows", "languages")
-        self.assert_lines(0, lambda lines: self.assertEqual(lines, [NOTE.format(b) for b in blocks]),
-                          names=("validate", "select"))
-        self.assert_lines(0, lambda lines: self.assertEqual(lines, []), names=("stale",))
+        self.assert_lines(0, lambda lines: self.assertEqual(lines, [NOTE.format(b) for b in blocks]))
 
     def test_missing_optional_fields_inside_objects(self):
         schema = json.loads(SOURCE.read_text())
@@ -112,7 +106,7 @@ class OwnSchemaTest(RepoCase):
             "zones: {office: {}}\npeople: {staff: {}}\ndata: {notes: {}}\n"
             "components: {db: {kind: datastore}, bot: {}}\n"
             "flows: {ask: {from: staff}, read: {from: staff, to: bot, carries: [notes], writes: [db]}}\n"))
-        self.stamped(profile, json.dumps(schema))
+        self.committed(profile, json.dumps(schema))
         self.inputs.write_text("flows:\n  ask: {from: staff}\n  read: {from: staff, to: bot, writes: [db]}\n")
         gaps = [
             "zones[office]: no access", "people[staff]: no zone", "data[notes]: no class",
@@ -122,7 +116,7 @@ class OwnSchemaTest(RepoCase):
 
         def check(lines):
             self.assertEqual([line.split(";")[0] for line in lines], [f"note: {gap}" for gap in gaps])
-        self.assert_lines(0, check, names=("validate", "select"))
+        self.assert_lines(0, check)
         questions = json.loads(self.out.read_text())["questions"]
         self.assertTrue(questions)
         self.assertFalse([q for q in questions if q.get("flow") == "ask"])
@@ -134,28 +128,17 @@ class OwnSchemaTest(RepoCase):
             "data: {notes: 5}\n"
             "components: {db: {kind: datastore, zone: office, transactional: true, keeps: [notes]}}"
         )).replace("zones: {}", "zones: {office: {access: local}}")
-        self.stamped(profile, json.dumps(schema))
+        self.committed(profile, json.dumps(schema))
         self.assert_lines(0, lambda lines: self.assertEqual(lines, [
-            "note: data[notes]: 5 is not of type 'object'; the edge-case questions leave data[notes] out"]),
-            names=("validate", "select"))
-
-    def test_missing_verified_at_is_named(self):
-        schema = json.loads(SOURCE.read_text())
-        schema["required"].remove("verified_at")
-        self.stamped(PROFILE_TEXT, json.dumps(schema))
-        self.profile.write_text(PROFILE_TEXT.replace('verified_at: "abcdef0"  # last checked commit\n', ""))
-        self.assert_lines(0, lambda lines: self.assertEqual(lines, []), names=("validate",))
-        self.assert_lines(1, lambda lines: self.assertEqual(lines, [
-            "verified_at: missing; the freshness of the profile is not checked; "
-            f"run: python3 ~/.claude/tools/edge-questions.py stamp {self.repo}"]), names=("stale", "select"))
+            "note: data[notes]: 5 is not of type 'object'; the edge-case questions leave data[notes] out"]))
 
     def test_profile_does_not_match_its_schema(self):
-        self.stamped(OTHER_PROFILE.replace("8080", '"x"') + "owner: me\n", json.dumps(OTHER_SCHEMA))
+        self.committed(OTHER_PROFILE.replace("8080", '"x"') + "owner: me\n", json.dumps(OTHER_SCHEMA))
         self.assert_lines(1, lambda lines: self.assertEqual(
             lines, ["profile: unknown key owner", "services.api.port: 'x' is not of type 'integer'"]))
 
     def test_missing_schema(self):
-        self.stamped(PROFILE_TEXT, "{}")
+        self.committed(PROFILE_TEXT, "{}")
         self.schema.unlink()
         self.assert_lines(1, lambda lines: self.assertEqual(lines, [MISSING_LINE.format(repo=self.repo)]))
 
@@ -172,7 +155,7 @@ class OwnSchemaTest(RepoCase):
         }
         for label, text in cases.items():
             with self.subTest(label):
-                self.stamped(PROFILE_TEXT, text)
+                self.committed(PROFILE_TEXT, text)
 
                 def check(lines):
                     self.assertTrue(lines)

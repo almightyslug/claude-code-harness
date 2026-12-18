@@ -19,7 +19,6 @@ NAME_PATTERN = "^[a-z0-9][a-z0-9-]*$"
 BLOCKS = ("zones", "people", "data", "components", "flows")
 OLD_FORMAT_LINE = ("project-profile.yaml: format 1 is not supported; rewrite the profile in "
                    "format 2 (see ~/.claude/skills/edge-cases/profile-format.md)")
-_VERIFIED_AT_LINE = "verified_at: must be a quoted string of 7 to 40 hexadecimal characters"
 _TYPE_WORDS = {"string": "a text", "array": "a list of names",
                "boolean": "true or false", "object": "a mapping"}
 _MERGE_TAG = "tag:yaml.org,2002:merge"
@@ -249,8 +248,6 @@ def _error_lines(error) -> list[str]:
     instance, kind, value = error.instance, error.validator, error.validator_value
     if path == ["schema"] and kind == "const":
         return [f"schema: {instance} is not supported, use {value}"]
-    if path == ["verified_at"] and kind in ("type", "pattern"):
-        return [_VERIFIED_AT_LINE]
     if len(path) == 2 and path[0] == "languages" and kind == "pattern":
         return [f"languages: {instance} is not two lower-case letters"]
     if "propertyNames" in error.schema_path and "pattern" in error.schema:

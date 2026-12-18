@@ -143,6 +143,11 @@ class AgentFilesTest(unittest.TestCase):
         for body in (task, branch):
             self.assertIn("a finding of kind `security` when the rule is a security rule", body)
 
+    def test_branch_reviewer_reads_the_documents_of_changed_folders(self):
+        branch = read_agent("branch-reviewer")[1]
+        for needle in ("project-profile.yaml", "<!-- describes: <folder>/ ... -->", "read the document against the diff"):
+            self.assertIn(needle, branch)
+
     def test_security_context_sources_exist(self):
         common = (REPO / "claude" / "workflow" / "common.md").read_text(encoding="utf-8")
         sectioned = ("AI-AND-LLM.md", "SUPPLY-CHAIN-AND-RELEASE.md", "DATA-ISOLATION-AND-LIFECYCLE.md",

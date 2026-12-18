@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import copy
-import datetime
 import importlib.util
 import json
 import os
@@ -19,12 +18,11 @@ from tests.helpers import REPO, TOOLS
 SCHEMA = REPO / "claude/skills/edge-cases/project-profile.schema.json"
 FIXTURES = REPO / "tests/fixtures/profiles"
 NAME_PATTERN = "^[a-z0-9][a-z0-9-]*$"
-TOP_KEYS = ["schema", "verified_at", "name", "description", "languages",
+TOP_KEYS = ["schema", "name", "description", "languages",
             "zones", "people", "data", "components", "flows"]
 
 VALID = {
     "schema": 2,
-    "verified_at": "abcdef0",
     "name": "demo",
     "description": "A demo project.",
     "languages": ["en"],
@@ -153,10 +151,6 @@ class ProfileCheckTest(unittest.TestCase):
             ("boolean name", lambda p: with_zone_key(True),
              f"zones: name True does not match {NAME_PATTERN}"),
             ("schema 3", change(["schema"], 3), "schema: 3 is not supported, use 2"),
-            ("integer verified_at", change(["verified_at"], 1234567),
-             "verified_at: must be a quoted string of 7 to 40 hexadecimal characters"),
-            ("date verified_at", change(["verified_at"], datetime.date(2024, 1, 1)),
-             "verified_at: must be a quoted string of 7 to 40 hexadecimal characters"),
             ("bad language", change(["languages"], ["RU"]),
              "languages: RU is not two lower-case letters"),
         ]

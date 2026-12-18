@@ -13,14 +13,14 @@ import unittest
 from pathlib import Path
 
 from tests.helpers import GIT_ENV, TOOLS, git_repo
-from tests.test_edge_freshness import COPY_NAME, PROFILE_TEXT
+from tests.profile_helpers import COPY_NAME, PROFILE_TEXT
 
 SPEC_REL = "docs/superpowers/specs/2026-10-19-x-design.md"
 CONTRACT_REL = "docs/superpowers/specs/2026-10-19-x-contract.json"
 PLAN_REL = "docs/superpowers/plans/2026-10-19-x.md"
 HAS_PROFILE_LIBS = (importlib.util.find_spec("yaml") is not None
                     and importlib.util.find_spec("jsonschema") is not None)
-NEEDS_PROFILE_LIBS = "edge-questions.py needs PyYAML and jsonschema for a fresh profile"
+NEEDS_PROFILE_LIBS = "edge-questions.py needs PyYAML and jsonschema to check a profile"
 
 
 def stage_repo(path: Path) -> Path:
@@ -217,19 +217,16 @@ def write_or_remove(path: Path, text: str | None) -> None:
         path.write_text(text, encoding="utf-8")
 
 
-def stamp_profile(repo: Path) -> None:
-    """Commit a fresh project profile; skip the calling test when PyYAML or jsonschema is absent."""
+def commit_profile(repo: Path) -> None:
+    """Commit a valid project profile; skip the calling test when PyYAML or jsonschema is absent."""
     if not HAS_PROFILE_LIBS:
         raise unittest.SkipTest(NEEDS_PROFILE_LIBS)
     env = {**os.environ, **GIT_ENV}
     (repo / "project-profile.yaml").write_text(PROFILE_TEXT)
     for command in (
-        ["git", "add", "-f", "project-profile.yaml"],
-        ["git", "commit", "-q", "--allow-empty", "-m", "profile"],
-        [sys.executable, str(TOOLS / "edge-questions.py"), "stamp", str(repo)],
         [sys.executable, str(TOOLS / "edge-questions.py"), "schema", str(repo)],
-        ["git", "add", "project-profile.yaml", COPY_NAME],
-        ["git", "commit", "-q", "-m", "stamp"],
+        ["git", "add", "-f", "project-profile.yaml", COPY_NAME],
+        ["git", "commit", "-q", "--allow-empty", "-m", "profile"],
     ):
         subprocess.run(command, cwd=repo, env=env, check=True, capture_output=True)
 
@@ -243,7 +240,7 @@ def build_spec_cycle(repo: Path, closed: int, spec_rel: str = SPEC_REL) -> None:
     if closed == 0:
         (repo / "project-profile.yaml").unlink(missing_ok=True)
     elif closed == 1:
-        stamp_profile(repo)
+        commit_profile(repo)
     spec.parent.mkdir(parents=True, exist_ok=True)
     spec.write_text(SPEC_TEXT if closed >= 5 else SPEC_WITHOUT_CHANGE_LINE)
     questions = {"questions": [{"id": "q1", "question": "Which store?"}]}

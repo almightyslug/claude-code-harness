@@ -1471,28 +1471,6 @@
       "reason": ""
     },
     {
-      "id": "298c2118",
-      "kind": "same-name",
-      "files": [
-        "tests/test_doc_fresh.py",
-        "tests/test_edge_freshness.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "0700602b",
-      "kind": "same-name",
-      "files": [
-        "tests/test_doc_fresh.py",
-        "tests/test_golden_make.py"
-      ],
-      "name": "commit",
-      "status": "found",
-      "reason": ""
-    },
-    {
       "id": "f8376a55",
       "kind": "jscpd",
       "files": [
@@ -1508,39 +1486,6 @@
       "files": [
         "tests/test_edge_copy.py",
         "tests/test_edge_select.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "f025881e",
-      "kind": "same-name",
-      "files": [
-        "tests/test_edge_freshness.py",
-        "tests/test_gate_guard.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "e6f94513",
-      "kind": "same-name",
-      "files": [
-        "tests/test_edge_freshness.py",
-        "tests/test_guard_files.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "5a4fc676",
-      "kind": "same-name",
-      "files": [
-        "tests/test_edge_freshness.py",
-        "tests/test_stage_step.py"
       ],
       "name": "setUp",
       "status": "found",

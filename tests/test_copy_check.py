@@ -490,7 +490,7 @@ class CopyCheckTest(unittest.TestCase):
     def test_check_jscpd_text(self):
         repo = self.lang_repo("py", "block_a", "block_b")
         (repo / "src" / "KNOWLEDGE.md").write_text(
-            "<!-- describes: src/ | verified_at: abc -->\n\n- the block: `src/block_a.py`\n"
+            "<!-- describes: src/ -->\n\n- the block: `src/block_a.py`\n"
         )
         with mock.patch.dict(os.environ, JSCPD_PATH):
             found = copy_check.jscpd_findings(repo, ("src/block_a.py", "src/block_b.py"))
@@ -613,7 +613,7 @@ class CopyCheckTest(unittest.TestCase):
         (repo / "pkg" / "a.py").write_text("x = 1\n")
         (repo / "build" / "out.py").write_text("x = 1\n")
         (repo / "pkg" / "KNOWLEDGE.md").write_text(
-            "<!-- describes: pkg/ | verified_at: abc -->\n"
+            "<!-- describes: pkg/ -->\n"
             "- owner: `pkg/a.py`\n"
             "- gone: `pkg/none.py`\n"
             "- ignored: `build/out.py`\n"
@@ -852,9 +852,7 @@ class CopyCheckTest(unittest.TestCase):
         for folder in ("claude/tools", "claude/hooks"):
             with self.subTest(folder=folder):
                 lines = (REPO / folder / "KNOWLEDGE.md").read_text().splitlines()
-                self.assertRegex(
-                    lines[0], rf"<!-- describes: {folder}/ \| verified_at: [0-9a-f]{{7,}} -->"
-                )
+                self.assertEqual(lines[0], f"<!-- describes: {folder}/ -->")
                 for module in sorted((REPO / folder).glob("_*.py")):
                     named = [line for line in lines if line.endswith(f"`{folder}/{module.name}`")]
                     self.assertEqual(len(named), 1, module.name)
