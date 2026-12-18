@@ -20,13 +20,19 @@
 Applies to messages, code comments, commit messages, pull request text, specs,
 plans, ADRs, reports and every other text, in every language.
 
-- **Say what is.** Do not contrast it with an alternative that nobody raised.
-  Forms of this pattern: "we add Yes and No buttons; we do not add a Help
-  button", "X, not Y", "X rather than Y", "instead of Y", "this is not X, it
-  is Y", a negative tail such as ", no guessing". A negative is permitted only
-  when it corrects something that the user, the spec or the code actually said
-  or did, or when it states a real limit (a maximum, a forbidden input, a
-  failure mode).
+- **State the wanted behaviour.** Each sentence says what is true or what the
+  reader does, so the text alone tells the reader the next action.
+  - After a removal, the text describes what stays and where it is now. The
+    commit message and the pull request say what was removed. Example: the list
+    of defects moves from a file to the issues, and the guide then says "Each
+    known defect is an issue with the label `tech-debt`."
+  - A limit belongs in the text when the reader can meet it in this work: a
+    maximum, a forbidden input, a failure mode, a command that destroys data.
+    Name it together with the right action: "Stage files by name: `git add -A`
+    also takes the work of another agent."
+  - Before you send or save a text, read each instruction that holds a negative
+    ("not", "no", "never", "instead of", "rather than"). Write it as the action
+    that it wants. When no action is left, delete the instruction.
 - **Exclusions go into one "Out of scope" list** in a spec, plan or ADR. List
   only the items that the user or the discussion raised, each with its reason.
   If nobody raised an exclusion, the document has no such list.
