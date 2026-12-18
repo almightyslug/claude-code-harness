@@ -143,10 +143,21 @@ class AgentFilesTest(unittest.TestCase):
         for body in (task, branch):
             self.assertIn("a finding of kind `security` when the rule is a security rule", body)
 
-    def test_branch_reviewer_reads_the_documents_of_changed_folders(self):
-        branch = read_agent("branch-reviewer")[1]
-        for needle in ("project-profile.yaml", "<!-- describes: <folder>/ ... -->", "read the document against the diff"):
-            self.assertIn(needle, branch)
+    def test_each_role_keeps_the_documents_of_changed_folders_true(self):
+        header = "<!-- describes:"
+        self.assertIn(
+            "A task lists and corrects each document whose `describes:` line names its folder.",
+            " ".join((REPO / "claude" / "workflow" / "plan.md").read_text(encoding="utf-8").split()),
+        )
+        texts = {
+            "implementer": (read_agent("implementer")[1], "Correct each statement that your change makes untrue"),
+            "task-reviewer": (read_agent("task-reviewer")[1], "read the document against the diff"),
+            "branch-reviewer": (read_agent("branch-reviewer")[1], "read the document against the diff"),
+        }
+        for name, (text, rule) in texts.items():
+            with self.subTest(name):
+                self.assertIn(header, text)
+                self.assertIn(rule, text)
 
     def test_security_context_sources_exist(self):
         common = (REPO / "claude" / "workflow" / "common.md").read_text(encoding="utf-8")

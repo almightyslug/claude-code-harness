@@ -94,9 +94,7 @@ Its format is `project-profile.schema.json`."
 Plan rules: when this section changed `project-profile.yaml`, the first plan
 task lists it in its files and commits the change. The plan has one task that
 merges the zones, people, data, components and flows of the design file into
-`project-profile.yaml`. A plan task that changes a folder of a document with
-the first line `<!-- describes: <folder>/ ... -->` also corrects what becomes
-untrue in this document.
+`project-profile.yaml`.
 
 ## 2. Design inputs
 

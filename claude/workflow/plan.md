@@ -29,6 +29,8 @@ A repo's own CLAUDE.md wins on conflict.
    Before a task adds a function, the plan names the `KNOWLEDGE.md` of the
    package and the owner module that the task uses, or says that the
    knowledge is new and adds its map line.
+   A task lists and corrects each document whose `describes:` line names its
+   folder.
    Missing analyzers of `practices-check.py`: Task 1 names them in one line
    `Analyzers: <item id>, ...` and its `Modify:` line names each file that a
    command item calls; an analyzer that `Checks:` cannot reach goes into that
