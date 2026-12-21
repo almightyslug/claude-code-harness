@@ -145,10 +145,40 @@ class ThreatModelTest(unittest.TestCase):
         branch["flows"]["send-list"] = {"from": "importer", "to": "browser"}
         text = render(load_model(self.new_repo(changed({"accepted": LIMIT}), branch)))
         self.assertIn("send-list: to browser", section(text, "importer"))
+        self.assertEqual(text.count("\n## web\n"), 1)
         effective, proposed = section(text, "web").split("proposed in this branch, no effect")
         self.assertIn(f"runs-code: {LIMIT['runs-code']}", effective)
         self.assertNotIn(OTHER["runs-code"], effective)
         self.assertIn(f"runs-code: {OTHER['runs-code']}", proposed)
+
+    def test_limits_of_a_component_with_no_section(self):
+        def with_browser(accepted: dict | None) -> dict:
+            profile = copy.deepcopy(FACTS)
+            if accepted is not None:
+                profile["components"]["browser"]["accepted"] = accepted
+            return profile
+
+        def moved() -> dict:
+            profile = with_browser(None)
+            profile["components"]["app"] = {**profile["components"].pop("browser"), "accepted": LIMIT}
+            profile["flows"]["web-request"]["from"] = "app"
+            return profile
+
+        effective, added = "- accepted:\n  - runs-code: ", "- proposed in this branch, no effect:\n  - runs-code: "
+        old, new = LIMIT["runs-code"], OTHER["runs-code"]
+        rows = [
+            ("added", None, with_browser(LIMIT), {"browser": f"- accepted: none\n{added}{old}\n"}),
+            ("changed", LIMIT, with_browser(OTHER), {"browser": f"{effective}{old}\n{added}{new}\n"}),
+            ("in effect", LIMIT, with_browser(LIMIT), {"browser": f"{effective}{old}\n"}),
+            ("the branch renames the component", LIMIT, moved(),
+             {"browser": f"{effective}{old}\n", "app": f"- accepted: none\n{added}{old}\n"}),
+        ]
+        for name, base, branch, expected in rows:
+            with self.subTest(name):
+                text = render(load_model(self.new_repo(with_browser(base), branch)))
+                self.assertTrue(text.endswith("\n\nThe profile has all facts.\n"), text)
+                body = text.removesuffix("\nThe profile has all facts.\n")
+                self.assertEqual({component: section(body, component).strip("\n") + "\n" for component in expected}, expected)
 
     def test_which_version_counts(self):
         rows = [

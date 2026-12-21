@@ -121,6 +121,16 @@ class Model:
         sources = dict.fromkeys(source for version in versions for source in version or [])
         return ", ".join(sources) or "only files of the developer"
 
+    def _limits_without_section(self) -> list[str]:
+        """Return each component with a limit and no section: it is external, or the branch removes it."""
+        owners = [*(owner for owner, _ in limits(self._base)), *(change.component for change in self.proposed())]
+        return [name for name in dict.fromkeys(owners) if name not in self._sections()]
+
+    def _limit_lines(self, name: str) -> list[str]:
+        proposed = [f"{change.name}: {change.new}" for change in self.proposed() if change.component == name]
+        return [*_group("accepted", [f"{limit}: {text}" for limit, text in self.accepted(name).items()]),
+                *(_group("proposed in this branch, no effect", proposed) if proposed else [])]
+
     def _section(self, name: str) -> list[str]:
         component = self._component(name)
         kind = component.get("kind", ABSENT)
@@ -130,7 +140,6 @@ class Model:
                    for flow, fields in self._flows(name, "to").items()]
         data = [f"{item}: class {self._now['data'].get(item, {}).get('class', ABSENT)}, "
                 f"gives: {self._gives(item) or ABSENT}" for item in self._in_reach(name)]
-        proposed = [f"{change.name}: {change.new}" for change in self.proposed() if change.component == name]
         missing = self.missing(name)
         return [
             f"## {one_line(name)}", "",
@@ -142,17 +151,21 @@ class Model:
                                 for flow, fields in self._flows(name, "from").items()]),
             _bullet(f"writes: {', '.join(self._written(name)) or 'none'}"),
             *_group("data in reach", data),
-            *_group("accepted", [f"{limit}: {text}" for limit, text in self.accepted(name).items()]),
-            *(_group("proposed in this branch, no effect", proposed) if proposed else []),
+            *self._limit_lines(name),
             _bullet(f"facts: incomplete: {', '.join(missing)}" if missing else "facts: complete"), "",
         ]
 
 
 def render(model: Model) -> str:
-    """Return the whole output: the index, a section for each component that is not external, and the last line."""
+    """Return the whole output: the index, a section for each component that is not external, and the last line.
+
+    Each other component with an accepted limit has a section with its limits only.
+    """
     lines = ["# Components", "", *map(model._index_line, model.components()), ""]
     for name in model._sections():
         lines += model._section(name)
+    for name in model._limits_without_section():
+        lines += [f"## {one_line(name)}", "", *model._limit_lines(name), ""]
     return "\n".join([*lines, last_line(model)]) + "\n"
 
 
