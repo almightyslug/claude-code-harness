@@ -1,6 +1,7 @@
 """The local list of technical debt, a file that git ignores."""
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
@@ -23,6 +24,7 @@ INTRODUCTION = """# Local technical debt
 This file stays on this machine: git ignores it. `report.py record-debt` adds an entry for each recorded finding.
 """
 FIX_SIZES = {"small": "easy", "medium": "medium", "large": "hard"}
+ABSENT = "not in the findings log"
 RECORDED = re.compile(r"(\d{4}-\d{2}-\d{2}), cycle (.+)")
 
 
@@ -59,16 +61,20 @@ def keep_out_of_git(main_root: Path) -> None:
 
 
 def debt_entry(entry: dict[str, str], date: str, cycle: str) -> str:
-    """Return the text of the list for an entry of the findings log, given as its values."""
+    """Return the text of the list for an entry of the findings log, given as its values.
+
+    A cost that is no known size stands as it is. An incomplete assessment leaves the risk of the log.
+    """
     assessment = entry_assessment(f"\n- Assessment: {entry.get('Assessment', '{}')}")
-    risk, fix = entry["Risk"], FIX_SIZES[entry["Cost"]]
-    if assessment:
+    defect, place, risk, cost = (entry.get(key, ABSENT) for key in ("What is wrong", "Where", "Risk", "Cost"))
+    fix = FIX_SIZES.get(cost, cost)
+    with contextlib.suppress(KeyError, TypeError):  # the entry has no assessment, or a person broke its line
         limits = "; ".join(control["what"] for control in assessment["controls"]) or "nothing was found"
         risk = (f"{assessment['who']} can {assessment['reaches']} through {assessment['entry']}. "
                 f"What limits it: {limits}.")
         fix += f" - closes the class at {assessment['class_point']}"
-    values = [("Recorded", f"{date}, cycle {cycle}"), ("What is wrong", entry["What is wrong"]),
-              ("Where", entry["Where"]), ("What it risks", risk), ("Fix", fix)]
+    values = [("Recorded", f"{date}, cycle {cycle}"), ("What is wrong", defect), ("Where", place),
+              ("What it risks", risk), ("Fix", fix)]
     if "Assessment" in entry:
         values.append(("Assessment", entry["Assessment"]))
     lines = [f"## {entry['Title']}", "", *(f"- {key}: {one_line(value)}" for key, value in values)]

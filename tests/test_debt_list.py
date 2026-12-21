@@ -67,6 +67,9 @@ class DebtCase(SecurityCase):
         self.assertEqual(printed.group(2), str(self.list))
         return int(printed.group(1))
 
+    def answer(self, option: str, *more: str, entry: str = "F1", answer: str = "My answer") -> tuple[int, str, str]:
+        return self.run_tool("answer", "--entry", entry, "--option", option, "--owner-answer", answer, *more)
+
     def titles(self) -> list[str]:
         return re.findall(r"(?m)^## (.*)$", self.list.read_text())
 
@@ -103,6 +106,36 @@ class RecordDebtTest(DebtCase):
         self.record()
         self.assertTrue(self.list.read_text().endswith(
             "- Where: src/Q1.py:1\n- What it risks: why Q1\n- Fix: easy\n"), self.list.read_text())
+
+    def test_an_unexpected_value_does_not_stop_the_list(self):
+        plain = logged(1, CAP, finding("Q1", fix_cost="unknown"))
+        rated = logged(1, DEBT_STATUS)
+        absent = "not in the findings log"
+        rows = [
+            ("unknown cost", plain, "- Fix: unknown"),
+            ("cost in words", plain.replace("Cost: unknown", "Cost: small to medium (one path)"),
+             "- Fix: small to medium (one path)"),
+            ("rated finding with an unknown cost", rated.replace("Cost: small", "Cost: unknown"),
+             "- Fix: unknown - closes the class at src/a.py:1"),
+            ("no cost", plain.replace("- Cost: unknown\n", ""), f"- Fix: {absent}"),
+            ("no risk", plain.replace("- Risk: why Q1\n", ""), f"- What it risks: {absent}"),
+            ("no defect text", plain.replace("- What is wrong: what Q1\n", ""), f"- What is wrong: {absent}"),
+            ("no place", plain.replace("- Where: src/Q1.py:1\n", ""), f"- Where: {absent}"),
+            ("assessment with no controls", rated.replace('"controls"', '"other"'), "- What it risks: why S1"),
+            ("assessment with controls in words", rated.replace('"controls": []', '"controls": ["a check"]'),
+             "- What it risks: why S1"),
+            ("assessment that is no JSON", rated.replace('Assessment: {', 'Assessment: '), "- What it risks: why S1"),
+        ]
+        for name, entry, line in rows:
+            with self.subTest(name):
+                self.list.unlink(missing_ok=True)
+                self.write_log(entry, logged(2, DEBT_STATUS))
+                if CAP in entry:
+                    self.assertEqual(self.answer("record"), (0, "", ""))
+                self.assertEqual(self.record(), 2)
+                self.assertIn(line, self.list.read_text().splitlines())
+                self.assertEqual(self.titles()[1], "Title S2")
+                self.assertEqual(self.record(), 0)
 
     def test_a_line_break_makes_no_line_of_its_own(self):
         forged = "x\n## Other\n- Where: src/b.py:1"

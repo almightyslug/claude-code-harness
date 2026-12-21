@@ -66,9 +66,6 @@ def profile_with(component: str) -> str:
 
 
 class AnswerCase(DebtCase):
-    def answer(self, option: str, *more: str, entry: str = "F1", answer: str = "My answer") -> tuple[int, str, str]:
-        return self.run_tool("answer", "--entry", entry, "--option", option, "--owner-answer", answer, *more)
-
     def accept(self, name: str = NAME, text: str = TEXT, **kwargs: str) -> tuple[int, str, str]:
         return self.answer("accept", "--name", name, "--text", text, **kwargs)
 
