@@ -56,6 +56,34 @@ class FindingsLogTest(unittest.TestCase):
         expected = FIRST + log_entry(2, changed, "Task 1", OWNER_DECIDED) + LAST
         self.assertEqual(self.log.read_bytes(), expected.encode())
 
+    def test_put_entry_keeps_each_line_by_hand_of_its_entry(self):
+        def full(what: str) -> str:
+            return log_entry(2, {**ITEM, "what": what}, "Task 1", STAGE_DECIDED, ["F1"], ["a", "b"])
+
+        old, new = full("what"), full("another text")
+        top, bottom = old.split("- Status:")
+        rows = [
+            ("list line directly below", old + "{}\n", "- my note by hand"),
+            ("list line with a colon", old + "{}\n", "- My note: by hand"),
+            ("last line of the log", old + "{}", "- my note by hand"),
+            ("wrapped list line", old + "{}\n", "- my note\n  by hand\n- and one more"),
+            ("ruling below", old + "{}\n", "- Ruling: accept: keep\n- Cost if wrong: low"),
+            ("inside the entry", top + "{}\n- Status:" + bottom, "- my note\n  by hand"),
+        ]
+        self.seed("")
+        for name, form, note in rows:
+            text = "# Findings log: x\n\n" + form.format(note)
+            with self.subTest(name, rendered="equal"):
+                self.log.write_text(text)
+                before = self.log.stat()
+                put_entry(self.log, lambda entry: entry == old, lambda number: old)
+                self.assertEqual((self.log.read_text(), self.log.stat().st_ino), (text, before.st_ino))
+            with self.subTest(name, rendered="changed"):
+                self.log.write_text(text)
+                put_entry(self.log, lambda entry: entry == old, lambda number: new)
+                end = "" if text.endswith(note) else "\n"
+                self.assertEqual(self.log.read_text(), "# Findings log: x\n\n" + new + note + end)
+
     def test_put_entry_appends_with_the_next_number(self):
         self.seed(FIRST + OWN + LAST)
         put_entry(self.log, lambda entry: "by hand" in entry, lambda number: f"## F{number}. New\n")

@@ -16,8 +16,11 @@ STAGE_DECIDED = "decided by the stage"
 OWNER_DECIDED = "decided by the owner"
 OWNER_QUESTION = "question for the owner"
 ENTRY_HEADING = re.compile(r"^## F(\d+)\. (.*)$")
-# The heading, one empty line and the list directly below it; the text after them belongs to the owner.
-ENTRY = re.compile(r"^## F(\d+)\. .*\n?(?:\r?\n)?(?:- .*\n?)*", re.MULTILINE)
+# Each key that an entry can have; put_entry keeps a line with another key as a line by hand.
+ENTRY_KEYS = ("Where", "What is wrong", "Risk", "Cost", "Source", "Class", "Status", "Earlier ids", "Options")
+# The heading, one empty line and the lines up to the next empty line or heading.
+ENTRY = re.compile(r"^## F(\d+)\. .*\n?(?:\r?\n)?(?:(?!## |\r?\n).+\n?)*", re.MULTILINE)
+WRITTEN_LINE = re.compile(rf"## F\d+\. |\r?\n|- (?:{'|'.join(ENTRY_KEYS)}):")
 
 
 def one_line(text: str) -> str:
@@ -85,17 +88,29 @@ def log_entry(number: int, item: dict, source: str, status: str | None = None, e
     return "\n".join(lines) + "\n"
 
 
+def split_entry(block: str) -> tuple[str, str]:
+    """Return the entry as a writer rendered it, and the lines by hand between and directly below its lines."""
+    written, by_hand = "", ""
+    for line in re.findall(r".*\n|.+", block):
+        if WRITTEN_LINE.match(line):
+            written += line
+        else:
+            by_hand += line
+    return written, by_hand
+
+
 def put_entry(path: Path, match: Callable[[str], bool], render: Callable[[int], str]) -> None:
     """Replace the entry that match accepts and keep its number, or append an entry with the next number.
 
-    An entry is its heading and the list directly below it. An equal text writes nothing.
+    A line by hand stays, directly below the entry. An equal text writes nothing.
     """
     with log_lock(path):
         text, highest, _ = read_log(str(path))
-        found = next((entry for entry in ENTRY.finditer(text) if match(entry.group())), None)
-        if found is None:
-            changed = with_entries(path, text, [render(highest + 1)])
-        else:
-            changed = text[:found.start()] + render(int(found.group(1))) + text[found.end():]
-        if changed != text:
-            write_log(path, changed)
+        for block in ENTRY.finditer(text):
+            written, by_hand = split_entry(block.group())
+            if match(written):
+                entry = render(int(block.group(1)))
+                if entry != written:
+                    write_log(path, text[:block.start()] + entry + by_hand + text[block.end():])
+                return
+        write_log(path, with_entries(path, text, [render(highest + 1)]))
