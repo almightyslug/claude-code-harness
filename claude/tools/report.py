@@ -17,7 +17,8 @@ route --fix-base names the commit before the fix round; a re-reviewer needs it. 
 level critical or high gets an entry with the Status fixed, what changed and the changed lines without tests.
 route keeps each report that it refuses, and demands each finding of a refused report of the agent.
 A security finding that a later review judges again keeps its entry: route replaces the judgement of the entry with the
-same title and place that waits for an answer of the owner or is technical debt.
+same title and place that waits for an answer of the owner or is technical debt. An entry that waits for an answer
+changes only for a finding of the same class.
 With several findings of one title and place in the report, the component, the class and the result must match too.
 With several of them in the log, a question stays open and the other judgement gets an entry of its own.
 route --task also writes each question of the report to the findings log and prints their number.

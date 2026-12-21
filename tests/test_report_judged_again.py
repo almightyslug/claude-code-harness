@@ -278,6 +278,9 @@ class SeveralInLogTest(FixedCase):
              [QUESTION, STOP, REPAIRED]),
             ("a class stop: open", [*other_stop, (FINAL, 2, security("S2", state="not_addressed", **OTHER_CLASS))],
              [QUESTION, STOP, CAP]),
+            ("a class stop of another component", [(1, 0, question), (FINAL, 0, security("S2", fields=RUNNER, **SAME)),
+             (FINAL, 1, security("S2", state="not_addressed", fields=RUNNER, **SAME)),
+             (FINAL, 2, closed("gone", "S2", component="runner") | SAME)], [QUESTION, STOP, GONE]),
         ])
 
     def test_one_finding_with_a_class_stop_keeps_one_open_entry(self):
@@ -290,7 +293,7 @@ class SeveralInLogTest(FixedCase):
             ("fixed", [*stopped, (FINAL, 2, addressed(**SAME))], [REPAIRED, STOP]),
             ("closed", [*stopped, (FINAL, 2, gone)], [GONE, STOP]),
             ("open after the cap, then closed", [*capped, (FINAL, 0, gone)], [STOP, GONE]),
-            ("another class after the cap", [*capped, (FINAL, 0, gone | OTHER_CLASS)], [STOP, GONE]),
+            ("another class after the cap", [*capped, (FINAL, 0, gone | OTHER_CLASS)], [STOP, CAP, GONE]),
         ])
 
     def test_a_question_of_the_log_becomes_open_after_the_cap(self):
@@ -310,9 +313,38 @@ class SeveralInLogTest(FixedCase):
             ("the second finding first", [(1, 0, first), (FINAL, 0, second, first)], [QUESTION, QUESTION]),
             ("fixed in one round", [(1, 0, security(**SAME), security("S2", **OTHER_CLASS)),
                                     (1, 1, addressed(**SAME), addressed("S2", **OTHER_CLASS))], [REPAIRED, REPAIRED]),
-            ("one finding that gets another class", [(1, 0, first), (FINAL, 0, second)], [QUESTION]),
+            ("one finding that gets another class", [(1, 0, first), (FINAL, 0, second)], [QUESTION, QUESTION]),
         ])
-        self.assertIn("- Class: class-s2", self.entry())
+
+    def test_f39_the_fix_of_another_class_leaves_the_question_open(self):
+        question, repaired = security(in_task=False, **SAME), addressed("S2", **OTHER_CLASS)
+        self.check([(name, [(FINAL, 0, question, security("S2", fields=fields, **OTHER_CLASS)), (FINAL, 1, repaired)],
+                     [QUESTION, REPAIRED])
+                    for name, fields in (("the same component", {}), ("another component", RUNNER))])
+        self.assertIn("- Class: class-s1\n", self.entries()[0])
+
+    def test_f39_a_finding_of_another_class_leaves_a_waiting_entry_open(self):
+        again = security(state="not_addressed", **SAME)
+        waiting = [("a question", [(1, 0, security(in_task=False, **SAME))], [QUESTION]),
+                   ("open after the cap", [(1, 0, security(**SAME)), (1, 2, again)], [CAP])]
+        for component in ({}, RUNNER):
+            path = {"fields": component, **OTHER_CLASS}
+            lower = {"severity": "minor", "fields": {**component, **MEDIUM}, **OTHER_CLASS}
+            gone = closed("gone", "S2", component=component.get("component", "publisher")) | OTHER_CLASS
+            blocking = finding("Q1")
+            later = [
+                ("closed", [(FINAL, 0, gone)], [GONE]),
+                ("technical debt", [(FINAL, 0, security("S2", **lower))], [DEBT]),
+                ("technical debt, then closed", [(FINAL, 0, security("S2", **lower)), (FINAL, 0, gone)], [GONE]),
+                ("fixed", [(FINAL, 0, security("S2", **path)), (FINAL, 1, addressed("S2", **OTHER_CLASS))], [REPAIRED]),
+                ("open after the last round", [(FINAL, 0, security("S2", **path)),
+                                               (FINAL, 2, security("S2", state="not_addressed", **path))], [CAP]),
+                ("a fixed medium finding", [(FINAL, 0, security("S2", **lower), blocking),
+                                            (FINAL, 1, addressed("S2", severity="minor", **OTHER_CLASS),
+                                             {**blocking, "state": "addressed"})], []),
+            ]
+            self.check([(f"{old}, {new}, {component.get('component', 'the same component')}", first + then, had + added)
+                        for old, first, had in waiting for new, then, added in later])
 
 
 class LaterTaskTest(SecurityCase):

@@ -137,9 +137,10 @@ def open_entry(text: str, key: tuple[str, str], wanted: dict, asks: bool, shared
     """Return the open entry of the log whose judgement a finding with the title and place key replaces.
 
     The entry nearest to the assessment wanted counts, and only when it is the only one. shared tells that the report
-    has several findings of this title and place: then the component, the class and the result must match. When the
-    log has several of them, a question stays, unless the finding asks the owner with the same judgement. taken has
-    the numbers of the entries that other findings replaced.
+    has several findings of this title and place: then the component, the class and the result must match. A question
+    changes only for a finding of the same class. When the log has several findings of this title and place, that
+    finding must also ask the owner with the same judgement. taken has the numbers of the entries that other findings
+    replaced.
     """
     findings = _findings_at(text, key)
     waiting = [entry for entry in findings
@@ -150,9 +151,10 @@ def open_entry(text: str, key: tuple[str, str], wanted: dict, asks: bool, shared
     for fields, entries in steps:
         same = [entry for entry in entries if entry.has(wanted, fields)]
         if len(same) == 1:
-            stays = (len(findings) > 1 and same[0].values["Status"] in NEEDS_ANSWER
-                     and not (asks and same[0].has(wanted, JUDGEMENT)))
-            return same[0].block if same[0] in waiting and not stays else None
+            found = same[0]
+            is_same = asks and found.has(wanted, JUDGEMENT) if len(findings) > 1 else found.has(wanted, ("class",))
+            stays = found.values.get("Status") in NEEDS_ANSWER and not is_same
+            return found.block if found in waiting and not stays else None
     return None
 
 

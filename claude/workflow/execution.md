@@ -271,6 +271,9 @@ finds it by the title and the place of the finding and replaces its judgement
 under the same number: it becomes a question, `open after cap`, `technical debt`,
 `fixed` or closed. A medium or low finding that a fix round closed gets
 `closed: gone`. During a fix round the entry stays as it is until the re-review.
+An entry with the Status `security question` or `open after cap` changes only
+for a finding of the same class. A finding of another class gets an entry of its
+own; a medium or low one that a fix round closed adds no entry.
 A question that the final review asks stays with it when the review of a later
 task finds the same defect outside its task. When the log holds several findings
 with this title and place, a question stays open: only a finding that asks the
