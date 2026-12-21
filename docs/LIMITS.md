@@ -10,3 +10,14 @@ This register lists the numbers that a change added or changed since 2026-12-13.
 - Shares: context of the implementer and of each reviewer with the four language files and llm.md, at most 150 lines each; all at their maximum, a task in four languages with a model call reads 1130 lines of rules
 - Where: tests/test_practices.py:10
 - Review: 2026-12-13-number-ranges - owner decision - the owner chose the larger limit, because the approved design puts the full rule into common.md
+
+### Seconds before a sign of progress
+- Was: 3 seconds in cycle-stats.py; threat_model.py uses the same constant
+- Exact answer: the script cannot know how long git takes on a repository, so no exact moment exists; PROGRESS_DELAY_SECONDS of cycle-stats.py has the same purpose and moves to a shared module
+- Caused by: a slow disk or a very large repository
+- Controls: when threat_model.py says that it still works
+- Changed by: nobody
+- Value: 3 seconds - the default answer of the edge-case catalog, which the owner accepted (source: judgement)
+- Shares: none
+- Where: claude/tools/_progress.py:9
+- Review: 2026-12-21-finding-assessment - accepted - the value of cycle-stats.py stays, and both commands now share one constant

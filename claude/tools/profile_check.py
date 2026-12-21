@@ -68,16 +68,38 @@ def load_profile(path: Path) -> tuple[dict, list[str]]:
     try:
         if path.stat().st_size > MAX_BYTES:
             return {}, [f"{path}: larger than 1 MB"]
-        data = yaml.load(path.read_text(encoding="utf-8"), Loader=_unique_key_loader())
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as err:
+        return {}, [f"{path}: cannot read: {_first_line(err)}"]
+    return parse_profile(text, str(path))
+
+
+def parse_profile(text: str, name: str) -> tuple[dict, list[str]]:
+    """Parse the YAML text of a profile; return the mapping and its defect lines, or ({}, lines) on a defect.
+
+    name stands at the start of each defect line.
+    """
+    try:
+        data = yaml.load(text, Loader=_unique_key_loader())
     except _DuplicateKey as err:
-        return {}, [f"{path}: key {err.key} occurs two times"]
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as err:
-        return {}, [f"{path}: cannot read: {str(err).splitlines()[0] if str(err) else type(err).__name__}"]
+        return {}, [f"{name}: key {err.key} occurs two times"]
+    except yaml.reader.ReaderError as err:
+        line = text.count("\n", 0, err.position) + 1
+        return {}, [f"{name}: cannot read: line {line}: {err.reason}"]
+    except yaml.MarkedYAMLError as err:
+        return {}, [f"{name}: cannot read: line {err.problem_mark.line + 1}: {err.problem}"]
+    # The loader raises plain Python errors too: for an impossible date, a wrong explicit tag, very deep nesting.
+    except Exception as err:  # noqa: BLE001
+        return {}, [f"{name}: cannot read: {_first_line(err)}"]
     if data is None:
         return {}, []
     if not isinstance(data, dict):
-        return {}, [f"{path}: must be a mapping"]
+        return {}, [f"{name}: must be a mapping"]
     return data, []
+
+
+def _first_line(err: Exception) -> str:
+    return str(err).splitlines()[0] if str(err) else type(err).__name__
 
 
 def is_old_format(profile: dict) -> bool:

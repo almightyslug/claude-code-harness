@@ -19,6 +19,11 @@ class GuardPathsTest(unittest.TestCase):
                      "claude/tools/_settled.py", "claude/tools/_task_settle.py"):
             self.assertTrue(is_guard(path), path)
 
+    def test_the_sources_of_an_accepted_limit_are_guard_paths(self):
+        for path in ("claude/tools/threat_model.py", "claude/tools/_accepted_limits.py",
+                     "claude/tools/profile_check.py"):
+            self.assertTrue(is_guard(path), path)
+
     def test_home_installer_is_a_guard_path(self):
         self.assertTrue(is_guard("install_home/main.py"))
 

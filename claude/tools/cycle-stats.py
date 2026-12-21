@@ -13,7 +13,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from datetime import datetime, timezone
 
@@ -27,6 +26,7 @@ from _paths import main_repo_root, project_root, repo_key  # noqa: E402
 import _dead_weight  # noqa: E402
 import _transcripts  # noqa: E402
 from _findings_log import decision_counts, log_path, read_log  # noqa: E402
+from _progress import progress  # noqa: E402
 
 GAP_LIMIT_SECONDS = 15 * 60
 REVIEWER_TYPES = {
@@ -43,7 +43,6 @@ STAGES = ("spec", "plan", "execution", "final review")
 TASK_HEADING = re.compile(r"^### Task \d+:", re.MULTILINE)
 TASK_HEAD = re.compile(r"^task \d+ of \d+: ")
 MARK_MAX_AGE_SECONDS = 14 * 24 * 3600
-PROGRESS_DELAY_SECONDS = 3
 PAST_CYCLES_SHOWN = 5
 OUTCOME_LOG = "node-outcomes.jsonl"
 BLOCKED_OUTCOMES = ("blocked", "needs_context")
@@ -632,10 +631,6 @@ def _count_tasks(plan_path: str) -> int:
         return 0
 
 
-def _print_progress() -> None:
-    print("Counting the session logs...", file=sys.stderr, flush=True)
-
-
 def _close(args: argparse.Namespace, root: str) -> int:
     now = float(int(time.time()))
     state = _state_dir()
@@ -683,15 +678,10 @@ def _close(args: argparse.Namespace, root: str) -> int:
         approx = True
         reason = reason or str(existing.get("approx_reason") or "")
 
-    timer = threading.Timer(PROGRESS_DELAY_SECONDS, _print_progress)
-    timer.daemon = True
-    timer.start()
-    try:
+    with progress("Counting the session logs..."):
         result = count(
             transcript_folders(root, _config_dir()), start, end, _final_review_start(root, name)
         )
-    finally:
-        timer.cancel()
     if not result["events"] or not result["usage_total"]:
         print(f"No session logs of this repository in the time of the cycle ({_local(start)} - {_local(end)}). "
               "Check --start and --end.")

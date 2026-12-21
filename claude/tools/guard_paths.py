@@ -8,7 +8,7 @@ GUARD_NAMES = {
     "settings.json", "settings.local.json", "install.sh", "stage.py", "deferred.py",
     "guard_paths.py", "task_driver.py", "task_accept.py", "report.py", "short-path.py", "short-path.toml",
     "_findings_log.py", "_settled.py", "_task_settle.py", "plan-check.mjs", "todo-check.mjs", "install-root.sh",
-    "managed-settings.json", "colima-mounts.yaml",
+    "managed-settings.json", "colima-mounts.yaml", "threat_model.py", "_accepted_limits.py", "profile_check.py",
 }
 
 
