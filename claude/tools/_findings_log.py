@@ -1,6 +1,7 @@
 """The findings log of a plan: its path, its lock and its entries."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -16,11 +17,15 @@ STAGE_DECIDED = "decided by the stage"
 OWNER_DECIDED = "decided by the owner"
 OWNER_QUESTION = "question for the owner"
 ENTRY_HEADING = re.compile(r"^## F(\d+)\. (.*)$")
-# Each key that an entry can have; put_entry keeps a line with another key as a line by hand.
+# Each key that the entry of a finding, and of a settled item, can have; put_entry keeps a line with another key
+# as a line by hand.
 ENTRY_KEYS = ("Where", "What is wrong", "Risk", "Cost", "Source", "Class", "Status", "Earlier ids", "Options")
+SETTLED_KEYS = ("File", "Question", "Choice", "Why", "Cost if wrong", "Owner answer", "Source", "Status")
 # The heading, one empty line and the lines up to the next empty line or heading.
 ENTRY = re.compile(r"^## F(\d+)\. .*\n?(?:\r?\n)?(?:(?!## |\r?\n).+\n?)*", re.MULTILINE)
 WRITTEN_LINE = re.compile(rf"## F\d+\. |\r?\n|- (?:{'|'.join(ENTRY_KEYS)}):")
+SETTLED_LINE = re.compile(rf"## F\d+\. |\r?\n|- (?:{'|'.join(SETTLED_KEYS)}):")
+SETTLED_ENTRY = re.compile(r"## F\d+\. .*\n\r?\n- (?:File|Question): ")
 
 
 def one_line(text: str) -> str:
@@ -88,11 +93,46 @@ def log_entry(number: int, item: dict, source: str, status: str | None = None, e
     return "\n".join(lines) + "\n"
 
 
+def shown_path(path: str) -> str:
+    """Return the path on one line; a path that white space would change is a JSON string."""
+    return path if path == one_line(path) else json.dumps(path)
+
+
+def settled_line(record: dict) -> str:
+    """Return the line of an entry that names the item of a settled record."""
+    if record["kind"] == "file":
+        return f"- File: {shown_path(record['path'])}"
+    return f"- Question: {one_line(record['question'])}"
+
+
+def settled_entry(number: int, task: int, record: dict) -> str:
+    """Return the text of the entry of a settled item, with each value on one line."""
+    why = record["why"]
+    if record["kind"] == "file":
+        title = f"File outside the plan: {shown_path(record['path'])}"
+        why = f"{why.rstrip('.')}. Reason of the agent: {record['reason']}"
+    else:
+        title = f"Question of the agent: {one_line(record['question'])}"
+    values = [("Choice", record["choice"]), ("Why", why), ("Cost if wrong", record["cost"])]
+    if record["owner_answer"] is not None:
+        values.append(("Owner answer", record["owner_answer"]))
+    values += [("Source", f"Task {task}"), ("Status", record["status"])]
+    lines = [f"## F{number}. {title}", "", settled_line(record),
+             *(f"- {key}: {one_line(value)}" for key, value in values)]
+    return "\n".join(lines) + "\n"
+
+
+def is_settled_entry(chunk: str, task: int, record: dict) -> bool:
+    """Tell whether the entry is the one of the settled item of the task."""
+    return {settled_line(record), f"- Source: Task {task}"} <= set(chunk.splitlines())
+
+
 def split_entry(block: str) -> tuple[str, str]:
     """Return the entry as a writer rendered it, and the lines by hand between and directly below its lines."""
+    written_line = SETTLED_LINE if SETTLED_ENTRY.match(block) else WRITTEN_LINE
     written, by_hand = "", ""
     for line in re.findall(r".*\n|.+", block):
-        if WRITTEN_LINE.match(line):
+        if written_line.match(line):
             written += line
         else:
             by_hand += line

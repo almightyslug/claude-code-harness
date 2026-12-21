@@ -5,6 +5,8 @@
 - the files that a plan task block lists: `claude/tools/_plan_files.py`
 - explanation of a sandbox permission error on the config folder: `claude/tools/_sandbox_hint.py`
 - the lock and the JSON file helpers of the state files of a cycle folder: `claude/tools/_state.py`
+- the items of a report that the stage settles, their records in the driver state, the log and the focus: `claude/tools/_settled.py`
+- the command `stage.py task settle`, which writes these records: `claude/tools/_task_settle.py`
 - format of a design spec and of its section of numbers: `claude/tools/spec-check.py`
 - format of the session logs: `claude/tools/_transcripts.py`
 - copies of code, the list of known copies and the map check: `claude/tools/copy_check.py`

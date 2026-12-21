@@ -73,10 +73,10 @@ class DriverTest(unittest.TestCase):
         data["running"] = None
         (d.folder / "driver.json").write_text(json.dumps(data))
 
-    def save_report(self, d: DriverRepo, n: int, **over: object) -> dict:
+    def save_report(self, d: DriverRepo, n: int) -> dict:
         """Save a needs_decision report of task n as task accept does, and return the files of the task."""
         saved = d.workspace / f"task-{n}-report.json"
-        saved.write_text(implementer_report(d, "needs_decision", **over))
+        saved.write_text(implementer_report(d, "needs_decision"))
         return {**state(d)["tasks"][str(n)]["files"], "report": str(saved)}
 
     def ledger(self, d: DriverRepo) -> list[str]:
@@ -146,8 +146,11 @@ class TaskNextTest(DriverTest):
                 f"and the review package {package(d, 1, 1)}.",
             ]),
             ("decision", 1, {}, lambda d, base: [
-                "action: ask", "decisions: - Keep X? [other] (a.txt:1): yes | no",
-                f"command: {CMD} answer --plan {PLAN_REL} --resume",
+                "action: settle", "item 1 (stage): question: Keep X? (a.txt:1): yes | no",
+                'note: Settle each item, write one outcome per item, as "Decisions the stage settles" in '
+                "~/.claude/workflow/execution.md says, and run the command.",
+                f"outcomes: {d.workspace / 'task-1-outcomes-1.json'}",
+                f"command: {CMD} settle --plan {PLAN_REL} --outcomes {d.workspace / 'task-1-outcomes-1.json'}",
             ]),
             ("blocked", 1, {"cause": "implementer status blocked", "return_phase": "implement"}, lambda d, base: [
                 "action: ask", "cause: implementer status blocked",
@@ -198,17 +201,6 @@ class TaskNextTest(DriverTest):
                 elif phase in ("implement", "review", "fix", "re-review"):
                     self.assertIsNone(data["running"])
                     self.assertEqual(data["issued"]["lines"], lines(cp))
-
-    def test_decision_shows_the_questions_and_the_focus_requests(self):
-        d = self.make()
-        self.next_ok(d)
-        files = self.save_report(d, 1, focus_requests=[{"path": "src/x.py", "reason": "it holds\nthe caller"}])
-        (d.workspace / "task-1-check-0.txt").write_text("Decisions:\n- Keep X? [other] (a.txt:1): yes | no\n")
-        self.set_task(d, 1, phase="decision", files=files)
-        self.assertEqual(lines(self.next_ok(d)), [
-            "task 1 of 3: decision", "action: ask", "decisions: - Keep X? [other] (a.txt:1): yes | no",
-            "focus-request: src/x.py - it holds the caller", f"command: {CMD} answer --plan {PLAN_REL} --resume",
-        ])
 
     def test_decision_with_a_lost_report_refuses(self):
         rows = [

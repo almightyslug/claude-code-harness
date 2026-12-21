@@ -266,6 +266,22 @@ def implementer_report(d: DriverRepo, status: str, **over: object) -> str:
     return json.dumps(report)
 
 
+def question(text: str, topic: str, options: tuple[str, ...] = ("yes", "no"), where: str = "a.txt:1") -> dict:
+    """Return one item of decisions_needed."""
+    return {"question": text, "topic": topic, "options": list(options), "where": where}
+
+
+def file_request(path: str, reason: str = "the helper is there") -> dict:
+    """Return one item of focus_requests."""
+    return {"path": path, "reason": reason}
+
+
+def decision_report(d: DriverRepo, *items: dict) -> str:
+    """Return a needs_decision report of the current task of d with the questions and the file requests."""
+    return implementer_report(d, "needs_decision", decisions_needed=[item for item in items if "question" in item],
+                              focus_requests=[item for item in items if "path" in item])
+
+
 def reviewer_report(findings: list[dict], verdict: str, **over: object) -> str:
     """Return a task review report with the findings and the verdict."""
     report = {"role": "reviewer", "scope": "task", "verdict": verdict, "findings": findings,

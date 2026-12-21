@@ -23,10 +23,11 @@ the progress ledger and the findings log.
 
 ### 1. Two fix rounds per task
 
-- The driver sends a task to the task review in three cases: the task has
-  `Review: risky`, the task has no failing test, or `report.py check` found a
-  defect in the implementer report. Every other task goes from the implementer
-  to its checks.
+- The driver sends a task to the task review in four cases: the task has
+  `Review: risky`, the task has no failing test, `report.py check` found a
+  defect in the implementer report, or the task has a settled item. Every other
+  task goes from the implementer to its checks. An item that is settled in a fix
+  round sends the task to the re-review of this round.
 - Before a task skips the task review, `report.py check --red` runs each
   `Run:` command of a step with `Expected: FAIL` in two clean trees: at
   `HEAD`, and at the base of the task with the test files of the task from
@@ -75,15 +76,64 @@ the progress ledger and the findings log.
 
 ### Decisions the stage settles
 
-The stage session settles this case without an owner question:
+An implementer that hands back `needs_decision` asks questions, requests files
+that the plan does not list, or both. The driver numbers these items and prints
+one of two actions:
 
-- A check fails, and the plan says that it passes only after a later task. The
-  implementer writes this as a note in its report and hands back
-  `done_with_concerns`.
+- `action: settle`: the stage settles every item itself.
+- `action: ask`: the owner answers the items marked `(owner)`, and the stage
+  settles the items marked `(stage)`.
 
-Every other question of an implementer, and every item in `focus_requests`,
-goes to the owner. The driver prints `action: ask` for them, with one
-`focus-request:` line per file.
+An item goes to the owner in two cases:
+
+- The topic of the question is `behaviour`, `access`, `data`, `dependency` or
+  `safeguard`. The stage settles a question with the topic `other`.
+- The file is a protected file: agent configuration, the hooks, the settings,
+  `.git/`, `.githooks/`, `.husky/`, `.github/`, and in the repository of the
+  harness each guard path. The stage can add every other file inside the
+  repository.
+
+For a protected file the driver prints the question and its two options. Fill
+the part in brackets, `<what it protects>`. A questions file holds at most four
+questions. When the owner has more, write further files one after the other, and
+start the first question of each file with the sentence that the driver prints
+for this file.
+
+Then write the outcomes file that the driver names, a JSON list with one object
+per item, and run the printed command:
+
+```bash
+python3 ~/.claude/tools/stage.py task settle --plan <plan> --outcomes <file>
+```
+
+| Field | Meaning |
+|---|---|
+| `item` | the number that the driver printed |
+| `outcome` | `add` or `refuse` for a file, `rule` for a question |
+| `text` | for a question the choice and why, in the form `<choice>, because <why>`; for a file why it is added or refused |
+| `cost` | what it costs if the outcome is wrong |
+| `owner_answer` | the answer of the owner, verbatim; only for an item marked `(owner)` |
+
+How the stage chooses:
+
+- For a question, take the recommended option, which is the first one, or the
+  option that agrees best with the spec.
+- For a file, choose `add` when the task needs the file to finish the approved
+  plan, else `refuse`.
+- For a question that the owner answered, the choice is the answer of the owner.
+- An owner answer that permits a file with a condition is `add`. An owner answer
+  that does not permit the file is `refuse`.
+
+The command writes the driver state, one entry per item in the findings log and
+the added files in the focus of the task, and prints the action that resumes the
+implementer with all outcomes. When it refuses the outcomes file, it writes
+nothing and names the item and the cause: correct the file and run the same
+command again. When the driver stops between two writes, the next driver command
+writes the rest.
+
+An implementer whose check fails, while the plan says that this check passes
+only after a later task, asks nothing: it writes a note in its report and hands
+back `done_with_concerns`.
 
 ### Class stop
 
@@ -237,7 +287,8 @@ has the skip line as the first line after the `close` output.
    accepted>. What still gets through: <residual>." List every other entry with
    a `- Ruling:` line as a ruling the orchestrator made. List every entry with
    the Status "decided by the stage" as a decision that the stage made, with
-   its title and its `- What is wrong:` line. Each item explains itself inline.
+   its title and its `- Choice:`, `- Why:` and `- Cost if wrong:` lines. Each
+   item explains itself inline.
 4. First part, in the final review stage session: for each logged finding that
    is not Minor, ask the owner for a decision through the questions file. An
    entry with the Status "accepted by the owner" or "decided by the stage"

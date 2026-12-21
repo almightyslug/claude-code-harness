@@ -91,9 +91,10 @@ open findings as `open after cap`.
 `Decisions:` heading. Turn the `Decisions:` lines of one output into one
 choice-form message to the owner, and send the answers back in one message.
 
-- An implementer with `needs_decision`: the driver prints `action: ask`. Ask at
-  once, each `decisions:` line and each `focus-request:` line, then resume the
-  implementer with the answers. The task cannot go on without them.
+- An implementer with `needs_decision`: do the action that the driver prints,
+  `action: settle` or `action: ask`, at once. "Decisions the stage settles" in
+  `~/.claude/workflow/execution.md` describes both. The task goes on after the
+  printed `stage.py task settle` command.
 - A question of a task reviewer or a re-reviewer of a task waits in the findings
   log for the end of the cycle, and the work goes on. When the implementer
   cannot fix a finding without the answer, it hands the question back, and the

@@ -41,6 +41,8 @@ from spec_steps import (  # noqa: E402
     spec_next,
 )
 from _findings_log import STAGE_DECIDED  # noqa: E402
+from _settled import MAX_QUESTIONS  # noqa: E402
+from _task_settle import task_settle  # noqa: E402
 from task_accept import task_accept  # noqa: E402
 from guard_paths import is_guard  # noqa: E402
 from task_driver import (  # noqa: E402
@@ -59,7 +61,6 @@ from task_driver import (  # noqa: E402
 STAGES = ("plan", "execution", "final-review")
 PLAN_STEPS = ("write", "check", "review", "fix")
 SUMMARY_MAX = 2000
-MAX_QUESTIONS = 4
 MAX_OPTIONS = 4
 MAX_REPORT_LINES = 40
 LOG_TAIL_LINES = 20
@@ -492,7 +493,7 @@ PROMPT_SCOPE = {
         "in artifacts. In the message, list each entry with the Status \"accepted by the owner\" "
         "with the result \"{accepted_result}\". "
         "Also list each entry with the Status \"{stage_decided}\" as a decision that the stage made, with its title "
-        "and its What is wrong line; it gets no question. "
+        "and its Choice, Why and Cost if wrong lines; it gets no question. "
     ),
 }
 
@@ -1314,6 +1315,9 @@ def build_parser() -> argparse.ArgumentParser:
     answer_kind.add_argument("--dispatch", dest="alias")
     answer_kind.add_argument("--cap", dest="deferred", type=int)
     answer_kind.add_argument("--accept", type=int)
+    task_settle_parser = task_commands.add_parser("settle")
+    task_settle_parser.add_argument("--plan", required=True)
+    task_settle_parser.add_argument("--outcomes", required=True)
     task_checks_parser = task_commands.add_parser("checks")
     task_checks_parser.add_argument("--plan", required=True)
     task_checks_parser.add_argument("check_command", nargs="*")
@@ -1340,6 +1344,8 @@ def main(argv: list[str]) -> int:
                 return task_accept(args.plan, cwd, args.agent, args.file)
             if args.task_command == "answer":
                 return task_answer(args.plan, cwd, args.resume, args.alias, args.deferred, args.accept)
+            if args.task_command == "settle":
+                return task_settle(args.plan, cwd, args.outcomes)
             if args.task_command == "checks":
                 return task_checks(args.plan, cwd, args.check_command)
             return task_reset(args.plan, cwd)

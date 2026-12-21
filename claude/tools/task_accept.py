@@ -17,6 +17,7 @@ import _models  # noqa: E402
 import _reports  # noqa: E402
 import task_driver  # noqa: E402
 from _paths import project_root, request_rel  # noqa: E402
+from _settled import added_paths  # noqa: E402
 from _state import load_json  # noqa: E402
 from spec_steps import Refusal, run_tool  # noqa: E402
 
@@ -213,7 +214,8 @@ def accept_implementer(ctx: task_driver.Context, state: dict, task: dict, number
     plan_text, _ = task_driver.read_plan(ctx)
     block = task_driver.task_block(plan_text, number)
     command = ["check", str(saved), "--agent", agent_id, "--agent-type", "implementer", "--base", task["base"],
-               "--plan", str(ctx.plan), "--task", str(number)]
+               "--plan", str(ctx.plan), "--task", str(number),
+               *(f"--widened={path}" for path in added_paths(task))]
     if phase == "fix":
         command += ["--fix-round", str(task_driver.workspace_file(ctx, number, f"fix-round-{rnd}.md"))]
     elif status in COMPLETED and task_driver.skips_review_by_plan(block):
@@ -224,7 +226,7 @@ def accept_implementer(ctx: task_driver.Context, state: dict, task: dict, number
     check.write_text(output, encoding="utf-8")
     task["files"]["check"] = str(check)
     if status in COMPLETED:
-        reviewed = task_driver.needs_review(block, output)
+        reviewed = task_driver.needs_review(block, output) or bool(task.get("settled"))
         if phase == "implement":
             task["reviewed"] = reviewed
             if not reviewed:
@@ -358,7 +360,7 @@ def task_accept(plan_arg: str, cwd: Path, agent_id: str, file: str | None) -> in
     """Run `task accept`: accept the report of the running agent, print the next action and return the exit code."""
     ctx = task_driver.open_context(plan_arg, cwd)
     with task_driver.accept_lock(ctx.folder):
-        state = task_driver.read_driver(ctx.folder)
+        state = task_driver.open_state(ctx)
         before = copy.deepcopy(state)
         running = running_mark(ctx, state, agent_id, file)
         message = read_report(ctx, running, agent_id, file)

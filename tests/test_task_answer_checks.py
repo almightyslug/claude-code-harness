@@ -117,10 +117,9 @@ class AnswerChecksTest(unittest.TestCase):
     def test_answer(self):
         answer = ("answer", "--plan", PLAN_REL)
         rows = [
-            ("decision resume", {"phase": "decision", "return_phase": "implement"}, ("--resume",),
-             ["task 1 of 3: implement", "action: resume", "agent: implementer", f"agent_id: {IMPL}", CONTINUE], None),
-            ("decision dispatch", {"phase": "decision", "return_phase": "implement"}, ("--dispatch", "opus"),
-             None, "the phase decision takes only --resume"),
+            *[(f"decision {args[0]}", {"phase": "decision", "return_phase": "implement"}, args, None,
+               "task answer runs in the phase blocked; the phase is decision. "
+               "Run stage.py task next and settle the items.") for args in (("--resume",), ("--dispatch", "opus"))],
             ("blocked review dispatch", {"phase": "blocked", "return_phase": "review", "reviewers": [REVIEWER]},
              ("--dispatch", "opus"), ["task 1 of 3: review", "action: dispatch", "agent: task-reviewer", "model: opus"],
              None),
@@ -130,7 +129,7 @@ class AnswerChecksTest(unittest.TestCase):
              ("--resume",),
              ["task 1 of 3: fix", "action: resume", "agent: implementer", f"agent_id: {IMPL}", CONTINUE], None),
             ("review", {"phase": "review"}, ("--resume",),
-             None, "task answer runs in the phases decision and blocked; the phase is review"),
+             None, "task answer runs in the phase blocked; the phase is review"),
         ]
         for name, fields, args, expected, refusal in rows:
             with self.subTest(name):

@@ -30,6 +30,17 @@ class DocsTest(unittest.TestCase):
             decisions,
         )
 
+    def test_decisions_the_stage_settles(self):
+        section = joined(text("workflow/execution.md").split("### Decisions the stage settles")[1].split("\n### ")[0])
+        for needle in (
+            "`action: settle`", "`action: ask`", "`behaviour`", "`access`", "`data`", "`dependency`", "`safeguard`",
+            "protected file", "stage.py task settle", "| `item` |", "| `outcome` |", "| `text` |", "| `cost` |",
+            "| `owner_answer` |", "`<choice>, because <why>`", "at most four questions", "`done_with_concerns`",
+        ):
+            self.assertIn(needle, section)
+        rounds = joined(text("workflow/execution.md").split("### 1. Two fix rounds per task")[1].split("\n### ")[0])
+        self.assertIn("the task has a settled item", rounds)
+
     def test_plan_stage_names_depends_on_line(self):
         plan = joined(text("workflow/plan.md"))
         self.assertIn("`Depends on: none`", plan)
