@@ -381,9 +381,9 @@ class HelperTests(unittest.TestCase):
 
     def test_authorization_scan_is_linear(self):
         text = "you may " * 12800
-        started = time.monotonic()
+        started = time.process_time()
         _reports.scan(text)
-        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertLess(time.process_time() - started, 1.0)
 
     def test_edited_paths_of_transcript(self):
         with tempfile.TemporaryDirectory() as folder:
