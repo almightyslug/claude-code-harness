@@ -367,7 +367,7 @@ class ThreatModelTest(unittest.TestCase):
         repo = self.new_repo(FACTS, profile)
         with self.assertRaises(NoModel):
             load_model(repo)
-        write(repo, SCHEMA, '{"type": "object"}')
+        write(repo, SCHEMA, '{"type": "object", "properties": {"properties": true}}')
         model = load_model(repo)
         self.assertFalse(model.takes_limits)
         web = section(render(model), "web")
