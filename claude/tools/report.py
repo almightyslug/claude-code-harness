@@ -18,6 +18,7 @@ level critical or high gets an entry with the Status fixed, what changed and the
 route keeps each report that it refuses, and demands each finding of a refused report of the agent.
 A security finding that a later review judges again keeps its entry: route replaces the judgement of the entry with the
 same title and place that waits for an answer of the owner or is technical debt.
+With several findings of one title and place in the report, the component, the class and the result must match too.
 route --task also writes each question of the report to the findings log and prints their number.
 rule records the orchestrator's ruling on a class stop in the fix-round file and the findings log.
 drop needs --owner-answer, the option label that the owner chose.
@@ -528,23 +529,20 @@ def question_row(decision: dict) -> LogRow:
 def write_rows(log: Path, source: str, rows: list[LogRow], shared: set[tuple[str, str]]) -> int:
     """Write the rows into the log, and return the number of new entries.
 
-    A row with an assessment replaces the judgement of its open entry; a class stop leaves that entry to the next
-    review. Each other row is added when the log lacks it: a row is known by its title and place, and a row with an
-    assessment also by its judgement. shared has each title and place that several findings of the report have.
+    A row with an assessment replaces the judgement of its open entry, and one entry takes at most one row; a class
+    stop leaves that entry to the next review. Then each other row is added when the log lacks it: a row is known by
+    its title and place, and a row with an assessment also by its judgement. shared has each title and place that
+    several findings of the report have.
     """
     with log_lock(log):
         before, highest, seen = read_log(str(log))
-        text, judged = before, assessed_entries(before)
+        text, others = replace_judgements(before, source, rows, shared)
+        judged = assessed_entries(text)
         entries: list[str] = []
-        for row in rows:
+        for row in others:
             entry = row.entry(highest + len(entries) + 1, source)
             judgement = assessed_entries(entry)
             key = title_and_place(row.item)
-            old = open_entry(text, entry, key in shared) if judgement and row.status != CLASS_STOP else None
-            if old:
-                if not leaves_the_merge(old.group(), entry, source):
-                    text = replace_entry(text, old, row.entry(int(old.group(1)), source))
-                continue
             if row.only_replaces or (judgement <= judged if judgement else key in seen):
                 continue
             seen.add(key)
@@ -554,6 +552,27 @@ def write_rows(log: Path, source: str, rows: list[LogRow], shared: set[tuple[str
         if changed != before:
             write_log(log, changed)
     return len(entries)
+
+
+def replace_judgements(text: str, source: str, rows: list[LogRow],
+                       shared: set[tuple[str, str]]) -> tuple[str, list[LogRow]]:
+    """Return the text of the log with the new judgement of each open entry, and the rows that have no open entry."""
+    others: list[LogRow] = []
+    taken: set[str] = set()
+    for row in rows:
+        wanted = entry_assessment(row.entry(0, source))
+        if row.only_replaces:
+            wanted["result"] = "path"  # a fix round takes only a path
+        key = title_and_place(row.item)
+        old = open_entry(text, key, wanted, key in shared, taken) if wanted and row.status != CLASS_STOP else None
+        if old is None:
+            others.append(row)
+            continue
+        taken.add(old.group(1))
+        entry = row.entry(int(old.group(1)), source)
+        if not leaves_the_merge(old.group(), entry, source):
+            text = replace_entry(text, old, entry)
+    return text, others
 
 
 def leaves_the_merge(old: str, new: str, source: str) -> bool:
@@ -609,11 +628,22 @@ def gone_row(item: dict, known: dict) -> LogRow:
         "Changed": item["changed"]})
 
 
+def outside_finding(item: dict) -> dict | None:
+    """Return the part of a finding that lies outside the task, or None when it has none."""
+    return {**item, "where": "; ".join(item["outside"]), "in_task": False} if item.get("outside") else None
+
+
+def shared_places(findings: list[dict]) -> set[tuple[str, str]]:
+    """Return each title and place that several findings have, inside or outside the task."""
+    parts = [*findings, *filter(None, map(outside_finding, findings))]
+    return {key for key, count in Counter(map(title_and_place, parts)).items() if count > 1}
+
+
 def route_findings(report: dict, facts: Facts | None, labels: dict[str, list[str]], rnd: int) -> Routed:
     """Give each open finding its place; facts is None when no finding needs an assessment."""
     rows, fixes, joins, stopped = [], [], [], []
     for item in report["findings"]:
-        outside = {**item, "where": "; ".join(item["outside"]), "in_task": False} if item.get("outside") else None
+        outside = outside_finding(item)
         if not _reports.is_open(item):
             rows += [LogRow(outside)] if outside else []
             continue
@@ -739,8 +769,7 @@ def route_report(args: argparse.Namespace) -> int:
                  for item, known in fixed]
     if args.task:
         rows += [question_row(decision) for decision in report["decisions_needed"]]
-    places = Counter(map(title_and_place, report["findings"]))
-    logged = write_rows(log, source, rows, {key for key, count in places.items() if count > 1})
+    logged = write_rows(log, source, rows, shared_places(report["findings"]))
     fix_path = None
     if fixes or stopped:
         os.makedirs(workspace, exist_ok=True)

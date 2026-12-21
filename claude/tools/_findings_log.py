@@ -119,19 +119,18 @@ def assessed_entries(text: str) -> set[tuple[str, str, str, str, str, str]]:
     return found
 
 
-def open_entry(text: str, row: str, shared: bool) -> re.Match[str] | None:
-    """Return the open entry of the log whose judgement the entry row replaces.
+def open_entry(text: str, key: tuple[str, str], wanted: dict, shared: bool, taken: set[str]) -> re.Match[str] | None:
+    """Return the open entry of the log whose judgement a finding with the title and place key replaces.
 
-    Both have an assessment and the same title and place. Of several such entries the one with the component, and then
-    the class, of row counts. shared tells that the report has several findings of this title and place: then only an
-    entry with both counts.
+    Of several such entries the one with the component, and then the class, of the assessment wanted counts. shared
+    tells that the report has several findings of this title and place: then only an entry with the component, the
+    class and the result of wanted counts. taken has the numbers of the entries that other findings replaced.
     """
-    values, wanted = entry_values(row), entry_assessment(row)
     found = [(block, entry_assessment(block.group())) for block in ENTRY.finditer(text)
-             if _is_open_judgement(entry_values(block.group()))
-             and all(entry_value(block.group(), key) == values[key] for key in ("Title", "Where"))]
-    for fields in [("component", "class")] if shared else [("component", "class"), ("component",), ()]:
-        same = [block for block, known in found if known and all(known.get(key) == wanted[key] for key in fields)]
+             if block.group(1) not in taken and _is_open_judgement(entry_values(block.group()))
+             and tuple(entry_value(block.group(), name) for name in ("Title", "Where")) == key]
+    for fields in [("component", "class", "result")] if shared else [("component", "class"), ("component",), ()]:
+        same = [block for block, known in found if known and all(known.get(name) == wanted[name] for name in fields)]
         if len(same) == 1:
             return same[0]
     return None

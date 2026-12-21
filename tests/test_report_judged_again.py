@@ -16,10 +16,16 @@ FINAL = None
 MEDIUM = {"damage": "medium"}
 RUNNER = {"component": "runner", "entry": "test-request"}
 ROUNDS = "- Reason: two fix rounds did not close it"
+SAME = {"title": "Same", "class": "class-s1"}
 
 
 def medium(**over: object) -> dict:
     return security(severity="minor", fields=MEDIUM, **over)
+
+
+def no_path(**over: object) -> dict:
+    """Return a closed finding with the title, the place, the component and the class of security(**SAME)."""
+    return {**closed("no-path", "S2", component="publisher"), **SAME, **over}
 
 
 class JudgedAgainTest(FixedCase):
@@ -164,6 +170,61 @@ class JudgedAgainTest(FixedCase):
             self.route({**quality, "in_task": True, "state": "not_addressed"}, rnd=2)
             self.route(closed("gone"), task=FINAL)
             self.assertEqual(self.statuses(), ["open after cap", "closed: gone"])
+
+
+class SharedPlaceTest(FixedCase):
+    """One report has several findings with one title and place."""
+
+    def assert_statuses(self, *wanted: str) -> None:
+        self.assertEqual([entry_values(text)["Status"] for text in self.entries()], list(wanted))
+
+    def assert_same_after_each_route(self, *wanted: str, findings: list[dict], **kwargs: int | None) -> None:
+        self.route(*findings, **kwargs)
+        self.assert_statuses(*wanted)
+        before = self.log.read_bytes()
+        self.route(*findings, **kwargs)
+        self.assertEqual(self.log.read_bytes(), before)
+
+    def test_n1_a_closed_finding_leaves_the_question_open(self):
+        question, no = "security question", "closed: no path"
+        outside = [no_path(where="src/a.py:3"), security(outside=["src/a.py:3"], **SAME)]
+        for name, wanted, findings in (("two findings", (question, no), [security(in_task=False, **SAME), no_path()]),
+                                       ("a place outside the task of the other finding", (no, question), outside)):
+            with self.subTest(name):
+                self.log.unlink(missing_ok=True)
+                self.assert_same_after_each_route(*wanted, findings=findings)
+
+    def test_n1_an_earlier_question_stays_open_in_both_orders(self):
+        both = [security(in_task=False, **SAME), no_path()]
+        for name, findings in (("the question first", both), ("the closed finding first", both[::-1])):
+            with self.subTest(name):
+                self.log.unlink(missing_ok=True)
+                self.route(both[0])
+                self.assert_same_after_each_route("security question", "closed: no path", findings=findings, task=FINAL)
+
+    def test_a_fixed_medium_finding_closes_its_debt(self):
+        blocking = finding("Q1")
+        self.route(medium(**SAME))
+        self.route(medium(**SAME), blocking, task=FINAL)
+        self.assert_statuses("technical debt")
+        done = [addressed(severity="minor", **SAME), no_path(), {**blocking, "state": "addressed"}]
+        self.assert_same_after_each_route("closed: gone", "closed: no path", findings=done, rnd=1, task=FINAL)
+
+    def test_the_fix_of_one_finding_leaves_the_question_of_another(self):
+        question = security("S3", in_task=False, **SAME)
+        self.route(question)
+        self.route(security(**SAME), task=FINAL)
+        self.assert_same_after_each_route("security question", "fixed", findings=[addressed(**SAME), question],
+                                          rnd=1, task=FINAL)
+
+    def test_a_replaced_judgement_hides_no_other_finding(self):
+        lower = medium(in_task=False, **SAME)
+        other = security("S2", in_task=False, **{**SAME, "class": "class-s2"})
+        for name, findings in (("the replacement first", [lower, other]), ("the other finding first", [other, lower])):
+            with self.subTest(name):
+                self.log.unlink(missing_ok=True)
+                self.route(security(in_task=False, **SAME))
+                self.assert_same_after_each_route("technical debt", "security question", findings=findings, task=FINAL)
 
 
 class LaterTaskTest(SecurityCase):
