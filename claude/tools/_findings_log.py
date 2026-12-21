@@ -180,7 +180,9 @@ def review_counts(text: str) -> tuple[int, int, int, int]:
 def _needs_question(values: dict[str, str]) -> bool:
     status = values.get("Status", "")
     decided = status in (STOP_ACCEPTED, STAGE_DECIDED, OWNER_DECIDED, FIXED, TECH_DEBT) or status.startswith(CLOSED)
-    return not decided and "Ruling" not in values and not values.get("Source", "").endswith("(minor)")
+    is_security = status == SECURITY_QUESTION or (status == OPEN_AFTER_CAP and "Assessment" in values)
+    is_minor = values.get("Source", "").endswith("(minor)") and not is_security
+    return not decided and "Ruling" not in values and not is_minor
 
 
 def write_log(path: Path, text: str) -> None:
