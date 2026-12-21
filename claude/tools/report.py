@@ -8,14 +8,17 @@ Usage:
 
 check prints one "defect:" or "warning:" line per finding, then the decisions the report asks for.
 route writes reviewer findings to the findings log and to a fix-round file.
+route checks the assessment of each security finding against the code and the profile, and decides its place.
 route --task also writes each question of the report to the findings log and prints their number.
 rule records the orchestrator's ruling on a class stop in the fix-round file and the findings log.
 drop needs --owner-answer, the option label that the owner chose.
+A class stop with a security path of the level critical or high takes only --option close.
 check --fix-round demands one fixes item per block of the fix-round file.
 check --widened adds a path to the task file list.
 check --red runs each Run: command before an Expected: FAIL line of the task at the base, with the test files of
 HEAD, and prints a "red:" line when it fails or a defect when it passes or cannot run.
-Exit 0: no defect. Exit 1: at least one defect. Exit 2: usage error.
+Exit 0: no defect. Exit 1: at least one defect. Exit 2: usage error, or for route a file or a package
+that cannot be read or written.
 """
 from __future__ import annotations
 
@@ -34,10 +37,17 @@ TOOLS_DIR = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, TOOLS_DIR)
 sys.path.insert(0, os.path.join(TOOLS_DIR, "..", "hooks"))
 import _reports  # noqa: E402
-from _findings_log import (  # noqa: E402
-    OWNER_QUESTION, log_entry, log_lock, log_path, one_line, read_log, with_entries, write_log,
+from _assessment import (  # noqa: E402
+    DANGEROUS, LAST_ROUND, Place, approved_texts, assessment_line, code_defects, finding_level,
+    no_model_reason, options, place, readable_lines,
 )
-from _paths import entry_matches  # noqa: E402
+from _debt_list import debt_path, find_recorded  # noqa: E402
+from _findings_log import (  # noqa: E402
+    CLASS_STOP, OPEN_AFTER_CAP, OWNER_QUESTION, assessed_entries, entry_assessment, log_entry, log_lock, log_path,
+    one_line, read_log, split_entries, with_entries, write_log,
+)
+from _paths import entry_matches, marker_root  # noqa: E402
+from threat_model import Model, NoModel, load_model  # noqa: E402
 
 COMPLETED = ("done", "done_with_concerns")
 RED_TIMEOUT = 600
@@ -327,10 +337,14 @@ def workspace_dir(plan: str) -> str | None:
     return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else None
 
 
-def fix_block(item: dict) -> str:
-    return (f"## {item['id']}. {item['title']}\n\n- Severity: {item['severity']}\n"
-            f"- Class: {item['class']}\n"
-            f"- Where: {item['where']}\n- What: {item['what']}\n- Why: {item['why']}\n")
+def fix_block(item: dict, found: str = "") -> str:
+    """Return the block of a finding in the fix-round file; found is the level of a finding with an assessment."""
+    block = (f"## {item['id']}. {item['title']}\n\n- Severity: {item['severity']}\n"
+             f"- Class: {item['class']}\n"
+             f"- Where: {item['where']}\n- What: {item['what']}\n- Why: {item['why']}\n")
+    if not found:
+        return block
+    return block + "\n".join([*readable_lines(item, found), f"- Assessment: {assessment_line(item, found)}"]) + "\n"
 
 
 CLASS_STOP_OPTIONS = ("Options: 1. Close the class at the same point or at another point, with a "
@@ -338,16 +352,21 @@ CLASS_STOP_OPTIONS = ("Options: 1. Close the class at the same point or at anoth
                       "cost. 3. Drop the check.")
 
 
-def class_stop_section(labels: dict[str, list[str]], stopped: list[dict]) -> str:
-    """Return the `# Class stop` section: one paragraph per repeated class."""
+def class_stop_section(labels: dict[str, list[str]], stopped: list[tuple[dict, str]]) -> str:
+    """Return the `# Class stop` section: one paragraph per repeated class.
+
+    Each finding comes with its level, which is empty for a finding with no assessment.
+    """
     paragraphs = []
-    for label in dict.fromkeys(item["class"] for item in stopped):
-        members = [item for item in stopped if item["class"] == label]
+    for label in dict.fromkeys(item["class"] for item, _ in stopped):
+        members = [(item, found) for item, found in stopped if item["class"] == label]
         lines = [f"Class {label}: earlier ids {', '.join(labels[label])}; "
-                 f"current ids {', '.join(item['id'] for item in members)}.", ""]
-        for item in members:
+                 f"current ids {', '.join(item['id'] for item, _ in members)}.", ""]
+        for item, found in members:
             lines.append(f"- {item['id']}. {item['title']} ({item['severity']}) at {item['where']}. "
                          f"What: {item['what']} Why: {item['why']}")
+            if found:
+                lines += [f"  {line}" for line in readable_lines(item, found)]
         lines += ["", CLASS_STOP_OPTIONS]
         paragraphs.append("\n".join(lines))
     return "# Class stop\n\n" + "\n\n".join(paragraphs) + "\n"
@@ -398,6 +417,23 @@ class LogRow(NamedTuple):
     status: str | None = None
     earlier: list[str] | None = None
     options: list[str] | None = None
+    extra: dict[str, str] | None = None
+
+
+class Facts(NamedTuple):
+    """What the project says about a security finding; no_model tells why there is no model."""
+
+    model: Model | None
+    no_model: str
+    debt_list: str
+
+
+class Routed(NamedTuple):
+    """The rows of the log, the blocks of the fix round and the findings of a class stop with their levels."""
+
+    rows: list[LogRow]
+    fixes: list[str]
+    stopped: list[tuple[dict, str]]
 
 
 def question_row(decision: dict) -> LogRow:
@@ -409,21 +445,110 @@ def question_row(decision: dict) -> LogRow:
 
 
 def log_new_rows(log: Path, source: str, rows: list[LogRow]) -> int:
-    """Append each row whose title and place are not in the log, and return the number of new entries."""
+    """Append each row that is not in the log, and return the number of new entries.
+
+    A row is known by its title and place, and a row with an assessment also by its judgement.
+    """
     with log_lock(log):
         text, highest, seen = read_log(str(log))
+        judged = assessed_entries(text)
         entries: list[str] = []
-        for item, status, earlier, options in rows:
-            key = (one_line(item["title"]), one_line(item["where"]))
-            if key not in seen:
-                seen.add(key)
-                entries.append(log_entry(highest + len(entries) + 1, item, source, status, earlier, options))
+        for row in rows:
+            entry = log_entry(highest + len(entries) + 1, row.item, source, *row[1:])
+            judgement = assessed_entries(entry)
+            key = (one_line(row.item["title"]), one_line(row.item["where"]))
+            if judgement <= judged if judgement else key in seen:
+                continue
+            seen.add(key)
+            judged |= judgement
+            entries.append(entry)
         if entries:
             write_log(log, with_entries(log, text, entries))
     return len(entries)
 
 
+def load_facts(root: str) -> Facts:
+    """Read the threat model and the local list; raise RuntimeError with the install line of a missing package."""
+    path = debt_path(Path(marker_root(root)))
+    debt_list = path.read_text(encoding="utf-8") if path.is_file() else ""
+    try:
+        return Facts(load_model(Path(root)), "", debt_list)
+    except NoModel as error:
+        return Facts(None, no_model_reason(error), debt_list)
+
+
+def assessed_row(item: dict, found: str, decided: Place, facts: Facts) -> LogRow:
+    """Return the log row of a security finding that the fix round does not take."""
+    component = item["assessment"]["component"]
+    extra = {"Assessment": assessment_line(item, found)}
+    if decided.kind == "closed":
+        return LogRow(item, decided.status, extra=extra)
+    files = {path for path, _, _ in _reports.proof_places(item["where"])}
+    recorded = find_recorded(facts.debt_list, component, item["class"], files)
+    missing = facts.no_model or ", ".join(facts.model.missing(component))
+    if decided.reasons:
+        extra["Reason"] = "; ".join(decided.reasons)
+        extra["Asked by"] = "final review" if item["in_task"] else "main session"
+    if missing:
+        extra["Missing facts"] = missing
+    if recorded:
+        extra["Recorded before"] = f"{recorded[0]}, cycle {recorded[1]}"
+    answers = options(item, facts.model, recorded is not None) if decided.reasons else None
+    return LogRow(item, decided.status, options=answers, extra=extra)
+
+
+def route_findings(report: dict, facts: Facts | None, labels: dict[str, list[str]], rnd: int) -> Routed:
+    """Give each finding its place; facts is None when no finding needs an assessment."""
+    rows, fixes, joins, stopped = [], [], [], []
+    for item in report["findings"]:
+        outside = {**item, "where": "; ".join(item["outside"]), "in_task": False} if item.get("outside") else None
+        earlier = labels.get(item["class"])
+        if _reports.needs_assessment(item, report["scope"]):
+            found = finding_level(item, facts.model)
+            if outside:
+                rows.append(assessed_row(outside, found, place(outside, found, rnd), facts))
+            decided = place(item, found, rnd)
+            row = assessed_row(item, found, decided, facts)
+            if decided.kind == "fix" and rnd == 1 and earlier:
+                stopped.append((item, found))
+                rows.append(LogRow(item, CLASS_STOP, earlier, extra={"Assessment": assessment_line(item, found)}))
+            elif decided.kind == "fix":
+                fixes.append(fix_block(item, found))
+            elif decided.kind == "join":
+                joins.append((fix_block(item, found), row))
+            else:
+                rows.append(row._replace(earlier=earlier) if decided.kind == "cap" else row)
+            continue
+        blocking = (item["in_task"] is True and item["severity"] in ("critical", "important")
+                    and _reports.is_open(item))
+        if outside:
+            rows.append(LogRow(outside))
+        if blocking and rnd == LAST_ROUND:
+            rows.append(LogRow(item, OPEN_AFTER_CAP, earlier))
+        elif blocking and rnd == 1 and earlier:
+            stopped.append((item, ""))
+            rows.append(LogRow(item, CLASS_STOP, earlier))
+        elif blocking:
+            fixes.append(fix_block(item))
+        elif item["severity"] == "minor" or item["in_task"] is not True:
+            rows.append(LogRow(item))
+    if fixes:
+        fixes += [block for block, _ in joins]
+    else:
+        rows += [row for _, row in joins]
+    return Routed(rows, fixes, stopped)
+
+
 def cmd_route(args: argparse.Namespace) -> int:
+    try:
+        return route_report(args)
+    except (OSError, UnicodeError) as error:
+        print(f"report.py: {one_line(str(error))}; correct this, then run the command again", file=sys.stderr)
+        return 2
+
+
+def route_report(args: argparse.Namespace) -> int:
+    """Check the report, write its findings to the log and to the fix-round file, and return the exit code."""
     with open(args.report, encoding="utf-8") as handle:
         message = handle.read()
     report, defects = _reports.parse_report(message)
@@ -438,28 +563,21 @@ def cmd_route(args: argparse.Namespace) -> int:
     if not defects:
         previous_ids, labels, class_blocks = previous_round(workspace, args.task, args.round, report)
         defects = missing_previous_ids(previous_ids, class_blocks, report)
+        root = git("rev-parse", "--show-toplevel").stdout.strip()
+        facts = None
+        if any(_reports.needs_assessment(item, report["scope"]) for item in report["findings"]):
+            try:
+                facts = load_facts(root)
+            except RuntimeError as error:
+                print(f"report.py: {error}", file=sys.stderr)
+                return 2
+            defects += code_defects(report["findings"], Path(root), facts.model, approved_texts(Path(args.plan)))
     if defects:
         print("\n".join(f"defect: {d}" for d in defects))
         return 1
 
     fix_name, source = route_target(report, args.task, args.round)
-    capped = args.round == 2
-    root = git("rev-parse", "--show-toplevel").stdout.strip()
-    rows, fixes, stopped = [], [], []
-    for item in report["findings"]:
-        blocking = (item["in_task"] is True and item["severity"] in ("critical", "important")
-                    and _reports.is_open(item))
-        if item.get("outside"):
-            rows.append(LogRow({**item, "where": "; ".join(item["outside"]), "in_task": False}))
-        if blocking and capped:
-            rows.append(LogRow(item, "open after cap", labels.get(item["class"])))
-        elif blocking and args.round == 1 and item["class"] in labels:
-            stopped.append(item)
-            rows.append(LogRow(item, "class stop", labels[item["class"]]))
-        elif blocking:
-            fixes.append(item)
-        elif item["severity"] == "minor" or item["in_task"] is not True:
-            rows.append(LogRow(item))
+    rows, fixes, stopped = route_findings(report, facts, labels, args.round or 0)
     if args.task:
         rows += [question_row(decision) for decision in report["decisions_needed"]]
     logged = log_new_rows(log_path(root, args.plan), source, rows)
@@ -468,7 +586,7 @@ def cmd_route(args: argparse.Namespace) -> int:
         os.makedirs(workspace, exist_ok=True)
         fix_path = os.path.join(workspace, fix_name)
         sections = [class_stop_section(labels, stopped)] if stopped else []
-        sections += [fix_block(item) for item in fixes]
+        sections += fixes
         with open(fix_path, "w", encoding="utf-8") as handle:
             handle.write("\n".join(sections))
         if fix_name == "plan-fix-round.md":
@@ -505,13 +623,24 @@ def rule_source(args: argparse.Namespace) -> str | None:
             "final-fix-round.md": "final review"}.get(os.path.basename(args.fix_round))
 
 
+def is_stop_of(entry: str, label: str, source: str) -> bool:
+    """Tell whether the entry of the log is a class stop with the class and the source."""
+    return (f"- Class: {label}\n" in entry and f"- Status: {CLASS_STOP}\n" in entry
+            and f"- Source: {source} (" in entry)
+
+
+def holds_dangerous_path(text: str, label: str, source: str) -> bool:
+    """Tell whether a class stop of the class and the source has a path of the level critical or high."""
+    found = [entry_assessment(entry) for entry in split_entries(text) if is_stop_of(entry, label, source)]
+    return any(item.get("result") == "path" and item.get("level") in DANGEROUS for item in found)
+
+
 def add_ruling_to_log(text: str, label: str, source: str, ruling_lines: str) -> str | None:
     """Return the log text with the ruling added, or None when no class-stop entry matches."""
-    chunks = re.split(r"(?m)^(?=## F\d+\. )", text)
+    chunks = split_entries(text)
     found = False
     for i, chunk in enumerate(chunks):
-        if (f"- Class: {label}\n" in chunk and "- Status: class stop\n" in chunk
-                and f"- Source: {source} (" in chunk):
+        if is_stop_of(chunk, label, source):
             body = chunk.rstrip("\n")
             chunks[i] = body + "\n" + ruling_lines + chunk[len(body):]
             found = True
@@ -541,7 +670,11 @@ def cmd_rule(args: argparse.Namespace) -> int:
         if not log.is_file():
             print(f"report.py: findings log {log} does not exist", file=sys.stderr)
             return 2
-        new_log = add_ruling_to_log(read_log(str(log))[0], args.cls, source, lines)
+        text = read_log(str(log))[0]
+        if args.option != "close" and holds_dangerous_path(text, args.cls, source):
+            print(f"defect: class {args.cls} holds a finding that blocks: use --option close")
+            return 1
+        new_log = add_ruling_to_log(text, args.cls, source, lines)
         if new_log is None:
             print(f"report.py: no class-stop entry of class {args.cls} and source {source} in {log}",
                   file=sys.stderr)

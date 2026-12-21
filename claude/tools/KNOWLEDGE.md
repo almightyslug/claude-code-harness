@@ -1,9 +1,11 @@
 <!-- describes: claude/tools/ -->
 - the accepted limits of a profile: `claude/tools/_accepted_limits.py`
+- the level of a security finding and the table that decides its place: `claude/tools/_assessment.py`
 - counts of reviewer runs, verdicts and guard refusals in session logs: `claude/tools/_dead_weight.py`
+- the local list of technical debt: `claude/tools/_debt_list.py`
 - the findings log of a plan: its path, its lock, its entries and the counts of the decisions: `claude/tools/_findings_log.py`
 - the languages that the practice checks know, and the path to language rule: `claude/tools/_languages.py`
-- the files that a plan task block lists: `claude/tools/_plan_files.py`
+- the files that a plan task block lists, and the line that names the spec of a plan: `claude/tools/_plan_files.py`
 - the sign of progress of a slow command: `claude/tools/_progress.py`
 - explanation of a sandbox permission error on the config folder: `claude/tools/_sandbox_hint.py`
 - the lock and the JSON file helpers of the state files of a cycle folder: `claude/tools/_state.py`

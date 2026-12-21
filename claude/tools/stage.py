@@ -41,6 +41,7 @@ from spec_steps import (  # noqa: E402
     spec_next,
 )
 from _findings_log import OWNER_DECIDED, OWNER_QUESTION, STAGE_DECIDED  # noqa: E402
+from _plan_files import SPEC_LINE  # noqa: E402
 from _settled import MAX_QUESTIONS  # noqa: E402
 from _task_settle import task_settle  # noqa: E402
 from task_accept import task_accept  # noqa: E402
@@ -66,7 +67,6 @@ MAX_REPORT_LINES = 40
 LOG_TAIL_LINES = 20
 LOG_LINE_MAX = 300
 TIME_FORMAT = "%Y-%m-%d %H:%M"
-SPEC_LINE = re.compile(r"\*\*Spec:\*\*[^`]*`([^`]+)`")
 RESULT_KEYS = {"stage", "status", "summary", "artifacts", "needs"}
 PREVIOUS_STAGE = {"execution": "plan", "final-review": "execution"}
 STAGE_COMMAND = "python3 ~/.claude/tools/stage.py"

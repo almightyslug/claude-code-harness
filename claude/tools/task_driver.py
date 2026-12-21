@@ -24,7 +24,7 @@ import _reports  # noqa: E402
 from _findings_log import decision_counts, log_entry, log_path, put_entry, read_log  # noqa: E402
 from _languages import LANGUAGES, language_of  # noqa: E402
 from _paths import STAGE_SESSION_VAR, main_repo_root, project_root  # noqa: E402
-from _plan_files import task_files  # noqa: E402
+from _plan_files import SPEC_LINE, task_files  # noqa: E402
 from _settled import (  # noqa: E402
     action_lines, continue_message, dispatch_items, numbered_items, opened_record, refused_file_lines, sync_records,
 )
@@ -48,7 +48,6 @@ RISKY_NOTE = (
     'for limits, queues and timeouts; CLIENT-SIDE.md for code that runs in a browser; for any other risky diff, the one block of ATTACK-CLASSES.md whose title '
     'matches the changed code. A diff that matches two rows gets both.'
 )
-SPEC_LINE = re.compile(r"\*\*Spec:\*\*[^`]*`([^`]+)`")
 MODEL_LINE = re.compile(r"^\**Model:\**\s*(.*)$")
 REVIEW_LINE = re.compile(r"^\**Review:\**\s*(.*)$")
 FAILING_TEST = re.compile(r"Write the failing tests?", re.IGNORECASE)

@@ -16,10 +16,18 @@ from _state import state_lock  # noqa: E402
 STAGE_DECIDED = "decided by the stage"
 OWNER_DECIDED = "decided by the owner"
 OWNER_QUESTION = "question for the owner"
+TECH_DEBT = "technical debt"
+SECURITY_QUESTION = "security question"
+CLOSED = "closed"
+LIMIT_ACCEPTED = f"{CLOSED}: accepted by the owner"
+FIXED = "fixed"
+CLASS_STOP = "class stop"
+OPEN_AFTER_CAP = "open after cap"
 ENTRY_HEADING = re.compile(r"^## F(\d+)\. (.*)$")
 # Each key that the entry of a finding, and of a settled item, can have; put_entry keeps a line with another key
 # as a line by hand.
-ENTRY_KEYS = ("Where", "What is wrong", "Risk", "Cost", "Source", "Class", "Status", "Earlier ids", "Options")
+ENTRY_KEYS = ("Where", "What is wrong", "Risk", "Cost", "Source", "Class", "Status", "Assessment", "Reason",
+              "Asked by", "Missing facts", "Recorded before", "Earlier ids", "Options")
 SETTLED_KEYS = ("File", "Question", "Choice", "Why", "Cost if wrong", "Owner answer", "Source", "Status")
 # The heading, one empty line and the lines up to the next empty line or heading.
 ENTRY = re.compile(r"^## F(\d+)\. .*\n?(?:\r?\n)?(?:(?!## |\r?\n).+\n?)*", re.MULTILINE)
@@ -62,13 +70,50 @@ def read_log(path: str) -> tuple[str, int, set[tuple[str, str]]]:
     return text, highest, seen
 
 
+def split_entries(text: str) -> list[str]:
+    """Return the text before the first entry of the log, then the text of each entry."""
+    return re.split(r"(?m)^(?=## F\d+\. )", text)
+
+
+def entry_value(entry: str, key: str) -> str | None:
+    """Return the value of the first line `- <key>:` of an entry, or None when the entry has no such line."""
+    start = f"- {key}: "
+    return next((line.removeprefix(start) for line in entry.splitlines() if line.startswith(start)), None)
+
+
+def entry_assessment(entry: str) -> dict:
+    """Return the assessment of an entry; it is empty when the entry has none or a person broke its line."""
+    try:
+        found = json.loads(entry_value(entry, "Assessment") or "{}")
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def assessed_entries(text: str) -> set[tuple[str, str, str, str, str, str]]:
+    """Return title, place, component, result, level and Status of each entry with an assessment.
+
+    The Status is an empty text when it is neither CLASS_STOP nor FIXED.
+    """
+    found = set()
+    for entry in split_entries(text)[1:]:
+        assessment = entry_assessment(entry)
+        if assessment:
+            title = entry.splitlines()[0].partition(". ")[2]
+            component, result, level = (str(assessment.get(key, "")) for key in ("component", "result", "level"))
+            status = entry_value(entry, "Status")
+            found.add((title, entry_value(entry, "Where") or "", component, result, level,
+                       status if status in (CLASS_STOP, FIXED) else ""))
+    return found
+
+
 def decision_counts(text: str) -> tuple[int, int]:
     """Return how many files and how many questions of the log the stage decided without the owner.
 
     A ruling with no owner answer counts as a question.
     """
     files = questions = 0
-    for entry in re.split(r"(?m)^(?=## F\d+\. )", text):
+    for entry in split_entries(text):
         lines = entry.splitlines()
         keys = {line.partition(":")[0] for line in lines}
         by_stage = f"- Status: {STAGE_DECIDED}" in lines
@@ -97,12 +142,13 @@ def with_entries(path: Path, text: str, entries: list[str]) -> str:
 
 
 def log_entry(number: int, item: dict, source: str, status: str | None = None, earlier: list[str] | None = None,
-              options: list[str] | None = None) -> str:
-    """Return the text of an entry, with each value on one line."""
+              options: list[str] | None = None, extra: dict[str, str] | None = None) -> str:
+    """Return the text of an entry, with each value on one line; the lines of extra follow the Status."""
     values = [("Where", item["where"]), ("What is wrong", item["what"]), ("Risk", item["why"]),
               ("Cost", item["fix_cost"]), ("Source", f"{source} ({item['severity']})"), ("Class", item["class"])]
     if status:
         values.append(("Status", status))
+    values += (extra or {}).items()
     if earlier:
         values.append(("Earlier ids", ", ".join(earlier)))
     if options:
