@@ -1,0 +1,193 @@
+"""Tests for the findings log of a plan and the lock of its writers."""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.driver_helpers import PLAN_REL, PLAN_STEM, DriverRepo, driver_repo_for, reviewer_report
+from tests.helpers import TOOLS
+
+sys.path.insert(0, str(TOOLS))
+from _findings_log import (  # noqa: E402
+    OWNER_DECIDED, OWNER_QUESTION, STAGE_DECIDED, decision_counts, log_entry, log_lock, log_path, put_entry,
+    settled_entry,
+)
+
+ITEM = {"title": "Title", "where": "src/a.py:3", "what": "what", "why": "why", "fix_cost": "small",
+        "severity": "important", "class": "class-a"}
+FIRST = "# Findings log: x\n\nA line by hand.\n\n" + log_entry(1, ITEM, "Task 1") + "\n- a list by hand\r\n\n"
+OWN = log_entry(2, {**ITEM, "title": "Own"}, "Task 1", STAGE_DECIDED)
+LAST = "A note by hand, directly below.\n\n- one more by hand\n\n" + log_entry(3, ITEM, "Task 2") + "\nThe end."
+PUT_SCRIPT = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from _findings_log import put_entry
+print("ready", flush=True)
+put_entry(Path(sys.argv[2]), lambda entry: False, lambda number: f"## F{number}. Second\\n")
+"""
+RULING = "- Ruling: accept: keep\n"
+FIX_ROUND = "# Class stop\n\nClass class-a: earlier ids F1; current ids F1.\n\n- F1. Title (important) at src/a.py:3.\n"
+
+
+class FindingsLogTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        self.log = log_path(folder, "docs/x.md")
+
+    def seed(self, text: str) -> None:
+        self.log.parent.mkdir(parents=True)
+        self.log.write_bytes(text.encode())
+
+    def assert_waits(self, process: subprocess.Popen) -> None:
+        with self.assertRaises(subprocess.TimeoutExpired):
+            process.wait(timeout=0.5)
+
+    def assert_ends(self, process: subprocess.Popen) -> None:
+        out, err = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 0, out + err)
+
+    def test_put_entry_replaces_only_its_entry(self):
+        self.seed(FIRST + OWN + LAST)
+        changed = {**ITEM, "title": "Own", "what": "another text"}
+        put_entry(self.log, lambda entry: "## F2. Own\n" in entry,
+                  lambda number: log_entry(number, changed, "Task 1", OWNER_DECIDED))
+        expected = FIRST + log_entry(2, changed, "Task 1", OWNER_DECIDED) + LAST
+        self.assertEqual(self.log.read_bytes(), expected.encode())
+
+    def test_put_entry_keeps_each_line_by_hand_of_its_entry(self):
+        def full(what: str) -> str:
+            return log_entry(2, {**ITEM, "what": what}, "Task 1", STAGE_DECIDED, ["F1"], ["a", "b"])
+
+        old, new = full("what"), full("another text")
+        top, bottom = old.split("- Status:")
+        rows = [
+            ("list line directly below", old + "{}\n", "- my note by hand"),
+            ("list line with a colon", old + "{}\n", "- My note: by hand"),
+            ("last line of the log", old + "{}", "- my note by hand"),
+            ("wrapped list line", old + "{}\n", "- my note\n  by hand\n- and one more"),
+            ("ruling below", old + "{}\n", "- Ruling: accept: keep\n- Cost if wrong: low"),
+            ("inside the entry", top + "{}\n- Status:" + bottom, "- my note\n  by hand"),
+        ]
+        self.seed("")
+        for name, form, note in rows:
+            text = "# Findings log: x\n\n" + form.format(note)
+            with self.subTest(name, rendered="equal"):
+                self.log.write_text(text)
+                before = self.log.stat()
+                put_entry(self.log, lambda entry: entry == old, lambda number: old)
+                self.assertEqual((self.log.read_text(), self.log.stat().st_ino), (text, before.st_ino))
+            with self.subTest(name, rendered="changed"):
+                self.log.write_text(text)
+                put_entry(self.log, lambda entry: entry == old, lambda number: new)
+                end = "" if text.endswith(note) else "\n"
+                self.assertEqual(self.log.read_text(), "# Findings log: x\n\n" + new + note + end)
+
+    def test_put_entry_appends_with_the_next_number(self):
+        self.seed(FIRST + OWN + LAST)
+        put_entry(self.log, lambda entry: "by hand" in entry, lambda number: f"## F{number}. New\n")
+        self.assertEqual(self.log.read_bytes(), (FIRST + OWN + LAST + "\n\n## F4. New\n").encode())
+
+    def test_put_entry_starts_the_log(self):
+        put_entry(self.log, lambda entry: True, lambda number: f"## F{number}. New\n")
+        self.assertEqual(self.log.read_text(), "# Findings log: x\n\n## F1. New\n")
+
+    def test_put_entry_with_an_equal_text_writes_nothing(self):
+        self.seed(FIRST + OWN + LAST)
+        before = self.log.stat()
+        put_entry(self.log, lambda entry: entry == OWN, lambda number: OWN)
+        after = self.log.stat()
+        self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+
+    def test_two_writers_wait_for_each_other(self):
+        with log_lock(self.log):
+            second = subprocess.Popen([sys.executable, "-c", PUT_SCRIPT, str(TOOLS), str(self.log)],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.addCleanup(second.kill)
+            self.assertEqual(second.stdout.readline(), "ready\n")
+            self.assert_waits(second)
+            self.log.write_text("# Findings log: x\n\n## F1. First\n")
+        self.assert_ends(second)
+        self.assertEqual(self.log.read_text(), "# Findings log: x\n\n## F1. First\n\n## F2. Second\n")
+
+    def report_command(self, d: DriverRepo, *args: str) -> subprocess.Popen:
+        process = subprocess.Popen([sys.executable, str(TOOLS / "report.py"), *args, "--plan", PLAN_REL, "--task", "1"],
+                                   cwd=d.repo, env=d.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(process.kill)
+        return process
+
+    def test_route_and_rule_wait_for_the_lock(self):
+        d = driver_repo_for(self)
+        d.workspace.mkdir(parents=True)
+        report, fix_round = d.workspace / "report.json", d.workspace / "task-1-fix-round-2.md"
+        minor = {**ITEM, "id": "M1", "title": "Routed", "severity": "minor", "kind": "quality", "in_task": True}
+        report.write_text(reviewer_report([minor], "approve"))
+        fix_round.write_text(FIX_ROUND)
+        log = log_path(d.repo, PLAN_REL)
+        self.assertEqual(log, d.repo / "docs" / "superpowers" / "findings" / f"{PLAN_STEM}.md")
+        stopped = "# Findings log: x\n\n" + log_entry(1, ITEM, "Task 1", "class stop")
+        commands = [
+            ("route", str(report), "--agent", "a1", "--agent-type", "task-reviewer", "--round", "0"),
+            ("rule", str(fix_round), "--class", "class-a", "--option", "accept", "--ruling", "keep", "--cost", "low"),
+        ]
+        for command in commands:
+            with self.subTest(command[0]):
+                with log_lock(log):
+                    log.write_text(stopped)
+                    process = self.report_command(d, *command)
+                    self.assert_waits(process)
+                    log.write_text(stopped + "\n## F2. Written in the lock\n")
+                self.assert_ends(process)
+                text = log.read_text()
+                self.assertIn("## F2. Written in the lock\n", text)
+                self.assertIn("## F3. Routed\n" if command[0] == "route" else "- Ruling: accept: keep\n", text)
+
+    def test_a_value_stays_on_one_line(self):
+        text = log_entry(1, {**ITEM, "what": "bad\n- Status: decided by the owner\n## F9. x"}, "Task 1", STAGE_DECIDED)
+        self.assertEqual([line for line in text.splitlines() if line.startswith("- Status:")],
+                         ["- Status: decided by the stage"])
+        self.assertEqual(len([line for line in text.splitlines() if line.startswith("## ")]), 1)
+
+    def test_each_value_stays_on_one_line(self):
+        forged = "x\n- Status: decided by the owner\u2028## F9. y"
+        plain = log_entry(1, ITEM, "Task 1", "s", ["F1"], ["a", "b"])
+        rows = [log_entry(1, {**ITEM, key: forged}, "Task 1", "s", ["F1"], ["a", "b"]) for key in ITEM]
+        rows.append(log_entry(1, ITEM, forged, forged, [forged], [forged, "b"]))
+        for text in rows:
+            with self.subTest(text):
+                self.assertEqual(len(text.splitlines()), len(plain.splitlines()))
+
+    def test_decision_counts(self):
+        def settled(status: str) -> str:
+            record = {"choice": "c", "why": "w", "cost": "x", "owner_answer": None, "status": status}
+            files = [{**record, "kind": "file", "path": path, "reason": "r"} for path in ("a.py", "b.py")]
+            records = [*files, {**record, "kind": "question", "question": "Q?"}]
+            return "\n".join(settled_entry(number, 1, item) for number, item in enumerate(records, 1))
+
+        def logged(number: int, status: str | None, **fields: str) -> str:
+            return log_entry(number, {**ITEM, **fields}, "Task 1", status) + "\n"
+
+        stopped = logged(1, "class stop")
+        others = (logged(1, None, severity="minor") + logged(2, "open after cap") + logged(3, OWNER_QUESTION)
+                  + logged(4, "accepted by the owner"))
+        rows = [
+            ("empty", "", (0, 0)),
+            ("by the stage", settled(STAGE_DECIDED), (2, 1)),
+            ("by the owner", settled(OWNER_DECIDED), (0, 0)),
+            ("ruling", stopped.rstrip("\n") + "\n" + RULING, (0, 1)),
+            ("ruling with an owner answer", stopped.rstrip("\n") + "\n" + RULING + "- Owner answer: Keep\n", (0, 0)),
+            ("other entries", others, (0, 0)),
+            ("ruling below a note by hand", stopped + "A note.\n" + RULING + "\n" + others, (0, 1)),
+        ]
+        for name, text, expected in rows:
+            with self.subTest(name):
+                self.assertEqual(decision_counts(text), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

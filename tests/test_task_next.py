@@ -12,13 +12,14 @@ from pathlib import Path
 
 from tests.driver_helpers import (
     issued_prompt,
-    PLAN_REL, SID, DriverRepo, driver_repo, git, lines, run_driver, state, values,
+    PLAN_REL, SID, DriverRepo, driver_repo_for, git, implementer_report, lines, run_driver, state, values,
 )
 from tests.helpers import HOOKS, TOOLS
 
 sys.path.insert(0, str(HOOKS))
 sys.path.insert(0, str(TOOLS))
 import task_driver  # noqa: E402
+from _findings_log import STAGE_DECIDED, log_path  # noqa: E402
 
 CMD = "python3 ~/.claude/tools/stage.py task"
 PRACTICES = " Practices: read ~/.claude/practices/common.md before you start."
@@ -48,16 +49,19 @@ def claim_worker(folder: str, barrier, queue) -> None:
 
 class DriverTest(unittest.TestCase):
     def make(self) -> DriverRepo:
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        d = driver_repo(tmp)
-        self.addCleanup(shutil.rmtree, d.home, ignore_errors=True)
-        return d
+        return driver_repo_for(self)
 
     def next_ok(self, d: DriverRepo, *args: str, cwd: Path | None = None):
         cp = run_driver(d, "next", "--plan", PLAN_REL, *args, cwd=cwd)
         self.assertEqual(cp.returncode, 0, cp.stderr)
         return cp
+
+    def write_decisions(self, d: DriverRepo) -> None:
+        log = log_path(d.repo, PLAN_REL)
+        log.parent.mkdir(parents=True)
+        items = ("File: a.py", "File: b.py", "Question: Q?")
+        log.write_text("\n".join(f"## F{number}. T\n\n- {item}\n- Status: {STAGE_DECIDED}\n"
+                                 for number, item in enumerate(items, 1)))
 
     def plan(self, d: DriverRepo) -> Path:
         return d.repo / PLAN_REL
@@ -76,6 +80,12 @@ class DriverTest(unittest.TestCase):
         data["issued"] = None
         data["running"] = None
         (d.folder / "driver.json").write_text(json.dumps(data))
+
+    def save_report(self, d: DriverRepo, n: int) -> dict:
+        """Save a needs_decision report of task n as task accept does, and return the files of the task."""
+        saved = d.workspace / f"task-{n}-report.json"
+        saved.write_text(implementer_report(d, "needs_decision"))
+        return {**state(d)["tasks"][str(n)]["files"], "report": str(saved)}
 
     def ledger(self, d: DriverRepo) -> list[str]:
         return (d.workspace / "progress.md").read_text().splitlines()
@@ -144,8 +154,11 @@ class TaskNextTest(DriverTest):
                 f"and the review package {package(d, 1, 1)}.",
             ]),
             ("decision", 1, {}, lambda d, base: [
-                "action: ask", "decisions: - Keep X? (a.txt:1): yes | no",
-                f"command: {CMD} answer --plan {PLAN_REL} --resume",
+                "action: settle", "item 1 (stage): question: Keep X? (a.txt:1): yes | no",
+                'note: Settle each item, write one outcome per item, as "Decisions the stage settles" in '
+                "~/.claude/workflow/execution.md says, and run the command.",
+                f"outcomes: {d.workspace / 'task-1-outcomes-1.json'}",
+                f"command: {CMD} settle --plan {PLAN_REL} --outcomes {d.workspace / 'task-1-outcomes-1.json'}",
             ]),
             ("blocked", 1, {"cause": "implementer status blocked", "return_phase": "implement"}, lambda d, base: [
                 "action: ask", "cause: implementer status blocked",
@@ -172,13 +185,13 @@ class TaskNextTest(DriverTest):
                 base = state(d)["tasks"][str(n)]["base"]
                 self.commit(d, "a.txt" if n == 1 else "b.txt")
                 (d.workspace / f"task-{n}-check-{fields.get('round', 0)}.txt").write_text(
-                    "warning: w\nDecisions:\n- Keep X? (a.txt:1): yes | no\n"
+                    "warning: w\nDecisions:\n- Keep X? [other] (a.txt:1): yes | no\n"
                 )
                 for r in (1, 2):
                     Path(fix_file(d, r)).write_text("# Class stop\n\n## C1. Class c\n")
                 (d.workspace / "task-1-fix-1-report.json").write_text('{"status": "done"}\n')
                 update = {key: (base if value == "BASE" else value) for key, value in fields.items()}
-                self.set_task(d, n, phase=phase, **update)
+                self.set_task(d, n, phase=phase, files=self.save_report(d, n), **update)
                 cp = self.next_ok(d)
                 self.assertEqual(lines(cp), [f"task {n} of 3: {phase}", *expected(d, base)])
                 data = state(d)
@@ -196,6 +209,27 @@ class TaskNextTest(DriverTest):
                 elif phase in ("implement", "review", "fix", "re-review"):
                     self.assertIsNone(data["running"])
                     self.assertEqual(data["issued"]["lines"], lines(cp))
+
+    def test_decision_with_a_lost_report_refuses(self):
+        rows = [
+            ("deleted", None, "missing"),
+            ("cut", "{", "not valid JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"),
+            ("no object", "[]", "not a JSON object"),
+        ]
+        for name, text, cause in rows:
+            with self.subTest(name):
+                d = self.make()
+                self.next_ok(d)
+                self.set_task(d, 1, phase="decision", files=self.save_report(d, 1))
+                saved = d.workspace / "task-1-report.json"
+                if text is None:
+                    saved.unlink()
+                else:
+                    saved.write_text(text)
+                before = (d.folder / "driver.json").read_bytes()
+                cp = run_driver(d, "next", "--plan", PLAN_REL)
+                self.assertEqual((cp.returncode, cp.stdout, cp.stderr), (4, "", f"stage.py: {saved}: {cause}\n"))
+                self.assertEqual((d.folder / "driver.json").read_bytes(), before)
 
     def test_unknown_phase_refuses(self):
         for phase in ("re_review", "complete "):
@@ -376,6 +410,11 @@ class TaskNextTest(DriverTest):
         self.assertFalse(focus.exists())
         self.assertEqual(lines(self.next_ok(d)), ["task 3 of 3: complete", "action: done"])
         self.assertEqual(self.ledger(d).count("Task 3: complete"), 1)
+
+        self.write_decisions(d)
+        summary = ("summary: The stage decided 3 things without you (2 files, 1 questions). "
+                   "You get the list before the merge.")
+        self.assertEqual(lines(self.next_ok(d)), ["task 3 of 3: complete", "action: done", summary])
 
         d = self.make()
         self.next_ok(d)

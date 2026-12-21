@@ -82,6 +82,14 @@ class ReportGateTest(unittest.TestCase):
         self.assertIn("status must be one of", out["permissionDecisionReason"])
         self.assertIn('"role": "implementer"', out["permissionDecisionReason"])
 
+    def test_reviewer_question_with_topic_other_denied(self) -> None:
+        report = reviewer_report("n")
+        report["decisions_needed"] = [{"question": "q", "topic": "other", "options": ["a"], "where": "x:1"}]
+        out = self.decision(self.handback("task-reviewer", json.dumps(report)))
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("decisions_needed[0] topic must be one of behaviour, access, data, dependency, safeguard",
+                      out["permissionDecisionReason"])
+
     def test_fenced_report_denied(self) -> None:
         fenced = "```json\n" + json.dumps(implementer_report()) + "\n```"
         out = self.decision(self.handback("implementer", fenced))

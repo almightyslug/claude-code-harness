@@ -22,10 +22,11 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import _sandbox_hint  # noqa: E402
 
 _sandbox_hint.install("cycle-stats.py")
-from _paths import main_repo_root, repo_key  # noqa: E402
+from _paths import main_repo_root, project_root, repo_key  # noqa: E402
 
 import _dead_weight  # noqa: E402
 import _transcripts  # noqa: E402
+from _findings_log import decision_counts, log_path, read_log  # noqa: E402
 
 GAP_LIMIT_SECONDS = 15 * 60
 REVIEWER_TYPES = {
@@ -728,6 +729,14 @@ def _close(args: argparse.Namespace, root: str) -> int:
     return 0
 
 
+def _decisions_line(plan: str) -> str:
+    top = project_root(os.getcwd())
+    log = log_path(top, plan)
+    files, questions = decision_counts(read_log(str(log))[0])
+    return (f"The stage made {files + questions} decisions without you: {files} files and {questions} questions. "
+            f"The full record is in {log.relative_to(top)}, until the worktree of this cycle is deleted.")
+
+
 def _dead_weight_command(args: argparse.Namespace) -> int:
     if not re.fullmatch(r"[0-9]+", args.days) or int(args.days) == 0:
         print("--days needs a whole number above 0, for example --days 30.", file=sys.stderr)
@@ -756,8 +765,11 @@ def main(argv: list[str]) -> int:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             print("Another run already counts the cycle summary. Run the command again after it ends.")
-            return 1
-        return _close(args, root)
+            code = 1
+        else:
+            code = _close(args, root)
+    print(_decisions_line(args.plan))
+    return code
 
 
 if __name__ == "__main__":

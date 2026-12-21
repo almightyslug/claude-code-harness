@@ -16,6 +16,8 @@ sys.path.insert(0, str(TOOLS.parent / "hooks"))
 import _models  # noqa: E402
 import _reports  # noqa: E402
 import task_driver  # noqa: E402
+from _paths import focus_allows, project_root, request_rel  # noqa: E402
+from _settled import added_paths, read_focus, repeated_item  # noqa: E402
 from _state import load_json  # noqa: E402
 from spec_steps import Refusal, run_tool  # noqa: E402
 
@@ -25,7 +27,11 @@ OUTCOME_LOG = "node-outcomes.jsonl"
 DEFECT = "defect: "
 COMPLETED = ("done", "done_with_concerns")
 AGAIN = "run stage.py task next again"
-DECISION_NOTE = 'note: Ask the owner these decisions first, as "Decisions" in ~/.claude/workflow/common.md says.'
+OWNER_QUESTIONS = "owner-questions: "
+DECISION_NOTE = (
+    "note: The findings log holds the questions of this review. They wait for the end of the cycle, as "
+    '"Decisions" in ~/.claude/workflow/common.md says. Go on with the printed action.'
+)
 
 
 def parse_time(text: object) -> datetime | None:
@@ -180,6 +186,30 @@ def form_check(message: str, agent: str) -> tuple[dict | None, list[str]]:
     return report, defects
 
 
+def request_defects(report: dict, root: str) -> list[str]:
+    """Return the defect of the first focus request whose path names no file of the repository root."""
+    for index, item in enumerate(report.get("focus_requests", [])):
+        try:
+            request_rel(root, item["path"])
+        except ValueError as error:
+            return [f"focus_requests[{index}]: {error}"]
+    return []
+
+
+def find_repeated(report: dict, task: dict, root: str) -> tuple[str, dict | None] | None:
+    """Return the defect of an item of the report that this task settled, and the record of a refused file."""
+    def is_open(path: str) -> bool:
+        if path in added_paths(task):
+            return True
+        focus = read_focus(Path(task["files"]["focus"]))
+        return focus is not None and focus_allows(root, focus, os.path.join(root, path))
+
+    try:
+        return repeated_item(report, task.get("settled", []), is_open, root)
+    except ValueError as error:
+        raise Refusal(str(error)) from None
+
+
 def run_report(command: list[str], cwd: Path) -> subprocess.CompletedProcess:
     """Run report.py; raise Refusal with its stderr line when it fails without printing a defect first."""
     proc = run_tool([sys.executable, str(TOOLS / "report.py"), *command], cwd)
@@ -192,23 +222,14 @@ def defect_lines(text: str) -> list[str]:
     return [line[len(DEFECT):] for line in text.splitlines() if line.startswith(DEFECT)]
 
 
-def route_lines(text: str) -> list[str]:
-    """Return the lines that route prints before its Decisions block; the block holds text of the report."""
-    found = []
-    for line in text.splitlines():
-        if line == "Decisions:":
-            break
-        found.append(line)
-    return found
-
-
 def accept_implementer(ctx: task_driver.Context, state: dict, task: dict, number: int, agent_id: str,
                        model: str | None, saved: Path, status: str) -> None:
     phase, rnd = task["phase"], task["round"]
     plan_text, _ = task_driver.read_plan(ctx)
     block = task_driver.task_block(plan_text, number)
     command = ["check", str(saved), "--agent", agent_id, "--agent-type", "implementer", "--base", task["base"],
-               "--plan", str(ctx.plan), "--task", str(number)]
+               "--plan", str(ctx.plan), "--task", str(number),
+               *(f"--widened={path}" for path in added_paths(task))]
     if phase == "fix":
         command += ["--fix-round", str(task_driver.workspace_file(ctx, number, f"fix-round-{rnd}.md"))]
     elif status in COMPLETED and task_driver.skips_review_by_plan(block):
@@ -219,7 +240,7 @@ def accept_implementer(ctx: task_driver.Context, state: dict, task: dict, number
     check.write_text(output, encoding="utf-8")
     task["files"]["check"] = str(check)
     if status in COMPLETED:
-        reviewed = task_driver.needs_review(block, output)
+        reviewed = task_driver.needs_review(block, output) or bool(task.get("settled"))
         if phase == "implement":
             task["reviewed"] = reviewed
             if not reviewed:
@@ -236,14 +257,17 @@ def accept_implementer(ctx: task_driver.Context, state: dict, task: dict, number
 
 
 def accept_reviewer(ctx: task_driver.Context, task: dict, number: int, agent: str, agent_id: str, saved: Path,
-                    verdict: str) -> tuple[str | None, list[str]]:
-    """Route a reviewer report and set the phase; return the returned-report defect and the decision lines."""
+                    verdict: str) -> tuple[str | None, int]:
+    """Route a reviewer report and set the phase; return the returned-report defect and the number of questions."""
     rnd, phase = task["round"], task["phase"]
     proc = run_report(["route", str(saved), "--agent", agent_id, "--agent-type", agent, "--plan", str(ctx.plan),
                        "--task", str(number), "--round", str(rnd)], ctx.cwd)
     if proc.returncode == 1:
-        return "; ".join(defect_lines(proc.stdout)), []
-    out = route_lines(proc.stdout)
+        return "; ".join(defect_lines(proc.stdout)), 0
+    if verdict != "blocked":
+        for record in task.get("settled", []):
+            record["reviewed"] = True
+    out = proc.stdout.splitlines()
     if any(line.startswith("class-stop: ") for line in out):
         task["phase"] = "ruling"
     elif verdict == "blocked":
@@ -252,7 +276,7 @@ def accept_reviewer(ctx: task_driver.Context, task: dict, number: int, agent: st
         task["phase"] = "checks"
     else:
         task.update(phase="fix", round=rnd + 1, fix_base=None)
-    return None, task_driver.decision_lines(proc.stdout)
+    return None, next(int(line[len(OWNER_QUESTIONS):]) for line in out if line.startswith(OWNER_QUESTIONS))
 
 
 def return_report(ctx: task_driver.Context, state: dict, task: dict, agent: str, agent_id: str,
@@ -301,22 +325,33 @@ def route_report(ctx: task_driver.Context, state: dict, task: dict, agent: str, 
                  model: str | None, saved: Path, message: str) -> tuple[list[str], str]:
     """Route the report and change the state; return the lines of the next action and the outcome of the report."""
     number = state["task"]
+    task.pop("offered_file", None)
     report, defects = form_check(message, agent)
     if defects:
         return return_report(ctx, state, task, agent, agent_id, model, "; ".join(defects)), RETURNED
-    decisions: list[str] = []
+    questions = 0
     if agent == "implementer":
+        root = project_root(str(ctx.cwd))
+        defects = request_defects(report, root)
+        if defects:
+            return return_report(ctx, state, task, agent, agent_id, model, defects[0]), RETURNED
+        repeated = find_repeated(report, task, root)
+        if repeated is not None:
+            defect, refused = repeated
+            if refused is not None:
+                task["offered_file"] = refused["path"]
+            return return_report(ctx, state, task, agent, agent_id, model, defect), RETURNED
         outcome = report["status"]
         accept_implementer(ctx, state, task, number, agent_id, model, saved, outcome)
     else:
         outcome = report["verdict"]
-        defect, decisions = accept_reviewer(ctx, task, number, agent, agent_id, saved, outcome)
+        defect, questions = accept_reviewer(ctx, task, number, agent, agent_id, saved, outcome)
         if defect is not None:
             return return_report(ctx, state, task, agent, agent_id, model, defect), RETURNED
     task.update(returned=0)
     found = task_driver.next_action(ctx, state)
-    if decisions:
-        found = found + decisions + [DECISION_NOTE]
+    if questions:
+        found = found + [DECISION_NOTE]
         if state["issued"]:
             state["issued"]["lines"] = found
     return found, outcome
@@ -350,7 +385,7 @@ def task_accept(plan_arg: str, cwd: Path, agent_id: str, file: str | None) -> in
     """Run `task accept`: accept the report of the running agent, print the next action and return the exit code."""
     ctx = task_driver.open_context(plan_arg, cwd)
     with task_driver.accept_lock(ctx.folder):
-        state = task_driver.read_driver(ctx.folder)
+        state = task_driver.open_state(ctx)
         before = copy.deepcopy(state)
         running = running_mark(ctx, state, agent_id, file)
         message = read_report(ctx, running, agent_id, file)

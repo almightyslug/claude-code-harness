@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
+import unittest
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -166,6 +169,17 @@ def driver_repo(tmp: Path) -> DriverRepo:
     return DriverRepo(repo, home, env, folder, workspace, subagents)
 
 
+def driver_repo_for(case: unittest.TestCase, plan_text: str | None = None) -> DriverRepo:
+    """Return a driver repository that the test case removes at its end, with plan_text as the plan when given."""
+    tmp = Path(tempfile.mkdtemp())
+    case.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+    d = driver_repo(tmp)
+    case.addCleanup(shutil.rmtree, d.home, ignore_errors=True)
+    if plan_text is not None:
+        (d.repo / PLAN_REL).write_text(plan_text)
+    return d
+
+
 def run_driver(d: DriverRepo, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
     """Run `stage.py task <args>` of the repo in the repository of d, or in cwd."""
     return subprocess.run(
@@ -241,7 +255,7 @@ def implementer_report(d: DriverRepo, status: str, **over: object) -> str:
     """Return a valid implementer report of the current task of d, with HEAD as the commit and a.txt as the file."""
     data = state(d)
     done = status in ("done", "done_with_concerns")
-    decisions = [{"question": "Keep X?", "options": ["yes", "no"], "where": "a.txt:1"}]
+    decisions = [{"question": "Keep X?", "topic": "other", "options": ["yes", "no"], "where": "a.txt:1"}]
     report = {
         "role": "implementer", "status": status, "base": data["tasks"][str(data["task"])]["base"],
         "commits": [git(d, "rev-parse", "HEAD")] if done else [], "files_changed": ["a.txt"] if done else [],
@@ -250,6 +264,22 @@ def implementer_report(d: DriverRepo, status: str, **over: object) -> str:
     }
     report.update(over)
     return json.dumps(report)
+
+
+def question(text: str, topic: str, options: tuple[str, ...] = ("yes", "no"), where: str = "a.txt:1") -> dict:
+    """Return one item of decisions_needed."""
+    return {"question": text, "topic": topic, "options": list(options), "where": where}
+
+
+def file_request(path: str, reason: str = "the helper is there") -> dict:
+    """Return one item of focus_requests."""
+    return {"path": path, "reason": reason}
+
+
+def decision_report(d: DriverRepo, *items: dict) -> str:
+    """Return a needs_decision report of the current task of d with the questions and the file requests."""
+    return implementer_report(d, "needs_decision", decisions_needed=[item for item in items if "question" in item],
+                              focus_requests=[item for item in items if "path" in item])
 
 
 def reviewer_report(findings: list[dict], verdict: str, **over: object) -> str:

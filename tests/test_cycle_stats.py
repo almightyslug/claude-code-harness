@@ -468,6 +468,31 @@ NO_LOGS = (
     "No session logs of this repository in the time of the cycle (2026-10-19 11:00 - 2026-10-19 13:00). "
     "Check --start and --end."
 )
+LOG_REL = "docs/superpowers/findings/2026-10-19-x.md"
+STAGE_LOG = """# Findings log: 2026-10-19-x
+
+## F1. File outside the plan: a.py
+
+- File: a.py
+- Status: decided by the stage
+
+## F2. File outside the plan: b.py
+
+- File: b.py
+- Status: decided by the stage
+
+## F3. Question of the agent: Q?
+
+- Question: Q?
+- Status: decided by the stage
+"""
+
+
+def decisions(files: int = 0, questions: int = 0) -> str:
+    return (f"The stage made {files + questions} decisions without you: {files} files and {questions} questions. The full "
+            f"record is in {LOG_REL}, until the worktree of this cycle is deleted.")
+
+
 LOCKED = "Another run already counts the cycle summary. Run the command again after it ends."
 HAND = "start given by hand"
 LATE = "counted after the fact"
@@ -605,15 +630,15 @@ class CloseTest(unittest.TestCase):
     def test_no_folder_refused(self):
         shutil.rmtree(self.config / "projects")
         result = self.close(extra=["--start", START, "--end", END])
-        self.assertEqual((result.returncode, result.stdout.strip()), (1, NO_LOGS))
+        self.assertEqual((result.returncode, result.stdout.splitlines()), (1, [NO_LOGS, decisions()]))
         self.assertEqual(self.history(), [])
 
     def test_no_logs_refused(self):
         result = self.close(extra=["--start", START, "--end", "2026-10-19T09:30:00Z"])
         self.assertEqual(result.returncode, 1)
         self.assertEqual(
-            result.stdout.strip(),
-            NO_LOGS.replace("13:00", "11:30"),
+            result.stdout.splitlines(),
+            [NO_LOGS.replace("13:00", "11:30"), decisions()],
         )
 
     def test_hand_start_is_approximate(self):
@@ -656,14 +681,15 @@ class CloseTest(unittest.TestCase):
 
     def test_no_start_refused(self):
         result = self.close()
-        self.assertEqual((result.returncode, result.stdout.strip()), (1, NO_START))
+        self.assertEqual((result.returncode, result.stdout.splitlines()), (1, [NO_START, decisions()]))
 
     def test_inverted_window_refused(self):
         result = self.close(extra=["--start", "2026-10-19T11:00:00Z", "--end", "2026-10-19T09:00:00Z"])
         self.assertEqual(result.returncode, 1)
         self.assertEqual(
-            result.stdout.strip(),
-            "The end of the cycle (2026-10-19 11:00) is not later than its start (2026-10-19 13:00). Check --start and --end.",
+            result.stdout.splitlines(),
+            ["The end of the cycle (2026-10-19 11:00) is not later than its start (2026-10-19 13:00). "
+             "Check --start and --end.", decisions()],
         )
 
     def test_usage_error_exits_two(self):
@@ -730,6 +756,7 @@ class CloseTest(unittest.TestCase):
             "2026-10-14  gamma    73 M    1.0          -                -         -          -              -",
             "2026-10-12  beta     49 M    3.4          -                -         -          -              -  approximate",
             "2026-10-10  alpha   4.5 M    2.3          -                -         -          -              -",
+            decisions(),
         ])
         self.assertEqual(self.history_path.read_text().splitlines()[0], "not json")
 
@@ -860,7 +887,7 @@ class CloseTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         out = result.stdout.splitlines()
         rows = out.index("Past cycles of this repository:")
-        self.assertEqual(out[rows + 1:], [
+        self.assertEqual(out[rows + 1:-1], [
             "Date        Cycle           Tokens  Hours  Exec peak  Dispatches/task  Returned  Questions  Equal prompts",
             "2026-11-24  system-profile   1.0 M    1.0      189 k              1.9         0          0        0 of 13",
             "2026-11-20  nodata           1.0 M    1.0          -                -         1          2         1 of 2",
@@ -912,14 +939,28 @@ class CloseTest(unittest.TestCase):
 
     def test_no_earlier_cycles_line(self):
         result = self.close(extra=["--start", START, "--end", END])
-        self.assertEqual(result.stdout.splitlines()[-1], "No past cycles of this repository.")
+        self.assertEqual(result.stdout.splitlines()[-2], "No past cycles of this repository.")
 
     def test_skipped_lines_line(self):
         folder = self.config / "projects" / cycle_stats.folder_key(str(self.repo))
         write_lines(folder / "s1.jsonl", [json.dumps(assistant(0, out=5)), "{broken", json.dumps(assistant(5, out=5))])
         result = self.close(extra=["--start", START, "--end", END])
-        self.assertEqual(result.stdout.splitlines()[-1], "Skipped damaged log lines: 1")
+        self.assertEqual(result.stdout.splitlines()[-2], "Skipped damaged log lines: 1")
         self.assertEqual(self.line()["skipped_lines"], 1)
+
+    def test_last_line_counts_the_decisions_of_the_stage(self):
+        worktree = self.tmp / "worktree"
+        subprocess.run(["git", "worktree", "add", "-q", str(worktree)], cwd=self.repo, env=self.env(), check=True)
+        log = worktree / LOG_REL
+        log.parent.mkdir(parents=True)
+        log.write_text(STAGE_LOG)
+        folder = worktree / "src"
+        folder.mkdir()
+        rows = [("summary", ["--start", START, "--end", END], 0), ("refused", ["--start", END, "--end", START], 1)]
+        for name, extra, code in rows:
+            with self.subTest(name):
+                result = self.close(extra=extra, repo=folder)
+                self.assertEqual((result.returncode, result.stdout.splitlines()[-1]), (code, decisions(2, 1)))
 
     def test_run_lock_refuses_second_run(self):
         lock = self.state / "cycles" / f"run-{cycle_stats.repo_key(str(self.repo))}.lock"
@@ -927,7 +968,7 @@ class CloseTest(unittest.TestCase):
         with open(lock, "w") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             result = self.close(extra=["--start", START, "--end", END])
-        self.assertEqual((result.returncode, result.stdout.strip()), (1, LOCKED))
+        self.assertEqual((result.returncode, result.stdout.splitlines()), (1, [LOCKED, decisions()]))
         self.assertEqual(self.history(), [])
 
     def test_history_lock_makes_close_wait(self):

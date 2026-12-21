@@ -26,6 +26,8 @@ parent's session id:
   tree under it. Keep the list as short as the task allows.
 - `tests`: the tests that define done for this task.
 - `widened`: appended when the user widens the focus: `{"path": ..., "reason": ...}`.
+  In a stage session `stage.py task settle` also appends each file that it adds to
+  the current task. A path in `widened` is one literal file name.
 
 ## Procedure
 

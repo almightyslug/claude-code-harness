@@ -40,6 +40,9 @@ from spec_steps import (  # noqa: E402
     read_record,
     spec_next,
 )
+from _findings_log import OWNER_DECIDED, OWNER_QUESTION, STAGE_DECIDED  # noqa: E402
+from _settled import MAX_QUESTIONS  # noqa: E402
+from _task_settle import task_settle  # noqa: E402
 from task_accept import task_accept  # noqa: E402
 from guard_paths import is_guard  # noqa: E402
 from task_driver import (  # noqa: E402
@@ -58,7 +61,6 @@ from task_driver import (  # noqa: E402
 STAGES = ("plan", "execution", "final-review")
 PLAN_STEPS = ("write", "check", "review", "fix")
 SUMMARY_MAX = 2000
-MAX_QUESTIONS = 4
 MAX_OPTIONS = 4
 MAX_REPORT_LINES = 40
 LOG_TAIL_LINES = 20
@@ -434,6 +436,8 @@ def report(cycle: Cycle, stage: str) -> str:
             lines.append(f"questions: {cycle.folder / f'{stage}-questions.json'}")
         if status == "done" and stage == "final-review":
             lines.append(f"message: {cycle.folder / 'final-review-message.md'}")
+        if status in ("failed", "blocked"):
+            lines.append(f"stopped: {stopped_message(cycle, stage, state)}")
         if status == "failed" or (status == "blocked" and state.get("reason")):
             lines.append(f"reason: {state.get('reason', 'unknown')}")
             lines += log_tail(cycle.folder / f"{stage}.log")
@@ -477,17 +481,26 @@ PROMPT_SCOPE = {
         "When the action is end-session, end your turn at once: stage.py continues in a new session. "
         "After a dispatch or a resume of an agent, wait for its hand-back before you end your turn: "
         "the end of your turn ends this session and stops every agent that still runs. "
+        "When the action lists numbered items, do what \"Decisions the stage settles\" in execution.md says: "
+        "ask the owner only about the items marked (owner), and settle the others yourself. "
+        "When the driver prints a summary: line, the summary of the result holds its text. "
         "Stop before end of cycle step 1. "
     ),
     "final-review": (
-        "for each logged finding that is not Minor and whose Status is not \"accepted by the owner\", "
+        "for each logged finding that is not Minor, that has no Ruling line and "
+        "whose Status is not \"accepted by the owner\", \"{stage_decided}\" or \"{owner_decided}\", "
         "ask the owner through the questions file. "
         "Ask at most 4 questions per questions file and use several rounds when more findings "
         "need a decision. Ask one question per such finding, with the options "
-        "fix now, defer to TODO.md, reject. After the answers arrive, dispatch the approved fixes "
+        "fix now, defer to TODO.md, reject. "
+        "Ask each entry with the Status \"{owner_question}\" with its own options from its Options line in place of "
+        "these three, the first one recommended, and end the question with \"The branch now does this: <current behaviour>.\" "
+        "After the answers arrive, dispatch the approved fixes "
         "with their re-review. Write the end-of-cycle message to {message}, in the owner's language, and name it "
         "in artifacts. In the message, list each entry with the Status \"accepted by the owner\" "
         "with the result \"{accepted_result}\". "
+        "Write the sections \"Decided without you\" and \"Decided by you\" as end of cycle step 3 of execution.md "
+        "says, with the final state of each entry whose decision led to a change, and the line about a reversal. "
     ),
 }
 
@@ -597,6 +610,9 @@ def build_prompt(cycle: Cycle, stage: str, grant_config: bool) -> str:
         "questions_example": json.dumps(questions_example),
         "needs": PLAN_NEEDS if stage == "plan" else "",
         "accepted_result": ACCEPTED_RESULT,
+        "stage_decided": STAGE_DECIDED,
+        "owner_decided": OWNER_DECIDED,
+        "owner_question": OWNER_QUESTION,
     }
     scope = PROMPT_SCOPE[stage]
     if stage == "final-review":
@@ -623,7 +639,11 @@ def take_lock(cycle: Cycle, stage: str) -> int:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         os.close(fd)
-        raise Refusal(f"the {stage} stage already runs") from None
+        plan = repo_path(cycle, cycle.plan) if cycle.plan else ""
+        shown = stage_command("show", stage, repo_path(cycle, cycle.spec), plan)
+        raise Refusal(
+            f"the {stage} stage already runs; nothing changed. To see its progress, run: {shown}"
+        ) from None
     return fd
 
 
@@ -1210,9 +1230,10 @@ def segment_command() -> int:
     return 0
 
 
-def start_line(stage: str, spec_arg: str, plan_rel: str, grant: bool) -> str:
-    option = f"--spec {spec_arg}" if stage == "plan" else f"--plan {plan_rel}"
-    return f"run: {STAGE_COMMAND} start {stage} {option}{' --grant-config' if grant else ''}"
+def stage_command(verb: str, stage: str, spec: str, plan: str, grant: bool = False) -> str:
+    """Return the full command of a stage; the plan stage takes the spec, the other stages the plan."""
+    option = f"--spec {spec}" if stage == "plan" else f"--plan {plan}"
+    return f"{STAGE_COMMAND} {verb} {stage} {option}{' --grant-config' if grant else ''}"
 
 
 def blocked_reason(cycle: Cycle, stage: str, state: dict) -> str:
@@ -1223,6 +1244,39 @@ def blocked_reason(cycle: Cycle, stage: str, state: dict) -> str:
     if defect is None and isinstance(result, dict) and isinstance(result.get("summary"), str):
         return result["summary"]
     return "unknown"
+
+
+def first_sentence(text: str) -> str:
+    """Return the first sentence of a text on one line, ended by a full stop."""
+    flat = " ".join(text.split())
+    match = re.match(r"(.*?[.!?])(?:\s|$)", flat)
+    sentence = match.group(1) if match else flat
+    return sentence if sentence[-1:] in ".!?" else sentence + "."
+
+
+def driver_position(cycle: Cycle) -> tuple[int, list[int]] | None:
+    """Return the current task and the finished tasks of the driver state, or None when it is unreadable."""
+    data, defect = load_json(cycle.folder / "driver.json")
+    if defect is not None:
+        return None
+    finished = sorted(int(number) for number, item in data["tasks"].items() if item["phase"] == "complete")
+    return data["task"], finished
+
+
+def stopped_message(cycle: Cycle, stage: str, state: dict) -> str:
+    """Return the sentence that tells the owner what stopped the stage and which command goes on."""
+    where, finished = "", ""
+    position = driver_position(cycle) if stage == "execution" else None
+    if position is not None:
+        task, done = position
+        total = len(PLAN_TASK_HEADING.findall(cycle.plan.read_text()))
+        listed = "tasks " + ", ".join(map(str, done)) if done else "none"
+        where = f" at task {task} of {total}"
+        finished = f" Finished before it: {listed}."
+    plan = repo_path(cycle, cycle.plan) if cycle.plan else ""
+    command = stage_command("start", stage, repo_path(cycle, cycle.spec), plan, state.get("grant_config") is True)
+    cause = first_sentence(blocked_reason(cycle, stage, state))
+    return f"The {stage} stage stopped{where}. Cause: {cause}{finished} To go on, run: {command}"
 
 
 def cycle_next(spec_arg: str, cwd: Path) -> int:
@@ -1242,11 +1296,11 @@ def cycle_next(spec_arg: str, cwd: Path) -> int:
         status = state.get("status") if state else None
         grant = config and stage in GRANT_STAGES
         if status is None:
-            print(start_line(stage, spec_arg, plan_rel, grant))
+            print("run: " + stage_command("start", stage, spec_arg, plan_rel, grant))
         elif status == "running" and pid_alive(state.get("runner_pid")):
             print(f"wait: {stage}")
         elif status == "running":
-            print(start_line(stage, spec_arg, plan_rel, False))
+            print("run: " + stage_command("start", stage, spec_arg, plan_rel))
         elif status == "questions":
             print(f"relay: {cycle.folder / f'{stage}-questions.json'}")
         elif status in ("blocked", "failed"):
@@ -1308,6 +1362,10 @@ def build_parser() -> argparse.ArgumentParser:
     answer_kind.add_argument("--dispatch", dest="alias")
     answer_kind.add_argument("--cap", dest="deferred", type=int)
     answer_kind.add_argument("--accept", type=int)
+    answer_kind.add_argument("--open", dest="open_path")
+    task_settle_parser = task_commands.add_parser("settle")
+    task_settle_parser.add_argument("--plan", required=True)
+    task_settle_parser.add_argument("--outcomes", required=True)
     task_checks_parser = task_commands.add_parser("checks")
     task_checks_parser.add_argument("--plan", required=True)
     task_checks_parser.add_argument("check_command", nargs="*")
@@ -1333,7 +1391,10 @@ def main(argv: list[str]) -> int:
             if args.task_command == "accept":
                 return task_accept(args.plan, cwd, args.agent, args.file)
             if args.task_command == "answer":
-                return task_answer(args.plan, cwd, args.resume, args.alias, args.deferred, args.accept)
+                return task_answer(args.plan, cwd, args.resume, args.alias, args.deferred, args.accept,
+                                   args.open_path)
+            if args.task_command == "settle":
+                return task_settle(args.plan, cwd, args.outcomes)
             if args.task_command == "checks":
                 return task_checks(args.plan, cwd, args.check_command)
             return task_reset(args.plan, cwd)

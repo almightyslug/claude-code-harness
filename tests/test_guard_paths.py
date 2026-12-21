@@ -14,6 +14,11 @@ class GuardPathsTest(unittest.TestCase):
     def test_the_module_that_plan_check_imports_is_a_guard_path(self):
         self.assertTrue(is_guard("claude/tools/todo-check.mjs"))
 
+    def test_the_accept_command_and_the_report_route_are_guard_paths(self):
+        for path in ("claude/tools/task_accept.py", "claude/tools/report.py", "claude/tools/_findings_log.py",
+                     "claude/tools/_settled.py", "claude/tools/_task_settle.py"):
+            self.assertTrue(is_guard(path), path)
+
     def test_home_installer_is_a_guard_path(self):
         self.assertTrue(is_guard("install_home/main.py"))
 

@@ -11,7 +11,7 @@ from tests.test_stage_start import ERROR_RESULT, STAGE_DIR, result_file, writes
 DRIVER = f"{STAGE_DIR}/driver.json"
 FIRST_PROMPT = "You are the execution stage session"
 OPEN_DRIVER = {
-    "task": 4, "session_end": False,
+    "task": 4, "session_end": False, "tasks": {"4": {"phase": "implement"}},
     "issued": {"kind": "resume", "agent": "implementer", "agent_id": "a1"},
     "running": {"task": 4, "agent": "implementer", "kind": "resume", "agent_id": "a1"},
 }
@@ -42,6 +42,11 @@ class SessionPerTaskTest(ResumeCase):
                 self.assertEqual(second["argv"][second["argv"].index("--session-id") + 1], new)
                 self.assertIn(FIRST_PROMPT, second["argv"][-1])
                 self.assertIn("When the action is end-session, end your turn at once", second["argv"][-1])
+                self.assertIn('When the action lists numbered items, do what "Decisions the stage settles" in execution.md '
+                              "says: ask the owner only about the items marked (owner), and settle the others "
+                              "yourself.", second["argv"][-1])
+                self.assertIn("When the driver prints a summary: line, the summary of the result holds its text.",
+                              second["argv"][-1])
                 self.assertEqual((second["stage_session"], self.state("execution")["calls"]), (new, 2))
                 self.assertFalse(self.driver()["session_end"])
                 self.assertEqual(self.grant(new).exists(), grant)

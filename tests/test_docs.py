@@ -20,6 +20,30 @@ def workflow_text() -> str:
 
 
 class DocsTest(unittest.TestCase):
+    def test_questions_of_a_task_review_wait_for_the_end_of_the_cycle(self):
+        decisions = joined(text("workflow/common.md").split("### 5. Decisions")[1].split("\n### ")[0])
+        self.assertIn(
+            "A question of a task reviewer or a re-reviewer of a task waits in the findings log for the end of the "
+            "cycle, and the work goes on. When the implementer cannot fix a finding without the answer, it hands the "
+            "question back, and the driver prints the action. The plan review and the final review print their "
+            "questions under `Decisions:`; the stage asks the owner before the next fix round.",
+            decisions,
+        )
+
+    def test_decisions_the_stage_settles(self):
+        section = joined(text("workflow/execution.md").split("### Decisions the stage settles")[1].split("\n### ")[0])
+        for needle in (
+            "`action: settle`", "`action: ask`", "`behaviour`", "`access`", "`data`", "`dependency`", "`safeguard`",
+            "protected file", "stage.py task settle", "| `item` |", "| `outcome` |", "| `text` |", "| `cost` |",
+            "| `owner_answer` |", "`<choice>, because <why>`", "at most four questions", "`done_with_concerns`",
+        ):
+            self.assertIn(needle, section)
+        for needle in ("counts as a returned report", "Open <path> and go on with the task",
+                       "stage.py task answer --plan <plan> --open <path>", "who refused"):
+            self.assertIn(needle, section)
+        rounds = joined(text("workflow/execution.md").split("### 1. Two fix rounds per task")[1].split("\n### ")[0])
+        self.assertIn("the task has a settled item", rounds)
+
     def test_plan_stage_names_depends_on_line(self):
         plan = joined(text("workflow/plan.md"))
         self.assertIn("`Depends on: none`", plan)
@@ -67,6 +91,31 @@ class DocsTest(unittest.TestCase):
         end = joined(workflow_text().split("### 7. End of cycle")[1])
         self.assertIn("as an owner decision", end)
         self.assertIn('your choice "<option label>". Result:', end)
+
+    def test_owner_list(self):
+        end = joined(text("workflow/execution.md").split("### 7. End of cycle")[1])
+        for needle in (
+            "The stage made <N> decisions without you: <F> files and <Q> questions. The full record is in <path of the "
+            "findings log>, until the worktree of this cycle is deleted.",
+            "<n>. The stage let the agent change <path>, because <reason>. If this is wrong: <cost>.",
+            "did not let the agent change",
+            "<n>. The agent asked: <question>. The stage chose: <choice>, because <why>. If this is wrong: <cost>.",
+            "The change is in the branch.", "The review took the change out.",
+            "The review still objects: see the open finding <title>.",
+            "Each entry whose decision led to a change ends with its final state:",
+            "An entry whose decision led to no change ends with its cost sentence and has no final state: a refused "
+            "file, an added file that the agent left as it was, a choice that keeps the code, or a ruling that accepts "
+            "the gap.",
+            "To reverse a decision, reply with its number before you approve the merge. The change is then corrected "
+            "and reviewed, and the merge waits for it.",
+            "<question in one sentence> Your answer: <label or text as you saw it>.",
+            "If one of these answers is not yours, say so before you approve the merge.",
+            "The branch now does this: <current behaviour>.",
+            "Nothing changes.", "One more fix and a review before the merge.",
+        ):
+            with self.subTest(needle):
+                self.assertIn(needle, end)
+        self.assertIn("reply with its number", joined(text("workflow/stages.md")))
 
     def test_logic_review_point_of_control(self):
         review = " ".join(text("skills/contract/logic-review.md").split())
@@ -300,6 +349,7 @@ class DocsTest(unittest.TestCase):
             "final-review-message.md",
             "deferred.py",
             "`0` with `state: done`", "`0` with `state: questions`", "`1`", "`3`", "`4`", "`64`",
+            "`show` prints a `stopped:` line with the stage, the task, the cause, the finished tasks and the full command",
         )
         for needle in needles:
             self.assertIn(needle, stages)

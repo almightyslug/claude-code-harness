@@ -226,14 +226,29 @@ class TestStart(StartCase):
         self.assertEqual(self.calls(), [])
 
     def test_refused_while_the_lock_is_held(self):
+        shown = {
+            "plan": f"python3 ~/.claude/tools/stage.py show plan --spec {SPEC_REL}",
+            "execution": f"python3 ~/.claude/tools/stage.py show execution --plan {PLAN_REL}",
+        }
         self.install({})
-        fd = os.open(self.folder / "plan.lock", os.O_CREAT | os.O_RDWR)
-        self.addCleanup(os.close, fd)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        refused = self.start("plan")
-        self.assertEqual(refused.returncode, 4)
-        self.assertIn("the plan stage already runs", refused.stderr)
-        self.assertEqual(self.snapshot(), {})
+        for stage, command in shown.items():
+            for verb in ("start", "resume"):
+                with self.subTest(stage=stage, verb=verb):
+                    self.folder.mkdir(parents=True, exist_ok=True)
+                    fd = os.open(self.folder / f"{stage}.lock", os.O_CREAT | os.O_RDWR)
+                    self.addCleanup(os.close, fd)
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    before = self.snapshot()
+                    option, value = ("--spec", SPEC_REL) if stage == "plan" else ("--plan", PLAN_REL)
+                    refused = run_stage([verb, stage, option, value], self.repo, self.home, self.env)
+                    self.assertEqual(refused.returncode, 4)
+                    self.assertEqual(
+                        refused.stderr,
+                        f"stage.py: the {stage} stage already runs; nothing changed. "
+                        f"To see its progress, run: {command}\n",
+                    )
+                    self.assertEqual(self.snapshot(), before)
+                    fcntl.flock(fd, fcntl.LOCK_UN)
         self.assertEqual(self.calls(), [])
 
     def test_stage_order(self):

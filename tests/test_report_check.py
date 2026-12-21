@@ -107,6 +107,20 @@ class ReportCheckTest(unittest.TestCase):
         self.assertEqual(len(found), 1, res.stdout)
         self.assertIn("src/b.py", found[0])
 
+    def test_widened_path_is_in_the_task_file_list(self) -> None:
+        for path in ("src/b.py", "tests/a b.py"):
+            with self.subTest(path=path):
+                self.git("reset", "-q", "--hard", self.head)
+                (self.repo / path).write_text("y = 2\n")
+                self.git("add", "-A")
+                self.git("commit", "-q", "-m", "more")
+                report = self.report(commits=[self.head, self.git("rev-parse", "HEAD")],
+                                     files_changed=["src/a.py", "tests/test_a.py", path])
+                task = ("--plan", str(PLAN), "--task", "2")
+                self.assertEqual(self.defects(self.check(report, *task)),
+                                 [f"defect: {path} is not in the task file list"])
+                self.assertEqual(self.defects(self.check(report, *task, f"--widened={path}")), [])
+
     def test_folder_entry_permits_files_under_it(self) -> None:
         plan = self.work / "folder-plan.md"
         plan.write_text(PLAN.read_text().replace("- Create: `src/a.py:10-20`",
@@ -191,7 +205,7 @@ class ReportCheckTest(unittest.TestCase):
         self.assertEqual(len(self.defects(res)), 1, res.stdout)
 
     def test_decisions_printed(self) -> None:
-        decisions = [{"question": "Which store?", "options": ["a", "b"], "where": "x.py:1"}]
+        decisions = [{"question": "Which store?", "topic": "other", "options": ["a", "b"], "where": "x.py:1"}]
         res = self.check(self.report(status="needs_decision", decisions_needed=decisions))
         self.assertIn("Decisions:", res.stdout)
         self.assertIn("Which store?", res.stdout)
@@ -221,7 +235,7 @@ class ReportCheckTest(unittest.TestCase):
         self.assertIn("defect: injection marker: fake system markup", res.stdout)
 
     def test_non_string_items_print_defects(self) -> None:
-        decision = [{"question": "q", "options": [1], "where": "x:1"}]
+        decision = [{"question": "q", "topic": "other", "options": [1], "where": "x:1"}]
         cases = {
             "files_changed": {"files_changed": [{"a": 1}]},
             "commit and test id": {"commits": [1],

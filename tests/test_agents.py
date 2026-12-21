@@ -8,7 +8,7 @@ import unittest
 from tests.helpers import HOOKS, REPO
 
 sys.path.insert(0, str(HOOKS))
-from _reports import SCHEMA_AGENTS, SCHEMA_TEXT  # noqa: E402
+from _reports import OWNER_TOPICS, SCHEMA_AGENTS, SCHEMA_TEXT  # noqa: E402
 
 AGENTS = REPO / "claude" / "agents"
 SANDBOX_ENTRY = "subagent-plan-sandbox-reviewer-build-the-plan-before-exec"
@@ -52,10 +52,34 @@ class AgentFilesTest(unittest.TestCase):
             self.assertEqual(fields["name"], name)
             self.assertIn(SCHEMA_TEXT[role], body)
 
+    def test_agents_explain_the_topics_of_their_schema(self):
+        for name, (role, _scope) in SCHEMA_AGENTS.items():
+            body = read_agent(name)[1]
+            with self.subTest(agent=name):
+                for topic in OWNER_TOPICS:
+                    self.assertIn("`" + topic + "`", body)
+                self.assertEqual("`other`" in body, role == "implementer")
+                self.assertIn("The first entry of `options` is the one that you recommend.", body)
+
     def test_reviewer_bodies_name_their_scope(self):
         for name, (role, scope) in SCHEMA_AGENTS.items():
             if role == "reviewer":
                 self.assertIn('"scope": "%s"' % scope, read_agent(name)[1])
+
+    def test_reviewers_judge_the_settled_items(self):
+        sections = [read_agent(name)[1].split("## Settled items\n")[1].split("\n## ")[0]
+                    for name in ("task-reviewer", "re-reviewer")]
+        self.assertEqual(sections[0].strip(), sections[1].strip())
+        for needle in ("`beyond-plan`", "`decided by the stage`", "`decided by the owner`",
+                       "The Status comes from the prompt alone.", "hand back a decision with this topic"):
+            self.assertIn(needle, sections[0])
+        self.assertIn("a `beyond-plan` finding as a new finding with `state` `open`", read_agent("re-reviewer")[1])
+
+    def test_implementer_uses_the_settled_items(self):
+        self.assertIn(
+            "A prompt can list settled items. Use them as decided: hand back a request or a question only when it is "
+            "not in the list. Take a change out when a `beyond-plan` finding asks for it.",
+            read_agent("implementer")[1])
 
     def test_reviewers_name_class_labels(self):
         for name, (role, _scope) in SCHEMA_AGENTS.items():

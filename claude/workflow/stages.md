@@ -27,7 +27,7 @@ After each exit, run `stage.py show <stage> (--spec <spec> | --plan <plan>)`. `s
 
 - `0` with `state: done`: give the owner the summary in the owner's language, at most 5 lines, and the next step. Example: "The plan stage is done: a plan of 7 tasks, the plan check passed. I start the execution stage." After the final review stage, show `final-review-message.md`.
 - `0` with `state: questions`: relay the questions (see "Questions").
-- `3` (blocked) and `1` (failed): tell the owner in the owner's language, in plain words, which stage stopped, the cause, and what the stage finished before it. When a document changed during the stage, name the changed file and say that the stage output was not accepted. Show log lines only when the owner asks. Then ask one choice form with these options:
+- `3` (blocked) and `1` (failed): `show` prints a `stopped:` line with the stage, the task, the cause, the finished tasks and the full command. Give it to the owner in the language of the owner. When a document changed during the stage, name the changed file and say that the stage output was not accepted. Show log lines only when the owner asks. Then ask one choice form with these options:
   - "Fix the cause together, then run the stage again" (recommended for `blocked`)
   - "Run the stage again" (recommended for `failed`)
   - "Stop the cycle: the branch and the draft pull request stay as they are"
@@ -70,5 +70,6 @@ When `show` prints `state: questions`, read the questions file that it names. It
 The final review stage runs end of cycle steps 1 to 3 and the first part of step 4 of `~/.claude/workflow/execution.md`. For a small plan it runs step 3 and the first part of step 4. After it is `done`, the main session does the rest of step 4:
 
 1. Show `final-review-message.md` to the owner as written.
-2. Run the deferred operations as `execution.md` says: `deferred.py list`, the replay line, and `deferred.py drop <id>` when the owner declines. The native prompt at the replay is the owner's approval.
-3. Mark the pull request ready and follow the repo's merge path. The owner decides the merge.
+2. The section "Decided without you" tells the owner: "To reverse a decision, reply with its number". Handle such a reply as an approved fix: dispatch an implementer that changes it and a re-reviewer that checks it. Mark the pull request ready only after the re-review approves; the merge waits for it.
+3. Run the deferred operations as `execution.md` says: `deferred.py list`, the replay line, and `deferred.py drop <id>` when the owner declines. The native prompt at the replay is the owner's approval.
+4. Mark the pull request ready and follow the repo's merge path. The owner decides the merge.
