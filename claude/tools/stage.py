@@ -436,6 +436,8 @@ def report(cycle: Cycle, stage: str) -> str:
             lines.append(f"questions: {cycle.folder / f'{stage}-questions.json'}")
         if status == "done" and stage == "final-review":
             lines.append(f"message: {cycle.folder / 'final-review-message.md'}")
+        if status in ("failed", "blocked"):
+            lines.append(f"stopped: {stopped_message(cycle, stage, state)}")
         if status == "failed" or (status == "blocked" and state.get("reason")):
             lines.append(f"reason: {state.get('reason', 'unknown')}")
             lines += log_tail(cycle.folder / f"{stage}.log")
@@ -637,7 +639,11 @@ def take_lock(cycle: Cycle, stage: str) -> int:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         os.close(fd)
-        raise Refusal(f"the {stage} stage already runs") from None
+        plan = repo_path(cycle, cycle.plan) if cycle.plan else ""
+        shown = stage_command("show", stage, repo_path(cycle, cycle.spec), plan)
+        raise Refusal(
+            f"the {stage} stage already runs; nothing changed. To see its progress, run: {shown}"
+        ) from None
     return fd
 
 
@@ -1224,9 +1230,10 @@ def segment_command() -> int:
     return 0
 
 
-def start_line(stage: str, spec_arg: str, plan_rel: str, grant: bool) -> str:
-    option = f"--spec {spec_arg}" if stage == "plan" else f"--plan {plan_rel}"
-    return f"run: {STAGE_COMMAND} start {stage} {option}{' --grant-config' if grant else ''}"
+def stage_command(verb: str, stage: str, spec: str, plan: str, grant: bool = False) -> str:
+    """Return the full command of a stage; the plan stage takes the spec, the other stages the plan."""
+    option = f"--spec {spec}" if stage == "plan" else f"--plan {plan}"
+    return f"{STAGE_COMMAND} {verb} {stage} {option}{' --grant-config' if grant else ''}"
 
 
 def blocked_reason(cycle: Cycle, stage: str, state: dict) -> str:
@@ -1237,6 +1244,45 @@ def blocked_reason(cycle: Cycle, stage: str, state: dict) -> str:
     if defect is None and isinstance(result, dict) and isinstance(result.get("summary"), str):
         return result["summary"]
     return "unknown"
+
+
+def first_sentence(text: str) -> str:
+    """Return the first sentence of a text on one line, ended by a full stop."""
+    flat = " ".join(text.split())
+    match = re.match(r"(.*?[.!?])(?:\s|$)", flat)
+    sentence = match.group(1) if match else flat
+    return sentence if sentence[-1:] in ".!?" else sentence + "."
+
+
+def driver_position(cycle: Cycle) -> tuple[int, list[int]] | None:
+    """Return the current task and the finished tasks of the driver state, or None when it is unreadable."""
+    data, defect = load_json(cycle.folder / "driver.json")
+    if defect is not None or not isinstance(data, dict):
+        return None
+    task, tasks = data.get("task"), data.get("tasks")
+    if type(task) is not int or not isinstance(tasks, dict):
+        return None
+    finished = sorted(
+        int(number) for number, item in tasks.items()
+        if number.isdigit() and isinstance(item, dict) and item.get("phase") == "complete"
+    )
+    return task, finished
+
+
+def stopped_message(cycle: Cycle, stage: str, state: dict) -> str:
+    """Return the sentence that tells the owner what stopped the stage and which command goes on."""
+    where, finished = "", ""
+    position = driver_position(cycle) if stage == "execution" and cycle.plan is not None else None
+    if position is not None:
+        task, done = position
+        total = len(PLAN_TASK_HEADING.findall(cycle.plan.read_text()))
+        listed = "tasks " + ", ".join(map(str, done)) if done else "none"
+        where = f" at task {task} of {total}"
+        finished = f" Finished before it: {listed}."
+    plan = repo_path(cycle, cycle.plan) if cycle.plan else ""
+    command = stage_command("start", stage, repo_path(cycle, cycle.spec), plan, state.get("grant_config") is True)
+    cause = first_sentence(blocked_reason(cycle, stage, state))
+    return f"The {stage} stage stopped{where}. Cause: {cause}{finished} To go on, run: {command}"
 
 
 def cycle_next(spec_arg: str, cwd: Path) -> int:
@@ -1256,11 +1302,11 @@ def cycle_next(spec_arg: str, cwd: Path) -> int:
         status = state.get("status") if state else None
         grant = config and stage in GRANT_STAGES
         if status is None:
-            print(start_line(stage, spec_arg, plan_rel, grant))
+            print("run: " + stage_command("start", stage, spec_arg, plan_rel, grant))
         elif status == "running" and pid_alive(state.get("runner_pid")):
             print(f"wait: {stage}")
         elif status == "running":
-            print(start_line(stage, spec_arg, plan_rel, False))
+            print("run: " + stage_command("start", stage, spec_arg, plan_rel))
         elif status == "questions":
             print(f"relay: {cycle.folder / f'{stage}-questions.json'}")
         elif status in ("blocked", "failed"):

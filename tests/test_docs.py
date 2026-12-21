@@ -349,6 +349,7 @@ class DocsTest(unittest.TestCase):
             "final-review-message.md",
             "deferred.py",
             "`0` with `state: done`", "`0` with `state: questions`", "`1`", "`3`", "`4`", "`64`",
+            "`show` prints a `stopped:` line with the stage, the task, the cause, the finished tasks and the full command",
         )
         for needle in needles:
             self.assertIn(needle, stages)

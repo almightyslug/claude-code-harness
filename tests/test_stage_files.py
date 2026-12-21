@@ -305,6 +305,76 @@ class Show(RepoCase):
         put(self.folder / "plan-result.json", {"stage": "plan", "status": "done", "summary": summary, "artifacts": []})
         self.assertEqual(len(self.show_plan().splitlines()), 40)
 
+    def stopped_line(self, out: str) -> str:
+        lines = out.splitlines()
+        self.assertEqual(lines[1].split(":")[0], "state")
+        self.assertTrue(lines[2].startswith("stopped: "), out)
+        return lines[2][len("stopped: "):]
+
+    def five_task_plan(self):
+        put(self.repo / PLAN_REL, f"# Plan\n\n**Spec:** `{SPEC_REL}`\n\n"
+            + "".join(f"### Task {n}: t\n\n" for n in range(1, 6)))
+
+    def driver(self, task: int, complete: tuple[int, ...]):
+        tasks = {str(n): {"phase": "complete" if n in complete else "implement"} for n in range(1, task + 1)}
+        put(self.folder / "driver.json", {"task": task, "tasks": tasks})
+
+    def test_stopped_execution_names_task_cause_and_command(self):
+        go_on = f"To go on, run: python3 ~/.claude/tools/stage.py start execution --plan {PLAN_REL}"
+        self.five_task_plan()
+        self.driver(3, (1, 2))
+        rows = [
+            ({"status": "failed", "reason": "The API is not available. exit 1"}, None,
+             f"The execution stage stopped at task 3 of 5. Cause: The API is not available. "
+             f"Finished before it: tasks 1, 2. {go_on}"),
+            ({"status": "blocked"}, "No network. Try later.",
+             f"The execution stage stopped at task 3 of 5. Cause: No network. Finished before it: tasks 1, 2. {go_on}"),
+            ({"status": "failed", "reason": "The API\nis not available\n"}, None,
+             f"The execution stage stopped at task 3 of 5. Cause: The API is not available. "
+             f"Finished before it: tasks 1, 2. {go_on}"),
+            ({"status": "failed", "reason": "boom", "grant_config": True}, None,
+             f"The execution stage stopped at task 3 of 5. Cause: boom. Finished before it: tasks 1, 2. "
+             f"{go_on} --grant-config"),
+        ]
+        for state, summary, expected in rows:
+            with self.subTest(state=state):
+                put(self.folder / "execution.json", state)
+                result = self.folder / "execution-result.json"
+                result.unlink(missing_ok=True)
+                if summary:
+                    put(result, {"stage": "execution", "status": "blocked", "summary": summary, "artifacts": []})
+                self.assertEqual(self.stopped_line(self.show_exec()), expected)
+
+    def test_stopped_execution_at_the_first_task_finished_none(self):
+        self.five_task_plan()
+        self.driver(1, ())
+        put(self.folder / "execution.json", {"status": "failed", "reason": "boom"})
+        self.assertIn("stopped at task 1 of 5. Cause: boom. Finished before it: none. To go on",
+                      self.stopped_line(self.show_exec()))
+
+    def test_stopped_execution_without_a_readable_driver_state(self):
+        put(self.folder / "execution.json", {"status": "failed", "reason": "boom"})
+        expected = ("The execution stage stopped. Cause: boom. "
+                    f"To go on, run: python3 ~/.claude/tools/stage.py start execution --plan {PLAN_REL}")
+        self.assertEqual(self.stopped_line(self.show_exec()), expected)
+        put(self.folder / "driver.json", "{")
+        self.assertEqual(self.stopped_line(self.show_exec()), expected)
+
+    def test_stopped_plan_names_the_spec_command(self):
+        put(self.folder / "plan.json", {"status": "failed", "reason": "boom"})
+        self.assertEqual(
+            self.stopped_line(self.show_plan()),
+            "The plan stage stopped. Cause: boom. "
+            f"To go on, run: python3 ~/.claude/tools/stage.py start plan --spec {SPEC_REL}")
+
+    def test_no_stopped_line_for_other_states(self):
+        for status in ("done", "questions", "running"):
+            with self.subTest(status=status):
+                put(self.folder / "execution.json", {"status": status, "runner_pid": os.getpid()})
+                self.assertNotIn("stopped:", self.show_exec())
+        put(self.folder / "final-review.json", {"status": "done"})
+        self.assertIn("message:", self.show("final-review", "--plan", PLAN_REL))
+
     def test_show_lists_cycles(self):
         put(self.folder / "plan.json", {"status": "done"})
         put(self.folder / "execution.json", {"status": "questions"})

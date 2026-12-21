@@ -7,7 +7,7 @@ import shutil
 import unittest
 from unittest import mock
 
-from tests.stage_helpers import SPEC_REL, load_stage_module
+from tests.stage_helpers import PLAN_REL, SPEC_REL, load_stage_module
 from tests.test_stage_start import StartCase, pid_gone, result_file, wait_until, writes
 from tests.test_stage_retry import FIXTURE
 
@@ -16,8 +16,8 @@ NO_TRANSCRIPT = {"transcript": False, "sleep": 5}
 
 
 class StartCheckCase(StartCase):
-    def run_start(self, path: str | None = None, wait=None) -> None:
-        """Run start plan in-process with a start timeout of one second."""
+    def run_start(self, path: str | None = None, wait=None, args: tuple[str, ...] = ("plan", "--spec", SPEC_REL)) -> str:
+        """Run start in-process with a start timeout of one second and return its output."""
         stage = load_stage_module()
         env = {**self.env, "HOME": str(self.home)}
         if path is not None:
@@ -31,8 +31,9 @@ class StartCheckCase(StartCase):
         with contextlib.ExitStack() as stack:
             for patch in patches:
                 stack.enter_context(patch)
-            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-            stage.main(["start", "plan", "--spec", SPEC_REL])
+            out = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            stage.main(["start", *args])
+        return out.getvalue()
 
 
 class TestStartCheck(StartCheckCase):
@@ -56,6 +57,19 @@ class TestStartCheck(StartCheckCase):
         self.assertEqual(len(calls), 2)
         for call in calls:
             self.assertTrue(wait_until(lambda: pid_gone(call["pgid"]), 5))
+
+    def test_unavailable_model_keeps_the_task(self):
+        self.put_state("plan", status="done")
+        (self.repo / PLAN_REL).write_text(f"**Spec:** `{SPEC_REL}`\n\n" + "".join(f"### Task {n}: t\n" for n in range(1, 6)))
+        driver = (self.folder / "driver.json")
+        driver.write_text('{"task": 3, "tasks": {"3": {"phase": "implement"}}}')
+        before = driver.read_bytes()
+        self.install(NO_TRANSCRIPT, NO_TRANSCRIPT)
+        out = self.run_start(args=("execution", "--plan", PLAN_REL))
+        self.assertEqual(self.state("execution")["status"], "failed")
+        self.assertEqual(driver.read_bytes(), before)
+        self.assertIn(f"To go on, run: python3 ~/.claude/tools/stage.py start execution --plan {PLAN_REL}\n", out)
+        self.assertIn("stopped at task 3 of 5.", out)
 
     def test_second_try_starts(self):
         self.install(NO_TRANSCRIPT, {"write": writes("plan", "result", result_file("plan"))})
