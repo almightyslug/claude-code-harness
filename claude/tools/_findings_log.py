@@ -9,6 +9,7 @@ import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from _state import state_lock  # noqa: E402
@@ -24,7 +25,8 @@ LIMIT_ACCEPTED = f"{CLOSED}: {STOP_ACCEPTED}"
 FIXED = "fixed"
 CLASS_STOP = "class stop"
 OPEN_AFTER_CAP = "open after cap"
-OPEN_STATUSES = (SECURITY_QUESTION, OPEN_AFTER_CAP, TECH_DEBT)
+NEEDS_ANSWER = (SECURITY_QUESTION, OPEN_AFTER_CAP)
+OPEN_STATUSES = (*NEEDS_ANSWER, TECH_DEBT)
 JUDGEMENT = ("component", "class", "result", "level")
 ENTRY_HEADING = re.compile(r"^## F(\d+)\. (.*)$")
 # Each key that the entry of a finding, and of a settled item, can have; put_entry keeps a line with another key
@@ -119,21 +121,50 @@ def assessed_entries(text: str) -> set[tuple[str, ...]]:
     return found
 
 
-def open_entry(text: str, key: tuple[str, str], wanted: dict, shared: bool, taken: set[str]) -> re.Match[str] | None:
+class _Assessed(NamedTuple):
+    """An entry of the log that has an assessment."""
+
+    block: re.Match[str]
+    values: dict[str, str]
+    assessment: dict
+
+    def has(self, wanted: dict, fields: tuple[str, ...]) -> bool:
+        return all(self.assessment.get(name) == wanted.get(name) for name in fields)
+
+
+def open_entry(text: str, key: tuple[str, str], wanted: dict, asks: bool, shared: bool,
+               taken: set[str]) -> re.Match[str] | None:
     """Return the open entry of the log whose judgement a finding with the title and place key replaces.
 
-    Of several such entries the one with the component, and then the class, of the assessment wanted counts. shared
-    tells that the report has several findings of this title and place: then only an entry with the component, the
-    class and the result of wanted counts. taken has the numbers of the entries that other findings replaced.
+    The entry nearest to the assessment wanted counts, and only when it is the only one. shared tells that the report
+    has several findings of this title and place: then the component, the class and the result must match. When the
+    log has several of them, a question stays, unless the finding asks the owner with the same judgement. taken has
+    the numbers of the entries that other findings replaced.
     """
-    found = [(block, entry_assessment(block.group())) for block in ENTRY.finditer(text)
-             if block.group(1) not in taken and _is_open_judgement(entry_values(block.group()))
-             and tuple(entry_value(block.group(), name) for name in ("Title", "Where")) == key]
-    for fields in [("component", "class", "result")] if shared else [("component", "class"), ("component",), ()]:
-        same = [block for block, known in found if known and all(known.get(name) == wanted[name] for name in fields)]
+    findings = _findings_at(text, key)
+    waiting = [entry for entry in findings
+               if entry.block.group(1) not in taken and _is_open_judgement(entry.values)]
+    steps = [(JUDGEMENT, waiting), (("component", "class", "result"), waiting)]
+    if not shared:
+        steps += [(("component", "class"), findings), (("component",), findings), ((), findings)]
+    for fields, entries in steps:
+        same = [entry for entry in entries if entry.has(wanted, fields)]
         if len(same) == 1:
-            return same[0]
+            stays = (len(findings) > 1 and same[0].values["Status"] in NEEDS_ANSWER
+                     and not (asks and same[0].has(wanted, JUDGEMENT)))
+            return same[0].block if same[0] in waiting and not stays else None
     return None
+
+
+def _findings_at(text: str, key: tuple[str, str]) -> list[_Assessed]:
+    """Return the assessed entries of a title and place, without each class stop whose finding has another entry."""
+    found = [_Assessed(block, entry_values(block.group()), entry_assessment(block.group()))
+             for block in ENTRY.finditer(text)]
+    found = [entry for entry in found
+             if entry.assessment and (entry.values["Title"], entry.values.get("Where")) == key]
+    own = [entry for entry in found if entry.values.get("Status") != CLASS_STOP]
+    return [entry for entry in found if entry in own
+            or not any(other.has(entry.assessment, ("component", "class")) for other in own)]
 
 
 def _is_open_judgement(values: dict[str, str]) -> bool:

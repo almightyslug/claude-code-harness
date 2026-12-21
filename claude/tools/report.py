@@ -19,6 +19,7 @@ route keeps each report that it refuses, and demands each finding of a refused r
 A security finding that a later review judges again keeps its entry: route replaces the judgement of the entry with the
 same title and place that waits for an answer of the owner or is technical debt.
 With several findings of one title and place in the report, the component, the class and the result must match too.
+With several of them in the log, a question stays open and the other judgement gets an entry of its own.
 route --task also writes each question of the report to the findings log and prints their number.
 rule records the orchestrator's ruling on a class stop in the fix-round file and the findings log.
 drop needs --owner-answer, the option label that the owner chose.
@@ -64,9 +65,10 @@ from _assessment import (  # noqa: E402
 )
 from _debt_list import NotIgnored, debt_path, find_recorded, keep_out_of_git, record  # noqa: E402
 from _findings_log import (  # noqa: E402
-    CLASS_STOP, CLOSED, FIXED, LIMIT_ACCEPTED, OPEN_AFTER_CAP, OWNER_QUESTION, SECURITY_QUESTION, TECH_DEBT,
-    assessed_entries, entry_assessment, entry_value, entry_values, is_stop_of, log_entry, log_lock, log_path, one_line,
-    open_entry, read_log, replace_entry, split_entries, stopped_assessments, title_and_place, with_entries, write_log,
+    CLASS_STOP, CLOSED, FIXED, LIMIT_ACCEPTED, NEEDS_ANSWER, OPEN_AFTER_CAP, OWNER_QUESTION, SECURITY_QUESTION,
+    TECH_DEBT, assessed_entries, entry_assessment, entry_value, entry_values, is_stop_of, log_entry, log_lock, log_path,
+    one_line, open_entry, read_log, replace_entry, split_entries, stopped_assessments, title_and_place, with_entries,
+    write_log,
 )
 from _paths import entry_matches, marker_root  # noqa: E402
 from profile_check import HARNESS_SCHEMA, SCHEMA_NAME, check_profile, load_schema, parse_profile  # noqa: E402
@@ -83,7 +85,6 @@ TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[
 NOT_RUN = "defect: the red check did not run: "
 HOME_CLAUDE = "~/.claude/"
 NO_BASE = "{} is no commit before HEAD; give the commit before the fix"
-NEEDS_ANSWER = (SECURITY_QUESTION, OPEN_AFTER_CAP)
 FINAL_REVIEW = "final review"
 MAIN_SESSION = "main session"
 ANSWER_STATUS = {"record": TECH_DEBT, "accept": LIMIT_ACCEPTED}
@@ -564,7 +565,9 @@ def replace_judgements(text: str, source: str, rows: list[LogRow],
         if row.only_replaces:
             wanted["result"] = "path"  # a fix round takes only a path
         key = title_and_place(row.item)
-        old = open_entry(text, key, wanted, key in shared, taken) if wanted and row.status != CLASS_STOP else None
+        asks = row.status in NEEDS_ANSWER
+        old = (open_entry(text, key, wanted, asks, key in shared, taken)
+               if wanted and row.status != CLASS_STOP else None)
         if old is None:
             others.append(row)
             continue

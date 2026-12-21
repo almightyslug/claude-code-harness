@@ -272,7 +272,11 @@ under the same number: it becomes a question, `open after cap`, `technical debt`
 `fixed` or closed. A medium or low finding that a fix round closed gets
 `closed: gone`. During a fix round the entry stays as it is until the re-review.
 A question that the final review asks stays with it when the review of a later
-task finds the same defect outside its task.
+task finds the same defect outside its task. When the log holds several findings
+with this title and place, a question stays open: only a finding that asks the
+owner with the same component, class, result and level replaces it, and each
+other judgement gets an entry of its own. A class stop counts as a finding of
+its own only when no other entry has its component and its class.
 
 `report.py route` writes these entries. Each entry is self-contained: what is
 wrong, where (`file:line`), what it risks, the estimated cost of the fix, and

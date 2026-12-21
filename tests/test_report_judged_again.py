@@ -246,6 +246,62 @@ class SeveralInLogTest(FixedCase):
                 self.route(*findings, task=task, rnd=rnd)
                 self.assertEqual(self.log.read_bytes(), before)
 
+    def test_f37_another_finding_leaves_the_question_open(self):
+        question, blocking = security(in_task=False, **SAME), finding("Q1")
+        both = (1, 0, question, no_path())
+        gone = closed("gone", "S2", component="publisher") | SAME
+        in_desk = closed("no-path", "S2") | OTHER_CLASS
+        other = security("S2", in_task=False, **OTHER_CLASS)
+        other_stop = [(1, 0, question), (FINAL, 0, security("S2", **OTHER_CLASS)),
+                      (FINAL, 1, security("S2", state="not_addressed", **OTHER_CLASS))]
+        self.check([
+            ("the log: the same judgement", [both, (FINAL, 0, no_path())], [QUESTION, NO_PATH]),
+            ("the log: another harmless result", [both, (FINAL, 0, gone)], [QUESTION, NO_PATH, GONE]),
+            ("the log: another component and class", [both, (FINAL, 0, in_desk)], [QUESTION, NO_PATH, NO_PATH]),
+            ("the log: a medium path", [both, (FINAL, 0, medium(**SAME))], [QUESTION, NO_PATH, DEBT]),
+            ("the log: a dangerous path of another class", [both, (FINAL, 0, other)], [QUESTION, NO_PATH, QUESTION]),
+            ("the log: a dangerous path of another level", [both, (FINAL, 0, security(in_task=False, **HIGH, **SAME))],
+             [QUESTION, NO_PATH, QUESTION]),
+            ("the log: technical debt", [(1, 0, medium(**SAME), in_desk), (FINAL, 0, in_desk)], [NO_PATH, DEBT]),
+            ("the report and the log", [both, (FINAL, 0, medium(**SAME), other)], [QUESTION, NO_PATH, QUESTION, DEBT]),
+            ("an earlier round: closed", [(FINAL, 0, question, no_path(), blocking),
+                                          (FINAL, 1, gone, {**blocking, "state": "addressed"})],
+             [QUESTION, NO_PATH, GONE]),
+            ("an earlier round: fixed", [both, (FINAL, 0, security(**SAME)), (FINAL, 1, addressed(**SAME))],
+             [QUESTION, NO_PATH, REPAIRED]),
+            ("an earlier round: a fixed medium finding",
+             [both, (FINAL, 0, medium(**SAME), blocking),
+              (FINAL, 1, addressed(severity="minor", **SAME), {**blocking, "state": "addressed"})],
+             [QUESTION, NO_PATH]),
+            ("a class stop: closed", [*other_stop, (FINAL, 2, no_path(**OTHER_CLASS))], [QUESTION, STOP, NO_PATH]),
+            ("a class stop: fixed", [*other_stop, (FINAL, 2, addressed("S2", **OTHER_CLASS))],
+             [QUESTION, STOP, REPAIRED]),
+            ("a class stop: open", [*other_stop, (FINAL, 2, security("S2", state="not_addressed", **OTHER_CLASS))],
+             [QUESTION, STOP, CAP]),
+        ])
+
+    def test_one_finding_with_a_class_stop_keeps_one_open_entry(self):
+        again = security(state="not_addressed", **SAME)
+        gone = closed("gone", component="publisher") | SAME
+        stopped = [(1, 0, security(in_task=False, **SAME)), (FINAL, 0, security(**SAME)), (FINAL, 1, again)]
+        capped = [(1, 0, security(**SAME)), (1, 1, again), (1, 2, again)]
+        self.check([
+            ("open", [*stopped, (FINAL, 2, again)], [CAP, STOP]),
+            ("fixed", [*stopped, (FINAL, 2, addressed(**SAME))], [REPAIRED, STOP]),
+            ("closed", [*stopped, (FINAL, 2, gone)], [GONE, STOP]),
+            ("open after the cap, then closed", [*capped, (FINAL, 0, gone)], [STOP, GONE]),
+            ("another class after the cap", [*capped, (FINAL, 0, gone | OTHER_CLASS)], [STOP, GONE]),
+        ])
+
+    def test_a_question_of_the_log_becomes_open_after_the_cap(self):
+        question, again = security(in_task=False, **SAME), security(state="not_addressed", **SAME)
+        rounds = [(FINAL, 0, security(**SAME)), (FINAL, 1, again), (FINAL, 2, again)]
+        self.check([
+            ("beside a closed finding", [(1, 0, question, no_path()), *rounds], [CAP, NO_PATH, STOP]),
+            ("beside a medium path", [(1, 0, question, no_path()), (2, 0, medium(**SAME)), *rounds],
+             [CAP, NO_PATH, DEBT, STOP]),
+        ])
+
     def test_f38_each_class_has_its_own_entry(self):
         first, second = security(in_task=False, **SAME), security("S2", in_task=False, **OTHER_CLASS)
         self.check([
