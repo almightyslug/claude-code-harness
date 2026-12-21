@@ -43,13 +43,25 @@ Your final hand-back is one bare JSON object with no Markdown fence and no text 
     "in_task": true, "state": "open | addressed | not_addressed",
     "fix_cost": "small | medium | large",
     "class": "<mechanism label, lowercase words joined by hyphens>",
-    "outside": ["<file:line outside the task>"]
+    "outside": ["<file:line outside the task>"],
+    "assessment": {
+      "result": "path | no-path | permitted | gone", "component": "<name in the profile | none>",
+      "who": "", "entry": "<flow in the profile | file:line>", "reaches": "",
+      "stride": "spoofing | tampering | repudiation | information-disclosure | denial-of-service | elevation-of-privilege",
+      "damage": "critical | high | medium | low", "ease": "at-will | rare",
+      "controls": [{"what": "", "proof": "<file:line>; run: <command> -> <line of its output>"}],
+      "closes": "case | class", "class_point": "", "changes_approved": false, "approved_text": "<quoted sentence, with changes_approved>",
+      "allowed_by": "<accepted entry | flow, for permitted>", "proof": "<file:line, for no-path, permitted and gone>"
+    },
+    "changed": "<re-review, addressed security finding: what the fix changed, in words that need no knowledge of the code>"
   }],
   "decisions_needed": [{"question": "", "topic": "behaviour | access | data | dependency | safeguard", "options": [""], "where": ""}],
   "notes": ""
 }
 
 Use `"scope": "plan"`. Give every finding one `class` label that names the mechanism. One class label means one fix technique. Merge two findings of one class into one finding whose `where` lists every task reference, separated by `; `.
+
+A plan review has no `assessment`, because no code proves a path yet. `fix_cost` counts the changed lines of the fix without tests: `small` is 1 to 10 lines, `medium` is 11 to 50, `large` is 51 or more. The size is a label for the owner and has no influence on `severity`.
 
 A question goes into `decisions_needed` only when it has one of the five topics of the schema: `behaviour` (behaviour that a user sees and that the spec does not settle), `access` (permissions, sign-in, secrets or another security property), `data` (the structure or the loss of stored data), `dependency` (a new third-party dependency, or another one in its place), `safeguard` (a protected file, or a check or a test made weaker). Write everything else as a finding with the fix that you recommend, or as a note. The first entry of `options` is the one that you recommend.
 

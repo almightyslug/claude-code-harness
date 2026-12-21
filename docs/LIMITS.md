@@ -11,6 +11,28 @@ This register lists the numbers that a change added or changed since 2026-12-13.
 - Where: tests/test_practices.py:10
 - Review: 2026-12-13-number-ranges - owner decision - the owner chose the larger limit, because the approved design puts the full rule into common.md
 
+### Lines of a medium fix
+- Was: new
+- Exact answer: a count of lines does not show how hard a fix is; no exact measure was found, and other projects publish no such limit
+- Caused by: none - the choice decides which label the owner sees in the list of recorded findings
+- Controls: the value medium of fix_cost; a larger fix is large
+- Changed by: nobody
+- Value: 50 lines - 80 percent of 103 fix commits since 2026-11-20 have at most 50 lines, and the owner chose this limit (source: measurement)
+- Shares: none
+- Where: claude/agents/task-reviewer.md:98
+- Review: 2026-12-21-finding-assessment - accepted - the owner chose the limit, and a count of 103 fix commits supports it
+
+### Lines of a small fix
+- Was: new
+- Exact answer: a count of lines does not show how hard a fix is; no exact measure was found, and other projects publish no such limit
+- Caused by: none - the choice decides which fixes a stage makes alone and which join another fix round
+- Controls: the value small of fix_cost
+- Changed by: nobody
+- Value: 10 lines - 37 percent of 103 fix commits since 2026-11-20 have 1 to 10 lines, and the owner chose this limit (source: measurement)
+- Shares: none
+- Where: claude/agents/task-reviewer.md:98
+- Review: 2026-12-21-finding-assessment - accepted - the owner chose the limit, and a count of 103 fix commits supports it
+
 ### Seconds before a sign of progress
 - Was: 3 seconds in cycle-stats.py; threat_model.py uses the same constant
 - Exact answer: the script cannot know how long git takes on a repository, so no exact moment exists; PROGRESS_DELAY_SECONDS of cycle-stats.py has the same purpose and moves to a shared module

@@ -176,7 +176,17 @@ SCHEMA_TEXT = {
     "in_task": true, "state": "open | addressed | not_addressed",
     "fix_cost": "small | medium | large",
     "class": "<mechanism label, lowercase words joined by hyphens>",
-    "outside": ["<file:line outside the task>"]
+    "outside": ["<file:line outside the task>"],
+    "assessment": {
+      "result": "path | no-path | permitted | gone", "component": "<name in the profile | none>",
+      "who": "", "entry": "<flow in the profile | file:line>", "reaches": "",
+      "stride": "spoofing | tampering | repudiation | information-disclosure | denial-of-service | elevation-of-privilege",
+      "damage": "critical | high | medium | low", "ease": "at-will | rare",
+      "controls": [{"what": "", "proof": "<file:line>; run: <command> -> <line of its output>"}],
+      "closes": "case | class", "class_point": "", "changes_approved": false, "approved_text": "<quoted sentence, with changes_approved>",
+      "allowed_by": "<accepted entry | flow, for permitted>", "proof": "<file:line, for no-path, permitted and gone>"
+    },
+    "changed": "<re-review, addressed security finding: what the fix changed, in words that need no knowledge of the code>"
   }],
   "decisions_needed": [{"question": "", "topic": "behaviour | access | data | dependency | safeguard", "options": [""], "where": ""}],
   "notes": ""
@@ -202,6 +212,15 @@ KINDS = ("spec", "quality", "security")
 STATES = ("open", "addressed", "not_addressed")
 FIX_COSTS = ("small", "medium", "large")
 LEVELS = ("class", "instance")
+RESULTS = ("path", "no-path", "permitted", "gone")
+STRIDE = ("spoofing", "tampering", "repudiation", "information-disclosure", "denial-of-service",
+          "elevation-of-privilege")
+DAMAGES = ("critical", "high", "medium", "low")
+EASES = ("at-will", "rare")
+CLOSES = ("case", "class")
+PATH_TEXTS = ("component", "who", "entry", "reaches", "class_point")
+PATH_CHOICES = {"stride": STRIDE, "damage": DAMAGES, "ease": EASES, "closes": CLOSES}
+PROFILE_GAP = "profile-gap"
 CLASS_LABEL = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 TEST_KEYS = ("id", "red", "green")
 PARKED_KEYS = ("what", "where", "why")
@@ -213,6 +232,12 @@ FIX_KEYS = ("finding", "class", "level", "residual")
 
 FILE_LINE = re.compile(r":\d+(?:-\d+)?\s*$")
 TASK_REF = re.compile(r"\bTask\s+\d+\b", re.I)
+# The digit keeps the place of a file named "run", such as bin/run:3.
+RUN_MARK = re.compile(r"\brun:(?!\d)", re.I)
+QUOTED_PLACE = re.compile(r"([^:]+):([0-9]+)(?:-([0-9]+))?")
+# The lookbehind starts each match at the start of a word, which keeps the scan linear.
+PLAIN_PLACE = re.compile(
+    r"""(?<![^\s:;,"'])[(\[{<]*([^\s:;,"'(\[{<][^\s:;,"']*):([0-9]+)(?:-([0-9]+))?\b""")
 
 
 def _too_deep(message):
@@ -265,6 +290,25 @@ def parse_test_id(test_id):
 def is_open(finding):
     """Return True when the finding state is missing, open or not_addressed."""
     return finding.get("state", "open") in ("open", "not_addressed")
+
+
+def needs_assessment(finding, scope):
+    """Return True when a finding of a report with this scope must have an assessment."""
+    return finding.get("kind") == "security" and scope != "plan" and finding.get("state") != "addressed"
+
+
+def proof_places(text):
+    """Return (path, first line, last line) of each file:line of a proof before its first `run:`."""
+    places = []
+    for i, part in enumerate(RUN_MARK.split(text, maxsplit=1)[0].split("`")):
+        quoted = QUOTED_PLACE.fullmatch(part) if i % 2 else None
+        for match in [quoted] if quoted else PLAIN_PLACE.finditer(part):
+            path, first, last = match.groups()
+            try:
+                places.append((path, int(first), int(last or first)))
+            except ValueError:  # int() refuses a number of more than 4300 digits
+                continue
+    return places
 
 
 def _blocking(finding):
@@ -408,17 +452,87 @@ def _outside_defects(finding, scope):
             for i, loc in enumerate(outside) if not isinstance(loc, str) or not FILE_LINE.search(loc)]
 
 
-def _merge_defects(findings):
+def _text_defects(values, keys, label):
+    return [label + "." + key + " must be a text that is not empty" for key in keys
+            if not isinstance(values.get(key), str) or not values[key].strip()]
+
+
+def _proof_defects(values, label):
+    proof = values.get("proof")
+    return [] if isinstance(proof, str) and proof_places(proof) else [label + ".proof must name a file:line"]
+
+
+def _control_defects(controls):
+    if not isinstance(controls, list):
+        return ["assessment.controls must be a list"]
+    defects = []
+    for i, control in enumerate(controls):
+        label = "assessment.controls[" + str(i) + "]"
+        if isinstance(control, dict):
+            defects += _text_defects(control, ("what",), label) + _proof_defects(control, label)
+        else:
+            defects.append(label + " must be an object")
+    return defects
+
+
+def _path_defects(assessment):
+    defects = _text_defects(assessment, PATH_TEXTS, "assessment")
+    for key, allowed in PATH_CHOICES.items():
+        defects += _enum(assessment.get(key), allowed, "assessment." + key)
+    defects += _control_defects(assessment.get("controls"))
+    if not isinstance(assessment.get("changes_approved"), bool):
+        defects.append("assessment.changes_approved must be true or false")
+    elif assessment["changes_approved"]:
+        defects += _text_defects(assessment, ("approved_text",), "assessment")
+    return defects
+
+
+def _assessment_defects(assessment):
+    if not isinstance(assessment, dict):
+        return ["assessment must be an object"]
+    result = assessment.get("result")
+    unknown = _enum(result, RESULTS, "assessment.result")
+    if unknown:
+        return unknown
+    if result == "path":
+        return _path_defects(assessment)
+    texts = ("component", "allowed_by") if result == "permitted" else ("component",)
+    return _text_defects(assessment, texts, "assessment") + _proof_defects(assessment, "assessment")
+
+
+def _changed_defects(finding, scope):
+    if scope != "re-review" or finding["kind"] != "security" or finding.get("state") != "addressed":
+        return []
+    changed = finding.get("changed")
+    return [] if isinstance(changed, str) and changed.strip() else ["changed must say what the fix changed"]
+
+
+def _profile_gap_defects(finding, scope):
+    if scope == "plan" or finding["class"] != PROFILE_GAP:
+        return []
+    if finding["kind"] == "spec" and finding["severity"] == "important":
+        return []
+    return ["class " + PROFILE_GAP + " must have kind spec and severity important"]
+
+
+def _merge_key(finding, scope):
+    if not needs_assessment(finding, scope):
+        return finding["class"]
+    return finding["class"], finding["assessment"]["component"], finding["assessment"]["result"]
+
+
+def _merge_defects(findings, scope):
     first = {}
     defects = []
     for f in findings:
         if not is_open(f):
             continue
-        if f["class"] in first:
-            defects.append("findings " + first[f["class"]] + " and " + f["id"] + " share class "
+        key = _merge_key(f, scope)
+        if key in first:
+            defects.append("findings " + first[key] + " and " + f["id"] + " share class "
                            + f["class"] + ": merge them into one finding that lists every location")
         else:
-            first[f["class"]] = f["id"]
+            first[key] = f["id"]
     return defects
 
 
@@ -449,6 +563,9 @@ def _validate_finding(finding, index, scope):
     where = _where_defect(finding, scope)
     if where:
         defects.append(label + " " + where)
+    defects += [label + " " + d for d in _changed_defects(finding, scope) + _profile_gap_defects(finding, scope)]
+    if needs_assessment(finding, scope):
+        defects += [label + " " + d for d in _assessment_defects(finding.get("assessment"))]
     return defects
 
 
@@ -466,7 +583,7 @@ def _validate_reviewer(report, scope):
         defects += _validate_finding(item, i, scope)
     if defects:
         return defects
-    defects += _merge_defects(findings)
+    defects += _merge_defects(findings, scope)
     blocking = any(_blocking(f) for f in findings)
     if report["verdict"] == "approve" and blocking:
         defects.append("verdict approve permits no open in-task critical or important finding")
