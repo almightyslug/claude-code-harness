@@ -19,7 +19,8 @@ OWNER_QUESTION = "question for the owner"
 TECH_DEBT = "technical debt"
 SECURITY_QUESTION = "security question"
 CLOSED = "closed"
-LIMIT_ACCEPTED = f"{CLOSED}: accepted by the owner"
+STOP_ACCEPTED = "accepted by the owner"
+LIMIT_ACCEPTED = f"{CLOSED}: {STOP_ACCEPTED}"
 FIXED = "fixed"
 CLASS_STOP = "class stop"
 OPEN_AFTER_CAP = "open after cap"
@@ -156,6 +157,30 @@ def decision_counts(text: str) -> tuple[int, int]:
         elif (by_stage and "- Question" in keys) or ruled_alone:
             questions += 1
     return files, questions
+
+
+def review_counts(text: str) -> tuple[int, int, int, int]:
+    """Return how many findings of the log are fixed, asked to the owner, recorded without a question, and closed.
+
+    A fixed or closed finding with an owner answer also counts as asked. A limit that the owner accepted is not closed.
+    """
+    fixed = asked = recorded = closed = 0
+    for entry in split_entries(text)[1:]:
+        if SETTLED_ENTRY.match(entry):
+            continue
+        values = entry_values(entry)
+        status, answered = values.get("Status", ""), "Owner answer" in values
+        fixed += status == FIXED
+        asked += answered or _needs_question(values)
+        recorded += status == TECH_DEBT and not answered
+        closed += status.startswith(CLOSED) and status != LIMIT_ACCEPTED
+    return fixed, asked, recorded, closed
+
+
+def _needs_question(values: dict[str, str]) -> bool:
+    status = values.get("Status", "")
+    decided = status in (STOP_ACCEPTED, STAGE_DECIDED, OWNER_DECIDED, FIXED, TECH_DEBT) or status.startswith(CLOSED)
+    return not decided and "Ruling" not in values and not values.get("Source", "").endswith("(minor)")
 
 
 def write_log(path: Path, text: str) -> None:

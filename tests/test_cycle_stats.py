@@ -493,6 +493,19 @@ def decisions(files: int = 0, questions: int = 0) -> str:
             f"record is in {LOG_REL}, until the worktree of this cycle is deleted.")
 
 
+def finding(number: int, *lines: str, severity: str = "important") -> str:
+    return "\n".join([f"## F{number}. Title {number}", "", "- Where: src/a.py:1", f"- Source: Task 1 ({severity})",
+                      *lines]) + "\n\n"
+
+
+def reviews(rounds: int = 0, fixed: int = 0, asked: int = 0, recorded: int = 0, closed: int = 0) -> str:
+    return (f"Reviews: {rounds} fix rounds, {fixed} dangerous findings fixed, {asked} findings asked to you, "
+            f"{recorded} recorded without a question, {closed} closed with proof.")
+
+
+ANSWER = "- Owner answer: Fix it now"
+SETTLED = "## F1. Question of the agent: Q?\n\n- Question: Q?\n- Owner answer: yes\n- Status: decided by the owner\n"
+CLOSED_LINE = (f"The closed findings and their proofs are in {LOG_REL}, until the worktree of this cycle is deleted.")
 LOCKED = "Another run already counts the cycle summary. Run the command again after it ends."
 HAND = "start given by hand"
 LATE = "counted after the fact"
@@ -749,6 +762,8 @@ class CloseTest(unittest.TestCase):
             "",
             "Sub-agent outcomes: none in the outcome log",
             "",
+            reviews(),
+            "",
             "Golden set: no runs",
             "",
             "Past cycles of this repository:",
@@ -843,7 +858,7 @@ class CloseTest(unittest.TestCase):
         result = self.close(extra=["--start", START, "--end", END])
         self.assertEqual(result.returncode, 0, result.stdout)
         out = result.stdout.splitlines()
-        start = out.index("Sub-agent outcomes: none in the outcome log")
+        start = out.index(reviews())
         self.assertEqual(out[start + 1:start + 5], [
             "",
             "Golden set: last complete run 2026-12-14: 3 pass, 1 fail, 1 error, 0 contaminated",
@@ -961,6 +976,61 @@ class CloseTest(unittest.TestCase):
             with self.subTest(name):
                 result = self.close(extra=extra, repo=folder)
                 self.assertEqual((result.returncode, result.stdout.splitlines()[-1]), (code, decisions(2, 1)))
+
+    def test_review_counts_line(self):
+        arguments = ["--start", START, "--end", END]
+        with self.subTest("no log and no workspace"):
+            result = self.close(extra=arguments)
+            self.assertIn(reviews(), result.stdout.splitlines())
+            self.assertNotIn("The closed findings", result.stdout)
+            self.assertEqual(self.line()["reviews"], {"fix_rounds": 0, "fixed": 0, "asked": 0, "recorded": 0, "closed": 0})
+
+        workspace = self.tmp / "workspace"
+        workspace.mkdir()
+        for name in ("task-1-fix-round-1.md", "task-1-fix-round-2.md", "final-fix-round.md", "task-1-brief.md"):
+            (workspace / name).write_text("x\n")
+        script = self.tmp / "sdd-workspace"
+        script.write_text(f'#!/bin/bash\necho "{workspace}"\n')
+        log = self.repo / LOG_REL
+        log.parent.mkdir(parents=True)
+        log.write_text("# Findings log: x\n\n" + "".join([
+            finding(1, "- Status: security question", "- Asked by: main session"),
+            finding(2, "- Status: fixed"),
+            finding(3, "- Status: fixed", ANSWER),
+            finding(4, severity="minor"),
+            "## F5. File outside the plan: a.py\n\n- File: a.py\n- Status: decided by the stage\n\n",
+            finding(6, "- Status: technical debt", severity="minor"),
+            finding(7, "- Status: technical debt", ANSWER),
+            finding(8, "- Status: closed: no path", severity="minor"),
+            finding(9, "- Status: closed: accepted by the owner", ANSWER),
+        ]))
+        with self.subTest("each kind of entry"), mock.patch.dict(os.environ, {"SDD_WORKSPACE_SCRIPT": str(script)}):
+            lines = self.close(extra=arguments).stdout.splitlines()
+            at_reviews = lines.index(reviews(3, 2, 4, 1, 1))
+            self.assertEqual(lines[at_reviews + 1], CLOSED_LINE)
+            self.assertGreater(at_reviews, lines.index("Sub-agent outcomes: none in the outcome log"))
+            self.assertEqual(lines[-1], decisions(1))
+            self.assertEqual(self.line()["reviews"], {"fix_rounds": 3, "fixed": 2, "asked": 4, "recorded": 1, "closed": 1})
+
+    def test_review_count_of_one_entry(self):
+        rows = [
+            ("outside the task", finding(1), (0, 1, 0, 0)),
+            ("minor", finding(1, severity="minor"), (0, 0, 0, 0)),
+            ("minor with an answer", finding(1, ANSWER, severity="minor"), (0, 1, 0, 0)),
+            ("open after cap", finding(1, "- Status: open after cap"), (0, 1, 0, 0)),
+            ("question of a reviewer", finding(1, "- Status: question for the owner"), (0, 1, 0, 0)),
+            ("answered question of a reviewer", finding(1, "- Status: decided by the owner", ANSWER), (0, 1, 0, 0)),
+            ("ruling of the stage", finding(1, "- Status: class stop", "- Ruling: close: x"), (0, 0, 0, 0)),
+            ("ruling of the owner", finding(1, "- Status: class stop", "- Ruling: drop: x", ANSWER), (0, 1, 0, 0)),
+            ("decided by the stage", finding(1, "- Status: decided by the stage"), (0, 0, 0, 0)),
+            ("decided by the owner", finding(1, "- Status: decided by the owner"), (0, 0, 0, 0)),
+            ("accepted stop", finding(1, "- Status: accepted by the owner"), (0, 0, 0, 0)),
+            ("permitted", finding(1, "- Status: closed: permitted by x"), (0, 0, 0, 1)),
+            ("settled question with an answer", SETTLED, (0, 0, 0, 0)),
+        ]
+        for name, entry, expected in rows:
+            with self.subTest(name):
+                self.assertEqual(cycle_stats.review_counts("# Findings log: x\n\n" + entry), expected)
 
     def test_run_lock_refuses_second_run(self):
         lock = self.state / "cycles" / f"run-{cycle_stats.repo_key(str(self.repo))}.lock"

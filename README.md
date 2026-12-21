@@ -29,6 +29,8 @@ install, or take only the parts that you need.
   each risky task and the whole branch.
 - **Short path** (`claude/tools/short-path.py`): a small change skips the
   cycle. The rules of the short path are in `claude/tools/short-path.toml`.
+- **Threat model** (`claude/tools/threat_model.py`): prints, from
+  `project-profile.yaml`, what an attacker can reach in each component.
 
 ## Requirements
 

@@ -40,7 +40,10 @@ from spec_steps import (  # noqa: E402
     read_record,
     spec_next,
 )
-from _findings_log import OWNER_DECIDED, OWNER_QUESTION, STAGE_DECIDED  # noqa: E402
+from _assessment import ACCEPT, FIX, LEAVE, RECORD  # noqa: E402
+from _findings_log import (  # noqa: E402
+    CLOSED, FIXED, OPEN_AFTER_CAP, OWNER_DECIDED, OWNER_QUESTION, SECURITY_QUESTION, STAGE_DECIDED, TECH_DEBT,
+)
 from _plan_files import SPEC_LINE  # noqa: E402
 from _settled import MAX_QUESTIONS  # noqa: E402
 from _task_settle import task_settle  # noqa: E402
@@ -490,21 +493,41 @@ PROMPT_SCOPE = {
         "for each logged finding that is not Minor, that has no Ruling line and "
         "whose Status is not \"accepted by the owner\", \"{stage_decided}\" or \"{owner_decided}\", "
         "ask the owner through the questions file. "
+        "Ask nothing about an entry with the line \"- Asked by: main session\", with the Status \"{fixed}\" or "
+        "\"{tech_debt}\", or with a Status that starts with \"{closed}\". An open question of the main session does "
+        "not hold the stage: the stage ends with the status done. "
         "Ask at most 4 questions per questions file and use several rounds when more findings "
         "need a decision. Ask one question per such finding, with the options "
         "fix now, defer to TODO.md, reject. "
         "Ask each entry with the Status \"{owner_question}\" with its own options from its Options line in place of "
         "these three, the first one recommended, and end the question with \"The branch now does this: <current behaviour>.\" "
-        "After the answers arrive, dispatch the approved fixes "
-        "with their re-review. Write the end-of-cycle message to {message}, in the owner's language, and name it "
+        "Ask in one batch each entry with the Status \"{security_question}\" and the line "
+        "\"- Asked by: final review\", and each entry with the Status \"{open_after_cap}\" and an \"- Assessment:\" line: "
+        "use the form and the option descriptions of end of cycle step 4 of execution.md and the labels of its Options line "
+        "in place of these three. "
+        "After the answers arrive, run python3 ~/.claude/tools/report.py answer --plan {plan} for each answer of this "
+        "batch, with --option record for \"{record_label}\" and \"{leave_label}\". After the last \"{accept_label}\", "
+        "commit project-profile.yaml by name with the subject \"chore(profile): add an accepted limit\". "
+        "Dispatch the approved fixes with their re-review. After the re-review of a fix from the answer \"{fix_label}\" "
+        "approves, run python3 ~/.claude/tools/report.py fixed --plan {plan} for its entry, with the HEAD before the fix "
+        "as --base. "
+        "Then run python3 ~/.claude/tools/report.py record-debt --plan {plan}, then "
+        "python3 ~/.claude/tools/threat_model.py --out <workspace>/threat-model.md. "
+        "Then write the end-of-cycle message to {message}, in the owner's language, and name it "
         "in artifacts. In the message, list each entry with the Status \"accepted by the owner\" "
         "with the result \"{accepted_result}\". "
-        "Write the sections \"Decided without you\" and \"Decided by you\" as end of cycle step 3 of execution.md "
+        "Write the sections \"Decided without you\", \"Fixed without a question\", \"Decided by you\" and "
+        "\"Recorded, not fixed\" as end of cycle step 3 of execution.md "
         "says, with the final state of each entry whose decision led to a change, and the line about a reversal. "
+        "Start the merge plan with \"Your merge also accepts this limit.\" or \"Your merge also changes this limit.\" for "
+        "each limit that the threat model shows as proposed in this branch. "
     ),
 }
 
-FULL_STEPS = "Run end of cycle steps 1 to 3 of execution.md and the first part of step 4: "
+FULL_STEPS = (
+    "Before the whole-branch review, run python3 ~/.claude/tools/threat_model.py --out <workspace>/threat-model.md. "
+    "Run end of cycle steps 1 to 3 of execution.md and the first part of step 4: "
+)
 SMALL_STEPS = (
     "The plan is small: it has {tasks} tasks, no task has the line Review: risky, "
     "and the branch changes no guard path. Skip end of cycle steps 1 and 2 of execution.md. "
@@ -613,6 +636,15 @@ def build_prompt(cycle: Cycle, stage: str, grant_config: bool) -> str:
         "stage_decided": STAGE_DECIDED,
         "owner_decided": OWNER_DECIDED,
         "owner_question": OWNER_QUESTION,
+        "security_question": SECURITY_QUESTION,
+        "open_after_cap": OPEN_AFTER_CAP,
+        "fixed": FIXED,
+        "tech_debt": TECH_DEBT,
+        "closed": CLOSED,
+        "fix_label": FIX,
+        "record_label": RECORD,
+        "leave_label": LEAVE,
+        "accept_label": ACCEPT,
     }
     scope = PROMPT_SCOPE[stage]
     if stage == "final-review":

@@ -19,6 +19,13 @@ OWNER_LIST = (
     'end the question with "The branch now does this: <current behaviour>."',
     '"Decided without you"', '"Decided by you"', "the final state of each entry whose decision led to a change", "the line about a reversal",
 )
+SECURITY = (
+    '"security question"', "record-debt", "threat_model.py", '"Fixed without a question"', '"Recorded, not fixed"',
+    "report.py answer", "report.py fixed", '"- Asked by: main session"', "Your merge also accepts this limit.",
+    '"- Asked by: final review"', '"open after cap"', "chore(profile): add an accepted limit",
+    '--option record for "Record it in the local list" and "Leave it recorded"',
+)
+MODEL = "threat_model.py --out"
 ACCEPTED = "stop accepted by the owner, the cause is still open: check it before the merge"
 
 
@@ -115,6 +122,36 @@ class SmallPlanTest(unittest.TestCase):
                     self.assertIn(ACCEPTED, text)
                 else:
                     self.assertIn(f"the plan has {expected} tasks (at most 4)", text)
+
+    def both_prompts(self) -> list[tuple[str, str]]:
+        return [(name, prompt(self.make_repo(tasks=tasks, changes=["src/a.py"]))[1])
+                for name, tasks in (("small", 2), ("large", 5))]
+
+    def test_security_findings_in_the_prompt(self):
+        for name, text in self.both_prompts():
+            for needle in SECURITY:
+                with self.subTest(name, needle=needle):
+                    self.assertIn(needle, text)
+
+    def test_the_model_is_built_after_the_answers(self):
+        for name, text in self.both_prompts():
+            with self.subTest(name):
+                places = [text.index("report.py answer"), text.index("report.py fixed"), text.index("record-debt"),
+                          text.rindex(MODEL), text.index("end-of-cycle message")]
+                self.assertEqual(places, sorted(places))
+                before_answers = text[:places[0]]
+                if name == "small":
+                    self.assertNotIn("threat_model.py", before_answers)
+                else:
+                    self.assertIn(f"Before the whole-branch review, run python3 ~/.claude/tools/{MODEL}", before_answers)
+
+    def test_outside_questions_do_not_hold_the_stage(self):
+        for name, text in self.both_prompts():
+            with self.subTest(name):
+                self.assertIn(
+                    'Ask nothing about an entry with the line "- Asked by: main session", with the Status "fixed" or '
+                    '"technical debt", or with a Status that starts with "closed". An open question of the main '
+                    "session does not hold the stage: the stage ends with the status done.", text)
 
 
 if __name__ == "__main__":
