@@ -1316,6 +1316,7 @@ def build_parser() -> argparse.ArgumentParser:
     answer_kind.add_argument("--dispatch", dest="alias")
     answer_kind.add_argument("--cap", dest="deferred", type=int)
     answer_kind.add_argument("--accept", type=int)
+    answer_kind.add_argument("--open", dest="open_path")
     task_settle_parser = task_commands.add_parser("settle")
     task_settle_parser.add_argument("--plan", required=True)
     task_settle_parser.add_argument("--outcomes", required=True)
@@ -1344,7 +1345,8 @@ def main(argv: list[str]) -> int:
             if args.task_command == "accept":
                 return task_accept(args.plan, cwd, args.agent, args.file)
             if args.task_command == "answer":
-                return task_answer(args.plan, cwd, args.resume, args.alias, args.deferred, args.accept)
+                return task_answer(args.plan, cwd, args.resume, args.alias, args.deferred, args.accept,
+                                   args.open_path)
             if args.task_command == "settle":
                 return task_settle(args.plan, cwd, args.outcomes)
             if args.task_command == "checks":

@@ -38,6 +38,9 @@ class DocsTest(unittest.TestCase):
             "| `owner_answer` |", "`<choice>, because <why>`", "at most four questions", "`done_with_concerns`",
         ):
             self.assertIn(needle, section)
+        for needle in ("counts as a returned report", "Open <path> and go on with the task",
+                       "stage.py task answer --plan <plan> --open <path>", "who refused"):
+            self.assertIn(needle, section)
         rounds = joined(text("workflow/execution.md").split("### 1. Two fix rounds per task")[1].split("\n### ")[0])
         self.assertIn("the task has a settled item", rounds)
 

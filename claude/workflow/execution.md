@@ -131,6 +131,27 @@ nothing and names the item and the cause: correct the file and run the same
 command again. When the driver stops between two writes, the next driver command
 writes the rest.
 
+Each later dispatch prompt of an implementer lists all settled items of the
+task. The prompt of a review lists the items that are settled since the last
+review. A repeated item counts as a returned report, and the message names the
+outcome: a request for a file that is already open or already refused, or a
+question with the same text as a settled one. The second returned report starts
+the fallback model, and the next two block the task.
+
+When a task blocks after a repeated request for a refused file, the driver also
+prints the lines `refused file:` and `option:`. The question to the owner then
+names the file and who refused it, the stage or the owner, and has one more
+option: "Open <path> and go on with the task". When the owner chooses it, run
+the printed command:
+
+```bash
+python3 ~/.claude/tools/stage.py task answer --plan <plan> --open <path>
+```
+
+The command replaces the refusal in the findings log with the answer of the
+owner, adds the file to the focus of the task and resumes the implementer. It
+takes only the file that the driver offers.
+
 An implementer whose check fails, while the plan says that this check passes
 only after a later task, asks nothing: it writes a note in its report and hands
 back `done_with_concerns`.

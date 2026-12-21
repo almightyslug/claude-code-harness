@@ -66,6 +66,21 @@ class AgentFilesTest(unittest.TestCase):
             if role == "reviewer":
                 self.assertIn('"scope": "%s"' % scope, read_agent(name)[1])
 
+    def test_reviewers_judge_the_settled_items(self):
+        sections = [read_agent(name)[1].split("## Settled items\n")[1].split("\n## ")[0]
+                    for name in ("task-reviewer", "re-reviewer")]
+        self.assertEqual(sections[0].strip(), sections[1].strip())
+        for needle in ("`beyond-plan`", "`decided by the stage`", "`decided by the owner`",
+                       "The Status comes from the prompt alone.", "hand back a decision with this topic"):
+            self.assertIn(needle, sections[0])
+        self.assertIn("a `beyond-plan` finding as a new finding with `state` `open`", read_agent("re-reviewer")[1])
+
+    def test_implementer_uses_the_settled_items(self):
+        self.assertIn(
+            "A prompt can list settled items. Use them as decided: hand back a request or a question only when it is "
+            "not in the list. Take a change out when a `beyond-plan` finding asks for it.",
+            read_agent("implementer")[1])
+
     def test_reviewers_name_class_labels(self):
         for name, (role, _scope) in SCHEMA_AGENTS.items():
             if role == "reviewer":

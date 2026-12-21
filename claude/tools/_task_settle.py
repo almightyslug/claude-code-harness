@@ -7,18 +7,16 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import task_driver  # noqa: E402
-from _settled import IMPLEMENTER_ITEMS, prompt_text, read_outcomes  # noqa: E402
+from _settled import continue_message, read_outcomes  # noqa: E402
 from spec_steps import Refusal  # noqa: E402
 
 
 def checked_records(ctx: task_driver.Context, state: dict, task: dict, outcomes: str) -> list[dict]:
     """Return the records of the outcomes file; raise Refusal when the phase, the plan or an outcome does not fit."""
-    again = f"Nothing was written. Run {task_driver.CMD} next --plan {ctx.plan_arg}."
     if task["phase"] != "decision":
         raise Refusal(f"The phase of task {state['task']} is {task['phase']}, "
-                      f"and task settle runs in the phase decision. {again}")
-    if task_driver.read_plan(ctx)[1] != state["plan_sha256"]:
-        raise Refusal(f"The plan changed since task next. {again}")
+                      f"and task settle runs in the phase decision. {task_driver.next_again(ctx)}")
+    task_driver.require_same_plan(ctx, state)
     items = task_driver.decision_items(ctx, task)
     try:
         return read_outcomes(ctx.cwd / outcomes, items)
@@ -34,8 +32,7 @@ def task_settle(plan_arg: str, cwd: Path, outcomes: str) -> int:
         records = checked_records(ctx, state, task, outcomes)
         task["settled"] = task.get("settled", []) + records
         task["phase"] = task["return_phase"]
-        message = f"Continue task {state['task']}. {IMPLEMENTER_ITEMS.format(json=prompt_text(records))}"
-        found = task_driver.resume_agent(ctx, state, task, "implementer", message)
+        found = task_driver.resume_agent(ctx, state, task, "implementer", continue_message(state["task"], records))
         task_driver.finish(ctx, before, state)
         task_driver.sync_task(ctx, state)
     print("\n".join(found))

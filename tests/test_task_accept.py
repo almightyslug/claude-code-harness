@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -11,8 +12,8 @@ from unittest import mock
 
 from tests.driver_helpers import (
     issued_prompt,
-    PLAN_REL, PLAN_STEM, PLAN_TEXT, DriverRepo, driver_repo_for, git, handback_entries, implementer_report,
-    lines, reviewer_report, run_driver, state, values, write_handback,
+    PLAN_REL, PLAN_STEM, PLAN_TEXT, SID, DriverRepo, decision_report, driver_repo_for, file_request, git,
+    handback_entries, implementer_report, lines, question, reviewer_report, run_driver, state, values, write_handback,
 )
 from tests.helpers import HOOKS, TOOLS
 
@@ -32,6 +33,13 @@ DECISION_NOTE = (
 )
 SECRET = "SECRET-TEXT-OF-THE-REPORT"
 AGAIN = "run stage.py task next again"
+HELPER = file_request("src/x.py")
+CI_JOB = file_request(".github/ci.yml")
+SHARE = question("Share the helper or keep the copy?", "other", ("share", "keep"))
+ADD = {"item": 1, "outcome": "add", "text": "the task needs it", "cost": "one more fix"}
+REFUSE = {"item": 1, "outcome": "refuse", "text": "the task works without it", "cost": "one more fix"}
+REFUSED_BY_OWNER = {**REFUSE, "owner_answer": "No,\nkeep it closed"}
+RULE = {"item": 1, "outcome": "rule", "text": "share, because one owner is enough", "cost": "one more fix"}
 AGAIN_ON_OPUS = ["task 1 of 3: implement", "action: dispatch", "agent: implementer", "model: opus"]
 
 
@@ -318,6 +326,128 @@ class AcceptTest(unittest.TestCase):
                 ])
                 task = state(d)["tasks"]["1"]
                 self.assertEqual((task["phase"], task["returned"]), ("implement", 1))
+
+    def settled(self, item: dict, outcome: dict) -> DriverRepo:
+        """Return a repository in which the implementer of task 1 goes on after the outcome of its item."""
+        d = self.make()
+        self.at_phase(d, "implement")
+        self.assertEqual(values(self.ask(d, item), "item 1 (owner)") == [], "owner_answer" not in outcome)
+        path = d.workspace / "outcomes.json"
+        path.write_text(json.dumps([outcome]))
+        cp = run_driver(d, "settle", "--plan", PLAN_REL, "--outcomes", str(path))
+        self.assertEqual(cp.returncode, 0, cp.stderr)
+        return d
+
+    def ask(self, d: DriverRepo, *items: dict, agent_id: str = IMPL):
+        write_handback(d, agent_id, "implementer", decision_report(d, *items))
+        return self.accept_ok(d, agent_id)
+
+    def test_repeated_items_are_returned(self):
+        opened = "focus_requests: src/x.py is already open for this task"
+        shared = 'decisions_needed: "Share the helper or keep the copy?" is already settled: share'
+        rows = [
+            ("a path of the plan", HELPER, ADD, file_request("a.txt"),
+             "focus_requests: a.txt is already open for this task"),
+            ("an added path", HELPER, ADD, file_request("src/x.py", "again"), opened),
+            ("an added path in another form", HELPER, ADD, file_request("./src/../src/x.py"), opened),
+            ("a file that the stage refused", HELPER, REFUSE, HELPER,
+             "focus_requests: src/x.py is already refused by the stage: the task works without it"),
+            ("a file that the owner refused", CI_JOB, REFUSED_BY_OWNER, CI_JOB,
+             "focus_requests: .github/ci.yml is already refused by the owner: No, keep it closed"),
+            ("a question", SHARE, RULE, SHARE, shared),
+            ("a question with other spaces", SHARE, RULE,
+             question(" Share the  helper\nor keep the copy? ", "behaviour"), shared),
+        ]
+        for name, item, outcome, repeated, defect in rows:
+            with self.subTest(name):
+                d = self.settled(item, outcome)
+                log = self.findings_log(d)
+                cp = self.ask(d, file_request("src/new.py"), repeated)
+                self.assertEqual(lines(cp), ["task 1 of 3: implement", "action: resume", "agent: implementer",
+                                             f"agent_id: {IMPL}", returned(defect)])
+                self.assertEqual(self.findings_log(d), log)
+                self.assertEqual(len(state(d)["tasks"]["1"]["settled"]), 1)
+
+    def test_repeated_items_without_a_focus_file(self):
+        rows = [
+            ("src/x.py", returned("focus_requests: src/x.py is already open for this task")),
+            ("a.txt", "item 1 (stage): file: a.txt - the helper is there"),
+        ]
+        for path, expected in rows:
+            with self.subTest(path):
+                d = self.settled(HELPER, ADD)
+                (d.repo / ".claude" / "focus" / f"{SID}.json").unlink()
+                self.assertIn(expected, lines(self.ask(d, file_request(path))))
+
+    def test_a_request_with_an_unreadable_focus_is_refused(self):
+        d = self.make()
+        self.at_phase(d, "implement")
+        focus = d.repo / ".claude" / "focus" / f"{SID}.json"
+        focus.write_text("[]")
+        before = (d.folder / "driver.json").read_bytes()
+        write_handback(d, IMPL, "implementer", decision_report(d, HELPER))
+        cp = self.accept(d, IMPL)
+        self.assertEqual((cp.returncode, cp.stderr), (4, f"stage.py: {focus}: the file is not a JSON object\n"))
+        self.assertEqual((d.folder / "driver.json").read_bytes(), before)
+
+    def repeat_until_blocked(self, d: DriverRepo, item: dict):
+        """Hand the item back until the task blocks and return the last accept result."""
+        self.assertEqual(values(self.ask(d, item), "action"), ["resume"])
+        self.assertEqual(lines(self.ask(d, item))[:4], AGAIN_ON_OPUS)
+        self.assertIsNone(task_driver.claim(d.folder, "implementer", "opus", issued_prompt(d)))
+        self.assertEqual(values(self.ask(d, item, agent_id="agent-impl-2"), "action"), ["resume"])
+        cp = self.ask(d, item, agent_id="agent-impl-2")
+        self.assertEqual(lines(cp)[:2], ["task 1 of 3: blocked", "action: ask"])
+        self.assertEqual(self.findings_log(d).count("\n## F"), 1)
+        return cp
+
+    def blocked_lines(self, cause: str, *offer: str) -> list[str]:
+        answer = f"command: {CMD} answer --plan {PLAN_REL}"
+        return ["task 1 of 3: blocked", "action: ask", f"cause: {cause}", f"{answer} --resume",
+                f"{answer} --dispatch <alias>", *offer, f"{answer} --accept 1"]
+
+    def test_block_on_a_refused_file_offers_to_open_it(self):
+        owner = "refused by the owner: No, keep it closed"
+        stage = "refused by the stage: the task works without it"
+        rows = [
+            (HELPER, REFUSE, stage, "src/x.py", "--open src/x.py"),
+            (CI_JOB, REFUSED_BY_OWNER, owner, ".github/ci.yml", "--open .github/ci.yml"),
+            (file_request("src/a b.py"), REFUSE, stage, "src/a b.py", "--open 'src/a b.py'"),
+            (file_request("-x.py"), REFUSE, stage, "-x.py", "--open=-x.py"),
+        ]
+        for item, outcome, refused, path, option in rows:
+            with self.subTest(path):
+                d = self.settled(item, outcome)
+                cp = self.repeat_until_blocked(d, item)
+                who = "owner" if "owner_answer" in outcome else "stage"
+                self.assertEqual(lines(cp), self.blocked_lines(
+                    f"focus_requests: {path} is already {refused}", f"refused file: {path} - decided by the {who}",
+                    f"option: Open {path} and go on with the task",
+                    f"command: {CMD} answer --plan {PLAN_REL} {option}"))
+                self.assertEqual(self.next_ok(d).stdout, cp.stdout)
+                answer = run_driver(d, "answer", "--plan", PLAN_REL, *shlex.split(option))
+                self.assertEqual(values(answer, "agent_id"), ["agent-impl-2"], answer.stderr)
+
+    def test_block_for_another_cause_offers_no_file(self):
+        with self.subTest("a repeated question"):
+            cp = self.repeat_until_blocked(self.settled(SHARE, RULE), SHARE)
+            self.assertEqual(lines(cp), self.blocked_lines(values(cp, "cause")[0]))
+        rows = [
+            ("an accepted report after the request", lambda d: implementer_report(d, "blocked"), 1,
+             "implementer status blocked"),
+            ("a returned report after the request", lambda d: "", 2, BARE),
+        ]
+        for name, report, count, cause in rows:
+            with self.subTest(name):
+                d = self.settled(HELPER, REFUSE)
+                self.ask(d, HELPER)
+                write_handback(d, IMPL, "implementer", report(d))
+                self.assertEqual(lines(self.accept_ok(d, IMPL))[:4], AGAIN_ON_OPUS)
+                self.assertIsNone(task_driver.claim(d.folder, "implementer", "opus", issued_prompt(d)))
+                for _ in range(count):
+                    write_handback(d, "agent-impl-2", "implementer", report(d))
+                    cp = self.accept_ok(d, "agent-impl-2")
+                self.assertEqual(lines(cp), self.blocked_lines(cause))
 
     def test_fix_round_end_to_end(self):
         d = self.make()

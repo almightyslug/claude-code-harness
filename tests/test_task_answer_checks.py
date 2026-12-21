@@ -11,7 +11,7 @@ from pathlib import Path
 
 from tests.driver_helpers import (
     issued_prompt,
-    PLAN_REL, PLAN_STEM, PLAN_TEXT, DriverRepo, driver_repo, git, implementer_report, lines, reviewer_report, run_driver,
+    PLAN_REL, PLAN_STEM, PLAN_TEXT, SID, DriverRepo, driver_repo, git, implementer_report, lines, reviewer_report, run_driver,
     state, values,
 )
 from tests.helpers import HOOKS, TOOLS
@@ -31,6 +31,27 @@ ENTRY = ("## F1. Task stop accepted by the owner\n\n- Where: {where}\n"
          "- What is wrong: the task stopped ({cause}); the owner accepted the stop\n"
          "- Risk: the cause stays open\n- Cost: unknown\n- Source: Task {n} (important)\n"
          "- Class: accepted stop\n- Status: accepted by the owner\n")
+REFUSED_FILE = {
+    "kind": "file", "path": "src/x.py", "reason": "the helper is there", "outcome": "refuse",
+    "choice": "the agent may not change the file", "why": "the task works without it", "cost": "one more fix",
+    "owner_answer": None, "status": "decided by the stage", "reviewed": True,
+}
+OPENED_ENTRY = """## F1. File outside the plan: src/x.py
+
+- File: src/x.py
+- Choice: the agent may change the file
+- Why: the task stopped on this file, and the owner opened it. Reason of the agent: the helper is there
+- Cost if wrong: the change in this file is taken out
+- Owner answer: Open src/x.py and go on with the task
+- Source: Task 1
+- Status: decided by the owner
+"""
+OPENED_ITEM = {
+    "file": "src/x.py", "outcome": "add", "choice": "the agent may change the file",
+    "why": "the task stopped on this file, and the owner opened it", "agent_reason": "the helper is there",
+    "owner_answer": "Open src/x.py and go on with the task", "status": "decided by the owner",
+}
+OPEN = ("answer", "--plan", PLAN_REL, "--open")
 FAKE_DONE = "\n".join([
     "#!/usr/bin/env bash",
     'printf "%s\\n" "$@" > "{tmp}/done-argv"',
@@ -149,6 +170,70 @@ class AnswerChecksTest(unittest.TestCase):
                     self.assertIsNone(data["running"])
                     self.assertEqual(data["issued"]["lines"], lines(cp))
                     self.assertIsNone(task_driver.claim(d.folder, "task-reviewer", "opus", issued_prompt(d)))
+
+    def refused_file_state(self, d: DriverRepo, phase: str = "blocked", **fields: object) -> None:
+        """Bring task 1 to the phase after a repeated request for the refused file src/x.py."""
+        other = {**REFUSED_FILE, "path": "src/y.py"}
+        self.at_phase(d, phase, **{"return_phase": "implement", "cause": "c", "returned": 2,
+                                   "settled": [REFUSED_FILE, other], "offered_file": "src/x.py", **fields})
+        self.run_ok(d, "next", "--plan", PLAN_REL)
+
+    def focus(self, d: DriverRepo) -> dict:
+        return json.loads((d.repo / ".claude" / "focus" / f"{SID}.json").read_text())
+
+    def test_answer_open(self):
+        d = self.make()
+        self.refused_file_state(d)
+        second = self.findings(d).split("## F2. ")[1]
+        cp = self.run_ok(d, *OPEN, "src/x.py")
+        self.assertEqual(lines(cp)[:4],
+                         ["task 1 of 3: implement", "action: resume", "agent: implementer", f"agent_id: {IMPL}"])
+        message = values(cp, "message")[0]
+        self.assertTrue(message.startswith("Continue task 1. These items of the task are settled. "), message)
+        self.assertEqual(json.loads(message.split(" Items: ")[1]), [OPENED_ITEM])
+        task = state(d)["tasks"]["1"]
+        self.assertEqual((task["phase"], task["returned"], "offered_file" in task), ("implement", 0, False))
+        self.assertEqual([(r["path"], r["outcome"], r["reviewed"]) for r in task["settled"]],
+                         [("src/x.py", "add", False), ("src/y.py", "refuse", True)])
+        self.assertIn(OPENED_ENTRY, self.findings(d))
+        self.assertEqual(self.findings(d).split("## F2. ")[1], second)
+        self.assertEqual([entry["path"] for entry in self.focus(d)["widened"]], ["src/x.py"])
+
+        (d.repo / "report.json").write_text(implementer_report(d, "done"))
+        self.run_ok(d, "accept", "--plan", PLAN_REL, "--agent", IMPL, "--file", "report.json")
+        self.assertEqual(state(d)["issued"]["agent"], "task-reviewer")
+        self.assertEqual(json.loads(issued_prompt(d).split(" Items: ")[1]), [OPENED_ITEM])
+
+    def test_answer_open_refused(self):
+        text = "task answer --open takes only the file that the driver offers"
+        rows = [
+            ("another refused file", "blocked", {}, "src/y.py"),
+            ("a file that is not settled", "blocked", {}, "src/z.py"),
+            ("a task that blocks for another cause", "blocked", {"offered_file": None}, "src/x.py"),
+            *[(f"phase {phase}", phase, {}, "src/x.py") for phase in ("implement", "review", "checks")],
+        ]
+        for name, phase, fields, path in rows:
+            with self.subTest(name):
+                d = self.make()
+                self.refused_file_state(d, phase, **fields)
+                before = (self.findings(d), self.focus(d))
+                self.refused(d, (*OPEN, path), text)
+                self.assertEqual((self.findings(d), self.focus(d)), before)
+        with self.subTest("the plan changed"):
+            d = self.make()
+            self.refused_file_state(d)
+            with open(d.repo / PLAN_REL, "a") as plan:
+                plan.write("A new line.\n")
+            before = (self.findings(d), self.focus(d))
+            self.refused(d, (*OPEN, "src/x.py"), "The plan changed since task next. Nothing was written. "
+                                                 f"Run {CMD} next --plan {PLAN_REL}.")
+            self.assertEqual((self.findings(d), self.focus(d)), before)
+
+    def test_an_answer_clears_the_offered_file(self):
+        d = self.make()
+        self.refused_file_state(d)
+        self.run_ok(d, "answer", "--plan", PLAN_REL, "--resume")
+        self.assertNotIn("offered_file", state(d)["tasks"]["1"])
 
     def test_answer_cap(self):
         d = self.make()

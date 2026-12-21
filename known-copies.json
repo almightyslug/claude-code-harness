@@ -1757,6 +1757,16 @@
       "name": "setUp",
       "status": "found",
       "reason": ""
+    },
+    {
+      "id": "eca3ff19",
+      "kind": "jscpd",
+      "files": [
+        "tests/test_task_accept.py",
+        "tests/test_task_settle.py"
+      ],
+      "status": "kept",
+      "reason": "import blocks of two driver test files; an import block has no owner module"
     }
   ]
 }

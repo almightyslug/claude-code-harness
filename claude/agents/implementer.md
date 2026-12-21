@@ -29,6 +29,8 @@ Hand back `blocked` or `needs_context` when the task needs an architecture decis
 
 When the focus guard refuses a file that the task needs, hand back `needs_decision` with one `focus_requests` item per file: the path in `path` and why the task needs it in `reason`. `focus_requests` holds only requests for files; a question goes into `decisions_needed`. When the task does not need the file, write one line in `PARKED.md` and go on.
 
+A prompt can list settled items. Use them as decided: hand back a request or a question only when it is not in the list. Take a change out when a `beyond-plan` finding asks for it.
+
 When a check fails and the plan says that it passes only after a later task, write this as a note in the report and in `notes`, and hand back `done_with_concerns`.
 
 ## After review findings

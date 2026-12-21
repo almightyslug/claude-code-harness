@@ -25,7 +25,9 @@ from _findings_log import log_entry, log_path, put_entry  # noqa: E402
 from _languages import LANGUAGES, language_of  # noqa: E402
 from _paths import STAGE_SESSION_VAR, main_repo_root, project_root  # noqa: E402
 from _plan_files import task_files  # noqa: E402
-from _settled import action_lines, numbered_items, sync_records  # noqa: E402
+from _settled import (  # noqa: E402
+    action_lines, continue_message, dispatch_items, numbered_items, opened_record, refused_file_lines, sync_records,
+)
 from _state import load_json, replace_json, state_lock  # noqa: E402
 from report import fix_block, stopped_classes, workspace_script  # noqa: E402
 from spec_steps import Refusal, Usage, run_tool  # noqa: E402
@@ -313,11 +315,15 @@ def issue(state: dict, head: list[str], kind: str, agent: str, model: str | None
           agent_id: str | None = None) -> list[str]:
     """Record a dispatch or resume action as issued and return its lines; a resume also sets the running mark.
 
-    A dispatch of the agent of a pending fallback uses the fallback model.
+    A dispatch of the agent of a pending fallback uses the fallback model. The prompt of a dispatch ends with the
+    settled items of the task that the agent needs.
     """
-    pending = state["tasks"].get(str(state["task"]), {}).get("fallback_to")
-    if kind == "dispatch" and pending and pending["agent"] == agent:
-        model = pending["model"]
+    task = state["tasks"].get(str(state["task"]), {})
+    pending = task.get("fallback_to")
+    if kind == "dispatch":
+        text += dispatch_items(agent, task.get("settled", []))
+        if pending and pending["agent"] == agent:
+            model = pending["model"]
     found = head + [f"action: {kind}", f"agent: {agent}"]
     if kind == "resume":
         found += [f"agent_id: {agent_id}", f"message: {text}"]
@@ -483,9 +489,12 @@ def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: 
         outcomes = workspace_file(ctx, number, f"outcomes-{len(task.get('settled', [])) + 1}.json")
         return head + action_lines(decision_items(ctx, task), plan, outcomes)
     if phase == "blocked":
+        offered = [record for record in task.get("settled", []) if is_offered(task, record)]
         return head + [
             "action: ask", f"cause: {task['cause']}", f"command: {CMD} answer --plan {plan} --resume",
-            f"command: {CMD} answer --plan {plan} --dispatch <alias>", accept_command(plan, number),
+            f"command: {CMD} answer --plan {plan} --dispatch <alias>",
+            *(line for record in offered for line in refused_file_lines(record, plan)),
+            accept_command(plan, number),
         ]
     if phase == "ruling":
         return head + [
@@ -520,6 +529,11 @@ def decision_items(ctx: Context, task: dict) -> list[dict]:
         return numbered_items(report, project_root(str(ctx.cwd)))
     except ValueError as error:
         raise Refusal(f"{path}: {error}") from None
+
+
+def is_offered(task: dict, record: dict) -> bool:
+    """Tell whether the record is the refused file that the blocked task offers to open."""
+    return record["kind"] == "file" and record["path"] == task.get("offered_file")
 
 
 def accept_command(plan: str, number: int) -> str:
@@ -731,9 +745,30 @@ def return_task(ctx: Context, state: dict, task: dict, resume: bool, alias: str 
     return with_model(state, next_action(ctx, state), alias)
 
 
+def next_again(ctx: Context) -> str:
+    return f"Nothing was written. Run {CMD} next --plan {ctx.plan_arg}."
+
+
+def require_same_plan(ctx: Context, state: dict) -> None:
+    """Raise Refusal when the plan differs from the one that the last task next read."""
+    if read_plan(ctx)[1] != state["plan_sha256"]:
+        raise Refusal(f"The plan changed since task next. {next_again(ctx)}")
+
+
+def open_file(ctx: Context, state: dict, task: dict, path: str) -> list[str]:
+    """Replace the record of the refused file that the driver offers, and return the action that resumes the task."""
+    if task["phase"] != "blocked" or path != task.get("offered_file"):
+        raise Refusal("task answer --open takes only the file that the driver offers")
+    require_same_plan(ctx, state)
+    task["settled"] = [opened_record(record) if is_offered(task, record) else record for record in task["settled"]]
+    opened = [record for record in task["settled"] if is_offered(task, record)]
+    task.update(phase=task["return_phase"], returned=0)
+    return resume_agent(ctx, state, task, "implementer", continue_message(state["task"], opened))
+
+
 def task_answer(plan_arg: str, cwd: Path, resume: bool, alias: str | None, deferred: int | None,
-                accept: int | None) -> int:
-    """Run `task answer` with --resume, --dispatch, --cap or --accept: print the next action, return the exit code."""
+                accept: int | None, open_path: str | None) -> int:
+    """Run `task answer` with the one kind of answer that is given: print the next action, return the exit code."""
     ctx = open_context(plan_arg, cwd)
     with accept_lock(ctx.folder):
         state, before, task = current_task(ctx)
@@ -741,9 +776,14 @@ def task_answer(plan_arg: str, cwd: Path, resume: bool, alias: str | None, defer
             found = accept_task(ctx, state, task, accept)
         elif deferred is not None:
             found = cap_task(ctx, state, task, deferred)
+        elif open_path is not None:
+            found = open_file(ctx, state, task, open_path)
         else:
             found = return_task(ctx, state, task, resume, alias)
+        task.pop("offered_file", None)
         finish(ctx, before, state)
+        if open_path is not None:
+            sync_task(ctx, state)
     print("\n".join(found))
     return 0
 

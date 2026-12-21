@@ -16,8 +16,8 @@ sys.path.insert(0, str(TOOLS.parent / "hooks"))
 import _models  # noqa: E402
 import _reports  # noqa: E402
 import task_driver  # noqa: E402
-from _paths import project_root, request_rel  # noqa: E402
-from _settled import added_paths  # noqa: E402
+from _paths import focus_allows, project_root, request_rel  # noqa: E402
+from _settled import added_paths, read_focus, repeated_item  # noqa: E402
 from _state import load_json  # noqa: E402
 from spec_steps import Refusal, run_tool  # noqa: E402
 
@@ -196,6 +196,20 @@ def request_defects(report: dict, root: str) -> list[str]:
     return []
 
 
+def find_repeated(report: dict, task: dict, root: str) -> tuple[str, dict | None] | None:
+    """Return the defect of an item of the report that this task settled, and the record of a refused file."""
+    def is_open(path: str) -> bool:
+        if path in added_paths(task):
+            return True
+        focus = read_focus(Path(task["files"]["focus"]))
+        return focus is not None and focus_allows(root, focus, os.path.join(root, path))
+
+    try:
+        return repeated_item(report, task.get("settled", []), is_open, root)
+    except ValueError as error:
+        raise Refusal(str(error)) from None
+
+
 def run_report(command: list[str], cwd: Path) -> subprocess.CompletedProcess:
     """Run report.py; raise Refusal with its stderr line when it fails without printing a defect first."""
     proc = run_tool([sys.executable, str(TOOLS / "report.py"), *command], cwd)
@@ -250,6 +264,9 @@ def accept_reviewer(ctx: task_driver.Context, task: dict, number: int, agent: st
                        "--task", str(number), "--round", str(rnd)], ctx.cwd)
     if proc.returncode == 1:
         return "; ".join(defect_lines(proc.stdout)), 0
+    if verdict != "blocked":
+        for record in task.get("settled", []):
+            record["reviewed"] = True
     out = proc.stdout.splitlines()
     if any(line.startswith("class-stop: ") for line in out):
         task["phase"] = "ruling"
@@ -308,14 +325,22 @@ def route_report(ctx: task_driver.Context, state: dict, task: dict, agent: str, 
                  model: str | None, saved: Path, message: str) -> tuple[list[str], str]:
     """Route the report and change the state; return the lines of the next action and the outcome of the report."""
     number = state["task"]
+    task.pop("offered_file", None)
     report, defects = form_check(message, agent)
     if defects:
         return return_report(ctx, state, task, agent, agent_id, model, "; ".join(defects)), RETURNED
     questions = 0
     if agent == "implementer":
-        defects = request_defects(report, project_root(str(ctx.cwd)))
+        root = project_root(str(ctx.cwd))
+        defects = request_defects(report, root)
         if defects:
             return return_report(ctx, state, task, agent, agent_id, model, defects[0]), RETURNED
+        repeated = find_repeated(report, task, root)
+        if repeated is not None:
+            defect, refused = repeated
+            if refused is not None:
+                task["offered_file"] = refused["path"]
+            return return_report(ctx, state, task, agent, agent_id, model, defect), RETURNED
         outcome = report["status"]
         accept_implementer(ctx, state, task, number, agent_id, model, saved, outcome)
     else:
