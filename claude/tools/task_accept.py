@@ -268,8 +268,9 @@ def accept_reviewer(ctx: task_driver.Context, task: dict, number: int, agent: st
     """
     rnd, phase = task["round"], task["phase"]
     head = task.get("package_head")
+    fix_base = ["--fix-base", task["fix_base"]] if phase == "re-review" else []
     proc = run_report(["route", str(saved), "--agent", agent_id, "--agent-type", agent, "--plan", str(ctx.plan),
-                       "--task", str(number), "--round", str(rnd), "--head", head], ctx.cwd) if head else None
+                       "--task", str(number), "--round", str(rnd), "--head", head, *fix_base], ctx.cwd) if head else None
     if proc is None or proc.returncode == STALE_EXIT:
         task["fallback_to"] = {"agent": agent, "model": model}
         return STALE, None, 0

@@ -114,6 +114,7 @@ class SecurityCase(unittest.TestCase):
         git(self.repo, "remote", "add", "origin", str(work / "origin.git"))
         git(self.repo, "push", "-q", "origin", "main")
         git(self.repo, "switch", "-q", "-c", "feature")
+        self.fix_base = head_commit(self.repo)
         self.log = self.repo / "docs" / "superpowers" / "findings" / f"{SLUG}.md"
         self.plan = self.repo / "docs" / "superpowers" / "plans" / f"{SLUG}.md"
         write(self.repo, SPEC, "# Spec\n\nThe export runs\nwithout a sign-in.\n")
@@ -152,7 +153,7 @@ class SecurityCase(unittest.TestCase):
             "role": "reviewer", "scope": scope, "verdict": "changes_requested" if blocks else "approve",
             "findings": findings, "decisions_needed": [], "notes": ""}))
         return ["route", str(path), "--agent", agent_id or uuid.uuid4().hex, "--agent-type", agent, "--head", head_commit(self.repo),
-                "--task", str(task), "--round", str(rnd)]
+                "--task", str(task), "--round", str(rnd), *(["--fix-base", self.fix_base] if rnd else [])]
 
     def try_route(self, *findings: dict, rnd: int = 0, task: int = 1) -> tuple[int, str, str]:
         return self.run_tool(*self.route_args(list(findings), rnd, task))

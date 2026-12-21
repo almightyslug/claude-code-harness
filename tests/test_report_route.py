@@ -77,6 +77,8 @@ class ReportRouteTest(unittest.TestCase):
     def route(self, report: dict | str, *extra: str, agent_type: str = "task-reviewer", head: str | None = None):
         """Route the report of a package that ends at head, by default the current commit; a plan review has none."""
         end = () if agent_type == "plan-reviewer" else ("--head", head or head_commit(self.repo))
+        if agent_type == "re-reviewer":
+            end += ("--fix-base", head_commit(self.repo))
         return self.run_route(report, *end, *extra, agent_type=agent_type)
 
     def run_route(self, report: dict | str, *extra: str, agent_type: str):

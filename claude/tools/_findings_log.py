@@ -27,7 +27,7 @@ ENTRY_HEADING = re.compile(r"^## F(\d+)\. (.*)$")
 # Each key that the entry of a finding, and of a settled item, can have; put_entry keeps a line with another key
 # as a line by hand.
 ENTRY_KEYS = ("Where", "What is wrong", "Risk", "Cost", "Source", "Class", "Status", "Assessment", "Reason",
-              "Asked by", "Missing facts", "Recorded before", "Earlier ids", "Options")
+              "Asked by", "Missing facts", "Recorded before", "Changed", "Lines", "Fix round", "Earlier ids", "Options")
 SETTLED_KEYS = ("File", "Question", "Choice", "Why", "Cost if wrong", "Owner answer", "Source", "Status")
 # The heading, one empty line and the lines up to the next empty line or heading.
 ENTRY = re.compile(r"^## F(\d+)\. .*\n?(?:\r?\n)?(?:(?!## |\r?\n).+\n?)*", re.MULTILINE)
@@ -75,10 +75,20 @@ def split_entries(text: str) -> list[str]:
     return re.split(r"(?m)^(?=## F\d+\. )", text)
 
 
+def entry_values(block: str) -> dict[str, str]:
+    """Return the title of an entry under the key Title, and the value of the first line `- <key>:` of each key."""
+    heading, *lines = block.splitlines() or [""]
+    values = {"Title": heading.partition(". ")[2]}
+    for line in lines:
+        key, colon, value = line.partition(": ")
+        if key.startswith("- ") and colon:
+            values.setdefault(key.removeprefix("- "), value)
+    return values
+
+
 def entry_value(entry: str, key: str) -> str | None:
     """Return the value of the first line `- <key>:` of an entry, or None when the entry has no such line."""
-    start = f"- {key}: "
-    return next((line.removeprefix(start) for line in entry.splitlines() if line.startswith(start)), None)
+    return entry_values(entry).get(key)
 
 
 def entry_assessment(entry: str) -> dict:
@@ -99,11 +109,34 @@ def assessed_entries(text: str) -> set[tuple[str, str, str, str, str, str]]:
     for entry in split_entries(text)[1:]:
         assessment = entry_assessment(entry)
         if assessment:
-            title = entry.splitlines()[0].partition(". ")[2]
+            values = entry_values(entry)
             component, result, level = (str(assessment.get(key, "")) for key in ("component", "result", "level"))
-            status = entry_value(entry, "Status")
-            found.add((title, entry_value(entry, "Where") or "", component, result, level,
+            status = values.get("Status")
+            found.add((values["Title"], values.get("Where", ""), component, result, level,
                        status if status in (CLASS_STOP, FIXED) else ""))
+    return found
+
+
+def title_and_place(item: dict) -> tuple[str, str]:
+    """Return the title and the place of a finding as its entry shows them."""
+    return one_line(item["title"]), one_line(item["where"])
+
+
+def is_stop_of(entry: str, label: str, source: str) -> bool:
+    """Tell whether the entry of the log is a class stop with the class and the source."""
+    values = entry_values(entry)
+    return (values.get("Class") == label and values.get("Status") == CLASS_STOP
+            and values.get("Source", "").startswith(f"{source} ("))
+
+
+def stopped_assessments(text: str, label: str, source: str) -> list[tuple[tuple[str, str], dict]]:
+    """Return the title and place, and the assessment, of each class stop of the class and the source that has one."""
+    found = []
+    for entry in split_entries(text)[1:]:
+        assessment = entry_assessment(entry)
+        if assessment and is_stop_of(entry, label, source):
+            values = entry_values(entry)
+            found.append(((values["Title"], values.get("Where", "")), assessment))
     return found
 
 

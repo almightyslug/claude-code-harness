@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -12,7 +13,10 @@ from typing import NamedTuple
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "hooks"))
-from _findings_log import CLOSED, OPEN_AFTER_CAP, SECURITY_QUESTION, TECH_DEBT, one_line  # noqa: E402
+from _findings_log import (  # noqa: E402
+    CLOSED, OPEN_AFTER_CAP, SECURITY_QUESTION, TECH_DEBT, entry_assessment, one_line, stopped_assessments,
+    title_and_place,
+)
 from _paths import marker_root  # noqa: E402
 from _plan_files import SPEC_LINE  # noqa: E402
 from _reports import DAMAGES, PROFILE_GAP, is_open, needs_assessment, proof_places  # noqa: E402
@@ -103,6 +107,27 @@ def assessment_line(finding: dict, found: str) -> str:
     """Return the assessment with the class and the level of the finding as one line of JSON."""
     values = {**finding["assessment"], "class": finding["class"], "level": found}
     return one_line(json.dumps(values, sort_keys=True, ensure_ascii=False))
+
+
+def known_assessment(finding: dict, source: str, fix_text: str, log_text: str) -> dict | None:
+    """Return the assessment that an earlier review gave the finding, from its fix-round block or from its class stop.
+
+    With several class stops of the class, only the one with the title and the place of the finding counts.
+    """
+    heading = f"## {one_line(finding['id'])}. "
+    block = next((part for part in re.split(r"(?m)^(?=## )", fix_text) if part.startswith(heading)), "")
+    in_block = entry_assessment(block)
+    if in_block:
+        return in_block
+    stops = stopped_assessments(log_text, finding["class"], source)
+    if len(stops) == 1:
+        return stops[0][1]
+    return next((assessment for key, assessment in stops if key == title_and_place(finding)), None)
+
+
+def is_dangerous_path(assessment: dict) -> bool:
+    """Tell whether an assessment of a block or an entry is a path of the level critical or high."""
+    return assessment.get("result") == "path" and assessment.get("level") in DANGEROUS
 
 
 def readable_lines(finding: dict, found: str) -> list[str]:

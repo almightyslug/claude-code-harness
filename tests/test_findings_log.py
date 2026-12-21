@@ -13,8 +13,8 @@ from tests.helpers import TOOLS
 
 sys.path.insert(0, str(TOOLS))
 from _findings_log import (  # noqa: E402
-    OWNER_DECIDED, OWNER_QUESTION, STAGE_DECIDED, decision_counts, log_entry, log_lock, log_path, put_entry,
-    settled_entry,
+    OWNER_DECIDED, OWNER_QUESTION, STAGE_DECIDED, decision_counts, entry_values, log_entry, log_lock, log_path,
+    put_entry, settled_entry,
 )
 
 ITEM = {"title": "Title", "where": "src/a.py:3", "what": "what", "why": "why", "fix_cost": "small",
@@ -162,6 +162,13 @@ class FindingsLogTest(unittest.TestCase):
         for text in rows:
             with self.subTest(text):
                 self.assertEqual(len(text.splitlines()), len(plain.splitlines()))
+
+    def test_entry_values(self):
+        entry = log_entry(1, {**ITEM, "title": "Part 1. The title", "what": "a: b - Status: x"}, "Task 1", "s")
+        by_hand = "- Status: by hand\n- a list item\n  - Indented: x\n"
+        self.assertEqual(entry_values(entry + by_hand), {
+            "Title": "Part 1. The title", "Where": "src/a.py:3", "What is wrong": "a: b - Status: x", "Risk": "why",
+            "Cost": "small", "Source": "Task 1 (important)", "Class": "class-a", "Status": "s"})
 
     def test_decision_counts(self):
         def settled(status: str) -> str:

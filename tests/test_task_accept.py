@@ -471,6 +471,20 @@ class AcceptTest(unittest.TestCase):
         task = state(d)["tasks"]["1"]
         self.assertEqual((task["phase"], task["round"]), ("re-review", 1))
 
+    def test_re_review_records_a_fixed_dangerous_finding(self):
+        d = self.make()
+        assessment = {"result": "path", "component": "none", "level": "high"}
+        self.at_phase(d, "re-review", 1, {1: fix_block("F1") + f"- Assessment: {json.dumps(assessment)}\n"})
+        base = git(d, "rev-parse", "HEAD")
+        self.commit(d, "a.txt", "one\ntwo\n")
+        self.edit_state(d, {"fix_base": base, "package_head": git(d, "rev-parse", "HEAD")})
+        fixed = finding("F1", kind="security", state="addressed", changed="The import checks the sender.")
+        write_handback(d, REVIEWER, "re-reviewer", re_review([fixed], "approve"))
+        self.assertEqual(lines(self.accept_ok(d, REVIEWER))[0], "task 1 of 3: checks")
+        log = self.findings_log(d)
+        self.assertIn("- Status: fixed\n", log)
+        self.assertIn("- Changed: The import checks the sender.\n- Lines: 3\n- Fix round: 1\n", log)
+
     def test_refusals(self):
         def plan_changed(d):
             plan = d.repo / PLAN_REL
