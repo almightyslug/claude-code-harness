@@ -17,7 +17,7 @@ OWNER_LIST = (
     'whose Status is not "accepted by the owner", "decided by the stage" or "decided by the owner"',
     'Ask each entry with the Status "question for the owner" with its own options',
     'end the question with "The branch now does this: <current behaviour>."',
-    '"Decided without you"', '"Decided by you"', "the final state of each entry", "the line about a reversal",
+    '"Decided without you"', '"Decided by you"', "the final state of each entry whose decision led to a change", "the line about a reversal",
 )
 ACCEPTED = "stop accepted by the owner, the cause is still open: check it before the merge"
 

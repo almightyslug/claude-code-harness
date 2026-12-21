@@ -498,7 +498,7 @@ PROMPT_SCOPE = {
         "in artifacts. In the message, list each entry with the Status \"accepted by the owner\" "
         "with the result \"{accepted_result}\". "
         "Write the sections \"Decided without you\" and \"Decided by you\" as end of cycle step 3 of execution.md "
-        "says, with the final state of each entry and the line about a reversal. "
+        "says, with the final state of each entry whose decision led to a change, and the line about a reversal. "
     ),
 }
 

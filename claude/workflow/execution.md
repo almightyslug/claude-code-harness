@@ -333,11 +333,14 @@ has the skip line as the first line after the `close` output.
      3. Rulings that the stage made alone after a repeated finding, the entries
         with a `- Ruling:` line and no `- Owner answer:` line, in the form of
         group 2.
-   - Each entry of the list ends with its final state: "The change is in the
-     branch.", "The review took the change out." or "The review still objects:
-     see the open finding <title>." Read the state from the diff of the branch
-     and from the findings of the class `beyond-plan`. Describe the work in
-     words, with no task number and no topic.
+   - Each entry whose decision led to a change ends with its final state: "The
+     change is in the branch.", "The review took the change out." or "The review
+     still objects: see the open finding <title>." Read the state from the diff
+     of the branch and from the findings of the class `beyond-plan`. An entry
+     whose decision led to no change ends with its cost sentence and has no
+     final state: a refused file, an added file that the agent left as it was, a
+     choice that keeps the code, or a ruling that accepts the gap. Describe the
+     work in words, with no task number and no topic.
    - After the list the section ends with: "To reverse a decision, reply with
      its number before you approve the merge. The change is then corrected and
      reviewed, and the merge waits for it." When all three groups are empty, the

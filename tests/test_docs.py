@@ -102,6 +102,10 @@ class DocsTest(unittest.TestCase):
             "<n>. The agent asked: <question>. The stage chose: <choice>, because <why>. If this is wrong: <cost>.",
             "The change is in the branch.", "The review took the change out.",
             "The review still objects: see the open finding <title>.",
+            "Each entry whose decision led to a change ends with its final state:",
+            "An entry whose decision led to no change ends with its cost sentence and has no final state: a refused "
+            "file, an added file that the agent left as it was, a choice that keeps the code, or a ruling that accepts "
+            "the gap.",
             "To reverse a decision, reply with its number before you approve the merge. The change is then corrected "
             "and reviewed, and the merge waits for it.",
             "<question in one sentence> Your answer: <label or text as you saw it>.",
