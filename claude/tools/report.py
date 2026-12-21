@@ -2,7 +2,7 @@
 """Check a sub-agent report against the repository.
 
 Usage:
-  report.py check <report.json> --agent <id> --agent-type <type> --base <sha> [--plan <plan> --task <N> [--red]] [--fix-round <file>]
+  report.py check <report.json> --agent <id> --agent-type <type> --base <sha> [--plan <plan> --task <N> [--red] [--widened <path>]...] [--fix-round <file>]
   report.py route <report.json> --agent <id> --agent-type <type> --plan <plan> [--task <N>] [--round <R>]
   report.py rule <fix-round file> --class <label> --option close|accept|drop --ruling <text> --cost <text> --plan <plan> [--task <N>] [--owner-answer <label>]
 
@@ -11,6 +11,7 @@ route writes reviewer findings to the findings log and to a fix-round file.
 rule records the orchestrator's ruling on a class stop in the fix-round file and the findings log.
 drop needs --owner-answer, the option label that the owner chose.
 check --fix-round demands one fixes item per block of the fix-round file.
+check --widened adds a path to the task file list.
 check --red runs each Run: command before an Expected: FAIL line of the task at the base, with the test files of
 HEAD, and prints a "red:" line when it fails or a defect when it passes or cannot run.
 Exit 0: no defect. Exit 1: at least one defect. Exit 2: usage error.
@@ -40,6 +41,7 @@ BACKTICKED = re.compile(r"`([^`]+)`")
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[^/.]+$|\.(test|spec)\.[^/]+$")
 NOT_RUN = "defect: the red check did not run: "
 HOME_CLAUDE = "~/.claude/"
+STAGE_DECIDED = "decided by the stage"
 
 
 def git(*args: str) -> subprocess.CompletedProcess:
@@ -130,10 +132,12 @@ def check_against_git(report: dict, args: argparse.Namespace) -> tuple[list[str]
     if resolve(str(report.get("base"))) != base:
         defects.append(f"report base {report.get('base')} differs from {args.base}")
     if report.get("status") in COMPLETED:
-        changed = git("diff", "--name-only", base + "..HEAD").stdout.split()
+        changed = changed_paths(base)
         allowed = task_files(args.plan, args.task) if args.plan else None
         if args.plan and allowed is None:
             defects.append(f"task {args.task} is not in {args.plan}")
+        elif allowed is not None:
+            allowed += args.widened
         test_defects, warnings = check_tests(report, base, changed)
         defects += check_commits(report, base) + check_files(report, changed, allowed) + test_defects
     return defects, warnings
@@ -573,6 +577,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--task")
     check.add_argument("--fix-round")
     check.add_argument("--red", action="store_true")
+    check.add_argument("--widened", action="append", default=[])
     check.set_defaults(run=cmd_check)
     route = commands.add_parser("route")
     route.add_argument("report")

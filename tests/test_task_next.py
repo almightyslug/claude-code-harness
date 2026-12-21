@@ -12,7 +12,7 @@ from pathlib import Path
 
 from tests.driver_helpers import (
     issued_prompt,
-    PLAN_REL, SID, DriverRepo, driver_repo, git, lines, run_driver, state, values,
+    PLAN_REL, SID, DriverRepo, driver_repo_for, git, implementer_report, lines, run_driver, state, values,
 )
 from tests.helpers import HOOKS, TOOLS
 
@@ -48,11 +48,7 @@ def claim_worker(folder: str, barrier, queue) -> None:
 
 class DriverTest(unittest.TestCase):
     def make(self) -> DriverRepo:
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        d = driver_repo(tmp)
-        self.addCleanup(shutil.rmtree, d.home, ignore_errors=True)
-        return d
+        return driver_repo_for(self)
 
     def next_ok(self, d: DriverRepo, *args: str, cwd: Path | None = None):
         cp = run_driver(d, "next", "--plan", PLAN_REL, *args, cwd=cwd)
@@ -196,6 +192,19 @@ class TaskNextTest(DriverTest):
                 elif phase in ("implement", "review", "fix", "re-review"):
                     self.assertIsNone(data["running"])
                     self.assertEqual(data["issued"]["lines"], lines(cp))
+
+    def test_decision_shows_the_questions_and_the_focus_requests(self):
+        d = self.make()
+        self.next_ok(d)
+        saved = d.workspace / "task-1-report.json"
+        saved.write_text(implementer_report(d, "needs_decision", focus_requests=[
+            {"path": "src/x.py", "reason": "it holds\nthe caller"}]))
+        (d.workspace / "task-1-check-0.txt").write_text("Decisions:\n- Keep X? (a.txt:1): yes | no\n")
+        self.set_task(d, 1, phase="decision", files={**state(d)["tasks"]["1"]["files"], "report": str(saved)})
+        self.assertEqual(lines(self.next_ok(d)), [
+            "task 1 of 3: decision", "action: ask", "decisions: - Keep X? (a.txt:1): yes | no",
+            "focus-request: src/x.py - it holds the caller", f"command: {CMD} answer --plan {PLAN_REL} --resume",
+        ])
 
     def test_unknown_phase_refuses(self):
         for phase in ("re_review", "complete "):

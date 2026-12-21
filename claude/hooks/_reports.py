@@ -159,6 +159,7 @@ SCHEMA_TEXT = {
   "files_changed": ["<repo-relative path>"],
   "tests": [{"id": "<path>::<name>", "red": "<failing output line>", "green": "<passing output line>"}],
   "decisions_needed": [{"question": "", "options": [""], "where": "<file:line or spec section>"}],
+  "focus_requests": [{"path": "<repo-relative path>", "reason": ""}],
   "parked": [{"what": "", "where": "<file:line>", "why": ""}],
   "fixes": [{"finding": "<id>", "class": "<class label>", "level": "class | instance", "residual": ""}],
   "report_file": "<path>",
@@ -205,6 +206,7 @@ CLASS_LABEL = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 TEST_KEYS = ("id", "red", "green")
 PARKED_KEYS = ("what", "where", "why")
 DECISION_KEYS = ("question", "options", "where")
+FOCUS_REQUEST_KEYS = ("path", "reason")
 FIX_KEYS = ("finding", "class", "level", "residual")
 
 FILE_LINE = re.compile(r":\d+(?:-\d+)?\s*$")
@@ -326,9 +328,22 @@ def _fix_defects(report):
     return defects
 
 
+def _focus_request_defects(report):
+    if "focus_requests" not in report:
+        return []
+    defects = _items(report, "focus_requests", FOCUS_REQUEST_KEYS, "focus_requests")
+    for i, item in enumerate(report["focus_requests"]):
+        name = "focus_requests[" + str(i) + "]"
+        if isinstance(item, dict) and isinstance(item.get("path"), str):
+            defects += _git_arg_defects(item["path"], name + " path")
+        if isinstance(item, dict) and isinstance(item.get("reason"), str) and not item["reason"].strip():
+            defects.append(name + " reason must not be empty")
+    return defects
+
+
 def _validate_implementer(report):
     defects = _list_keys(report, IMPLEMENTER_KEYS)
-    defects += _non_lists(report, [k for k in IMPLEMENTER_LISTS if k in report])
+    defects += _non_lists(report, [k for k in (*IMPLEMENTER_LISTS, "focus_requests") if k in report])
     if defects:
         return defects
     defects += _enum(report["status"], STATUSES, "status")
@@ -338,12 +353,15 @@ def _validate_implementer(report):
     defects += _items(report, "tests", TEST_KEYS, "tests")
     defects += _items(report, "parked", PARKED_KEYS, "parked")
     defects += _items(report, "decisions_needed", DECISION_KEYS, "decisions_needed")
+    defects += _focus_request_defects(report)
     defects += _fix_defects(report)
-    status, decisions = report["status"], report["decisions_needed"]
-    if status == "needs_decision" and not decisions:
-        defects.append("status needs_decision requires at least one decisions_needed item")
+    status, decisions, requests = report["status"], report["decisions_needed"], report.get("focus_requests")
+    if status == "needs_decision" and not decisions and not requests:
+        defects.append("status needs_decision requires at least one item in decisions_needed or focus_requests")
     if status != "needs_decision" and decisions:
         defects.append("decisions_needed items need status needs_decision")
+    if status != "needs_decision" and requests:
+        defects.append("focus_requests items need status needs_decision")
     if status in ("done", "done_with_concerns"):
         if not report["commits"]:
             defects.append("status " + status + " requires at least one commit in commits")

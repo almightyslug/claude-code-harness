@@ -73,6 +73,18 @@ the progress ledger and the findings log.
   `~/.claude/state/node-outcomes.jsonl`: the agent, its model, the phase and
   the outcome. `cycle-stats.py close` shows the shares per agent and model.
 
+### Decisions the stage settles
+
+The stage session settles this case without an owner question:
+
+- A check fails, and the plan says that it passes only after a later task. The
+  implementer writes this as a note in its report and hands back
+  `done_with_concerns`.
+
+Every other question of an implementer, and every item in `focus_requests`,
+goes to the owner. The driver prints `action: ask` for them, with one
+`focus-request:` line per file.
+
 ### Class stop
 
 `report.py route` prints `class-stop: <path>` when a re-review at round 1
@@ -223,10 +235,13 @@ has the skip line as the first line after the `close` output.
    the item "Class <label>, task <N>: your choice "<option label>". Result:
    <the check is removed / the class is closed at <point> / the gap is
    accepted>. What still gets through: <residual>." List every other entry with
-   a `- Ruling:` line as a ruling the orchestrator made. Each item explains itself inline.
+   a `- Ruling:` line as a ruling the orchestrator made. List every entry with
+   the Status "decided by the stage" as a decision that the stage made, with
+   its title and its `- What is wrong:` line. Each item explains itself inline.
 4. First part, in the final review stage session: for each logged finding that
    is not Minor, ask the owner for a decision through the questions file. An
-   entry with the Status "accepted by the owner" gets no question. After
+   entry with the Status "accepted by the owner" or "decided by the stage"
+   gets no question. After
    `resume`, dispatch the approved fixes with their re-review.
    Second part: The main session runs the deferred operations, the pull
    request state and the merge. For each deferred

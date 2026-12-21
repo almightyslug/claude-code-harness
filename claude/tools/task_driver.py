@@ -472,7 +472,7 @@ def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: 
         return issue(state, head, "dispatch", "re-reviewer", _models.role_model(models, "re-reviewer"), prompt)
     resume_command = f"command: {CMD} answer --plan {plan} --resume"
     if phase == "decision":
-        return head + ["action: ask"] + decision_lines(read_optional(check)) + [resume_command]
+        return head + ["action: ask", *decision_lines(read_optional(check)), *request_lines(task), resume_command]
     if phase == "blocked":
         return head + [
             "action: ask", f"cause: {task['cause']}", resume_command,
@@ -499,6 +499,18 @@ def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: 
         if ends_session:
             state["session_end"] = True
         return next_action(ctx, state)
+
+
+def one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def request_lines(task: dict) -> list[str]:
+    """Return one line per focus request of the last report of the task."""
+    path = task["files"].get("report")
+    report, _ = load_json(Path(path)) if path else (None, None)
+    requests = report.get("focus_requests", []) if isinstance(report, dict) else []
+    return [f"focus-request: {one_line(item['path'])} - {one_line(item['reason'])}" for item in requests]
 
 
 def accept_command(plan: str, number: int) -> str:

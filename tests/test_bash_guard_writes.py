@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from tests.helpers import git_repo, hook_json, run_hook, temp_home
+from tests.test_focus import check_stage_denials, check_unreadable_focus
 
 
 class BashGuardWritesTest(unittest.TestCase):
@@ -54,6 +55,20 @@ class BashGuardWritesTest(unittest.TestCase):
         decision, reason = self.decision(self.call("sed -i '' 's/a/b/' src/other.py"))
         self.assertEqual(decision, "deny")
         self.assertIn(".claude/focus/A.json", reason)
+
+    def sed_denial(self, rel: str, env: dict | None) -> str:
+        payload = {"hook_event_name": "PreToolUse", "session_id": "A", "cwd": str(self.repo),
+                   "tool_name": "Bash", "tool_input": {"command": f"sed -i '' 's/a/b/' {rel}"}}
+        cp = run_hook("bash_guard.py", payload, self.home, env={"TMPDIR": str(self.tmpdir), **(env or {})})
+        decision, reason = self.decision(hook_json(cp))
+        self.assertEqual((decision, reason[:len("bash_guard: ")]), ("deny", "bash_guard: "))
+        return reason[len("bash_guard: "):]
+
+    def test_stage_denial_of_a_bash_write_says_who_decides(self):
+        check_stage_denials(self, self.repo, self.sed_denial)
+
+    def test_bash_write_with_an_unreadable_focus_is_denied(self):
+        check_unreadable_focus(self, self.repo, self.sed_denial)
 
     def test_sed_inplace_inside_focus_passes(self):
         self.assertEqual(self.call("sed -i '' 's/a/b/' src/a.py"), {})

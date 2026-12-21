@@ -6,7 +6,8 @@ When <project>/.claude/focus/<session_id>.json exists, only paths matching its
 fnmatch globs relative to the project root; "*" also matches "/", so "src/*"
 covers the whole tree under src. A session without a focus file has no
 restriction, and the focus of another session does not apply. Paths outside the
-project (agent memory, ~/.claude) are not governed by the contract.
+project (agent memory, ~/.claude) are not governed by the contract. An edit whose
+input or focus contract cannot be read is denied.
 
 Kill switch: ~/.claude/harness.off.
 """
@@ -15,7 +16,9 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _paths import HOME, focus_allows, focus_file, load_focus, project_root  # noqa: E402
+from _paths import (  # noqa: E402
+    HOME, INPUT_DENIAL, focus_allows, focus_denial, focus_file, load_focus, project_root, unreadable_focus,
+)
 
 
 def deny(reason):
@@ -29,25 +32,37 @@ def deny(reason):
     sys.exit(0)
 
 
+def edited_path(payload):
+    """Return the file path of the tool input; raise ValueError with the cause when it holds none."""
+    if not isinstance(payload, dict):
+        raise ValueError("the input is not a JSON object")
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        raise ValueError("tool_input is not an object")
+    path = tool_input.get("file_path") or tool_input.get("notebook_path")
+    if not path or not isinstance(path, str):
+        raise ValueError("tool_input holds no file path")
+    return path
+
+
 def main():
     if os.path.exists(os.path.join(HOME, ".claude", "harness.off")):
         return
     try:
         payload = json.load(sys.stdin)
-    except Exception:
-        return
-    tool_input = payload.get("tool_input") or {}
-    path = tool_input.get("file_path") or tool_input.get("notebook_path")
+        path = edited_path(payload)
+    except Exception as exc:
+        deny(INPUT_DENIAL.format(cause=exc))
     session_id = payload.get("session_id")
-    if not path or not session_id:
+    if not session_id:
         return
     cwd = payload.get("cwd") or os.getcwd()
     root = project_root(cwd)
-    focus_path = focus_file(root, session_id)
+    focus_path = os.path.relpath(focus_file(root, session_id), root)
     try:
         focus = load_focus(root, session_id)
     except ValueError as exc:
-        deny(f"{os.path.relpath(focus_path, root)} is unreadable ({exc}). Fix or delete it before editing.")
+        deny(unreadable_focus(focus_path, str(exc)))
     if focus is None:
         return
 
@@ -56,14 +71,7 @@ def main():
         return  # outside the project: not this contract's business (memory, ~/.claude)
     if focus_allows(root, focus, target):
         return
-    listed = ", ".join(focus.get("files") or []) or "(none)"
-    deny(
-        f"{os.path.relpath(target, root)} is outside the focus contract. Focus files: {listed}. "
-        f"Symptom: {focus.get('symptom', '')}. "
-        "Write the finding as one line in PARKED.md and continue inside the focus. "
-        "Only the user can widen the focus: ask, and after an explicit yes add the path "
-        f"to {os.path.relpath(focus_path, root)}."
-    )
+    deny(focus_denial(root, focus, target, focus_path))
 
 
 main()

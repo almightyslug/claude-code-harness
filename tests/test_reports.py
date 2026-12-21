@@ -81,6 +81,25 @@ class ValidatorTests(unittest.TestCase):
         report["status"] = "needs_decision"
         self.assertTrue(any("decisions_needed" in d for d in check(report)))
 
+    def test_focus_requests(self):
+        request = {"path": "tests/a.py", "reason": "it imports a removed name"}
+        rows = [
+            ("needs_decision", [request], []),
+            ("needs_decision", [], ["status needs_decision requires at least one item in decisions_needed or focus_requests"]),
+            ("done", [request], ["focus_requests items need status needs_decision"]),
+            ("done", [], []),
+            ("done", None, ["focus_requests must be a list"]),
+            ("needs_decision", ["tests/a.py"], ["focus_requests[0] must be an object"]),
+            ("needs_decision", [{"path": "tests/a.py"}], ["focus_requests[0] lacks reason"]),
+            ("needs_decision", [{**request, "reason": 1}], ["focus_requests[0] reason must be a string"]),
+            ("needs_decision", [{**request, "reason": ""}], ["focus_requests[0] reason must not be empty"]),
+            ("needs_decision", [{**request, "reason": "  "}], ["focus_requests[0] reason must not be empty"]),
+            ("needs_decision", [{**request, "path": "tests/\x00"}], ["focus_requests[0] path must not hold a NUL character"]),
+        ]
+        for status, requests, want in rows:
+            with self.subTest(status=status, requests=requests):
+                self.assertEqual(check({**implementer(), "status": status, "focus_requests": requests}), want)
+
     def test_decisions_only_with_needs_decision(self):
         report = implementer()
         report["decisions_needed"] = [{"question": "q", "options": ["a"], "where": "x:1"}]

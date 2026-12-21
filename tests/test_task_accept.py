@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import sys
-import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,8 +11,8 @@ from unittest import mock
 
 from tests.driver_helpers import (
     issued_prompt,
-    PLAN_REL, PLAN_STEM, PLAN_TEXT, DriverRepo, driver_repo, git, handback_entries, implementer_report, lines,
-    reviewer_report, run_driver, state, values, write_handback,
+    PLAN_REL, PLAN_STEM, PLAN_TEXT, DriverRepo, driver_repo_for, git, handback_entries, implementer_report,
+    lines, reviewer_report, run_driver, state, values, write_handback,
 )
 from tests.helpers import HOOKS, TOOLS
 
@@ -57,13 +55,7 @@ def returned(defect: str) -> str:
 
 class AcceptTest(unittest.TestCase):
     def make(self, plan_text: str | None = None) -> DriverRepo:
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        d = driver_repo(tmp)
-        self.addCleanup(shutil.rmtree, d.home, ignore_errors=True)
-        if plan_text is not None:
-            (d.repo / PLAN_REL).write_text(plan_text)
-        return d
+        return driver_repo_for(self, plan_text)
 
     def next_ok(self, d: DriverRepo):
         cp = run_driver(d, "next", "--plan", PLAN_REL)
@@ -296,6 +288,25 @@ class AcceptTest(unittest.TestCase):
                 self.assertEqual((task["phase"], task["returned"], task["fallback"]), (phase, 0, True))
                 for text in hidden:
                     self.assertNotIn(text, cp.stdout + cp.stderr + second.stdout + second.stderr)
+
+    def test_malformed_focus_request_is_returned(self):
+        rows = [
+            ("src/", "the path is a folder: name the files"),
+            ("../x", "the path is outside the repository"),
+            ("a\nb", "the path holds a control character"),
+        ]
+        for path, cause in rows:
+            with self.subTest(path=path):
+                d = self.make()
+                self.at_phase(d, "implement")
+                write_handback(d, IMPL, "implementer", implementer_report(
+                    d, "needs_decision", decisions_needed=[], focus_requests=[{"path": path, "reason": "r"}]))
+                self.assertEqual(lines(self.accept_ok(d, IMPL)), [
+                    "task 1 of 3: implement", "action: resume", "agent: implementer", f"agent_id: {IMPL}",
+                    returned(f"focus_requests[0]: {cause}"),
+                ])
+                task = state(d)["tasks"]["1"]
+                self.assertEqual((task["phase"], task["returned"]), ("implement", 1))
 
     def test_fix_round_end_to_end(self):
         d = self.make()

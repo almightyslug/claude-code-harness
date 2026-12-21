@@ -8,6 +8,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 
 from _protect import GRANT_DIR, STATE_DIR, hits, is_pattern, pattern_hits
@@ -21,6 +22,9 @@ HOME = os.path.realpath(os.path.expanduser("~"))
 MAX_AGE_SECONDS = 24 * 3600
 STAGE_SESSION_VAR = "HARNESS_STAGE_SESSION"
 PROMPT_STALE_SECONDS = 120
+OWNER_FOLDERS = {".git", ".githooks", ".husky", ".github", ".claude"}
+TOOLS_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "tools")
+_CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 GUARD_TEXT = (
     "this edits a guard of the harness ({path}). "
@@ -31,6 +35,10 @@ REPEAT_TEXT = (
     "the approval prompt for {path} was shown less than 2 minutes ago. "
     "If the prompt is still open, wait for the owner's answer; "
     "if the owner declined it, retry after 2 minutes."
+)
+INPUT_DENIAL = (
+    "The edit is refused: the guard could not read the tool input ({cause}). Try the edit once more. "
+    "When it is refused again, hand back blocked with this text."
 )
 SEPARATE_TEXT = "Guard files of the harness (~/.claude/hooks/, settings files) ask separately."
 
@@ -80,16 +88,26 @@ def focus_file(root: str, session_id: str) -> str:
 def load_focus(root: str, session_id: str) -> dict | None:
     """Return the focus contract of the session, or None when it has none.
 
-    Raises ValueError when the file exists and cannot be read as JSON.
+    Raises ValueError when the file exists and holds no focus contract that can be read.
     """
     path = focus_file(root, session_id)
     if not os.path.exists(path):
         return None
     try:
         with open(path) as fh:
-            return json.load(fh)
+            focus = json.load(fh)
     except Exception as exc:
         raise ValueError(str(exc)) from exc
+    if not isinstance(focus, dict):
+        raise ValueError("the file is not a JSON object")
+    files, widened = focus.get("files", []), focus.get("widened", [])
+    if not isinstance(files, list) or not all(isinstance(entry, str) for entry in files):
+        raise ValueError("files is not a list of strings")
+    if not isinstance(widened, list) or not all(
+        isinstance(entry, dict) and isinstance(entry.get("path"), str) for entry in widened
+    ):
+        raise ValueError("widened is not a list of objects with a string path")
+    return focus
 
 
 def entry_matches(rel: str, entry: str) -> bool:
@@ -99,13 +117,78 @@ def entry_matches(rel: str, entry: str) -> bool:
     return rel == entry
 
 
+def request_rel(root: str, path: str) -> str:
+    """Return the repo-relative path of the file that path names; root is a resolved repository root.
+
+    Raises ValueError with the cause when path names no file inside the repository. The file may be missing.
+    """
+    if not path.strip():
+        raise ValueError("the path is empty")
+    if _CONTROL_CHARACTER.search(path):
+        raise ValueError("the path holds a control character")
+    real = os.path.realpath(os.path.join(root, path))
+    if real != root and not real.startswith(root + os.sep):
+        raise ValueError("the path is outside the repository")
+    if path.endswith(os.sep) or os.path.isdir(real):
+        raise ValueError("the path is a folder: name the files")
+    return os.path.relpath(real, root)
+
+
+def owner_path(root: str, path: str) -> bool:
+    """Tell whether path, resolved inside the resolved repository root, is a protected file that only the owner opens."""
+    real = os.path.realpath(os.path.join(root, path))
+    # macOS matches file names by Unicode case folding, which lower() does not cover: ".hu\u017fky" opens ".husky".
+    rel = os.path.relpath(real, root).casefold()
+    if rel.split(os.sep)[0] in OWNER_FOLDERS or os.path.basename(rel) == "claude.md" or rel == ".mcp.json":
+        return True
+    if is_protected(real, root, root):
+        return True
+    if any(hits(real.casefold(), guard.casefold()) for guard in guard_roots(root)):
+        return True
+    return os.path.isfile(os.path.join(root, "claude", "tools", "guard_paths.py")) and _is_harness_guard(rel)
+
+
+def focus_denial(root: str, focus: dict, target: str, focus_path: str) -> str:
+    """Return the denial text for a write to the real path target that the focus contract at focus_path refuses."""
+    rel = os.path.relpath(target, root)
+    if os.environ.get(STAGE_SESSION_VAR):
+        who = (
+            "This is a protected file: the owner decides, and the stage resumes you with the answer."
+            if owner_path(root, target) else "The stage decides and resumes you."
+        )
+        return (
+            f"{rel} is not in the file list of this task. When the task needs this file, hand back needs_decision "
+            f"with one focus_requests item: path {rel}, and why the task needs it as reason. {who} "
+            "When the task does not need it, write one line in PARKED.md and go on."
+        )
+    listed = ", ".join(focus.get("files", [])) or "(none)"
+    return (
+        f"{rel} is outside the focus contract. Focus files: {listed}. "
+        f"Symptom: {focus.get('symptom', '')}. "
+        "Write the finding as one line in PARKED.md and continue inside the focus. "
+        f"Only the user can widen the focus: ask, and after an explicit yes add the path to {focus_path}."
+    )
+
+
+def unreadable_focus(focus_path: str, cause: str) -> str:
+    """Return the denial text for a write while the focus contract at focus_path cannot be read."""
+    if os.environ.get(STAGE_SESSION_VAR):
+        return (
+            f"The edit is refused: the file list of this task cannot be read ({cause}). "
+            "Hand back blocked with this text."
+        )
+    return f"{focus_path} is unreadable ({cause}). Fix or delete it before editing."
+
+
 def focus_allows(root: str, focus: dict, target: str, bash: bool = False) -> bool:
     """Tell whether the focus contract permits a write to target.
 
     With bash=True a path under a build or cache directory is also permitted.
     """
     rel = os.path.relpath(target, root)
-    for pattern in list(focus.get("files") or []) + ALWAYS_ALLOWED:
+    if rel in [entry["path"] for entry in focus.get("widened", [])]:
+        return True
+    for pattern in focus.get("files", []) + ALWAYS_ALLOWED:
         if entry_matches(rel, pattern) or fnmatch.fnmatch(rel, pattern):
             return True
     return bash and any(part in SAFE_BUILD_DIRS for part in rel.split(os.sep))
@@ -251,6 +334,15 @@ def display_path(real: str, root: str) -> str:
     if real.startswith(HOME + os.sep):
         return "~/" + os.path.relpath(real, HOME)
     return real
+
+
+def _is_harness_guard(rel: str) -> bool:
+    sys.path.insert(0, TOOLS_DIR)
+    try:
+        from guard_paths import is_guard
+    except ImportError:
+        return True
+    return is_guard(rel)
 
 
 def _inside(path: str, folder: str) -> bool:

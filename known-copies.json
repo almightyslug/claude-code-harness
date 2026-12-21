@@ -601,17 +601,6 @@
       "reason": ""
     },
     {
-      "id": "c3e71a58",
-      "kind": "same-name",
-      "files": [
-        "tests/test_agent_guard.py",
-        "tests/test_task_accept.py"
-      ],
-      "name": "make",
-      "status": "found",
-      "reason": ""
-    },
-    {
       "id": "59499fd0",
       "kind": "same-name",
       "files": [
@@ -1766,38 +1755,6 @@
         "tests/test_stage_step.py"
       ],
       "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "866a0efe",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_task_accept.py",
-        "tests/test_task_answer_checks.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "f28ba52d",
-      "kind": "same-name",
-      "files": [
-        "tests/test_task_accept.py",
-        "tests/test_task_answer_checks.py"
-      ],
-      "name": "make",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "607f065a",
-      "kind": "same-name",
-      "files": [
-        "tests/test_task_accept.py",
-        "tests/test_task_next.py"
-      ],
-      "name": "make",
       "status": "found",
       "reason": ""
     }

@@ -30,13 +30,13 @@ def check_failed_reason(hook: str, error: str) -> str:
     )
 
 
-def run_home_hook(name: str, payload: dict | str, home: Path) -> subprocess.CompletedProcess:
+def run_home_hook(name: str, payload: dict | str, home: Path, env: dict | None = None) -> subprocess.CompletedProcess:
     """Run the hook that sits in the hooks folder of the temp home, so a broken helper there is loaded."""
-    env = {**os.environ, **GIT_ENV, "HOME": str(home)}
+    full_env = {**os.environ, **GIT_ENV, "HOME": str(home), **(env or {})}
     stdin = payload if isinstance(payload, str) else json.dumps(payload)
     return subprocess.run(
         [sys.executable, str(home / ".claude" / "hooks" / name)],
-        input=stdin, capture_output=True, text=True, env=env, timeout=60,
+        input=stdin, capture_output=True, text=True, env=full_env, timeout=60,
     )
 
 

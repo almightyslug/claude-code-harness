@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
+import unittest
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -164,6 +167,17 @@ def driver_repo(tmp: Path) -> DriverRepo:
         "CLAUDE_CODE_SESSION_ID": SID,
     })
     return DriverRepo(repo, home, env, folder, workspace, subagents)
+
+
+def driver_repo_for(case: unittest.TestCase, plan_text: str | None = None) -> DriverRepo:
+    """Return a driver repository that the test case removes at its end, with plan_text as the plan when given."""
+    tmp = Path(tempfile.mkdtemp())
+    case.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+    d = driver_repo(tmp)
+    case.addCleanup(shutil.rmtree, d.home, ignore_errors=True)
+    if plan_text is not None:
+        (d.repo / PLAN_REL).write_text(plan_text)
+    return d
 
 
 def run_driver(d: DriverRepo, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:

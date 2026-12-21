@@ -127,6 +127,18 @@ class ReportRouteTest(unittest.TestCase):
         self.assertIn("- Why: why I1\n", text)
         self.assertNotIn("M1", text)
 
+    def test_finding_on_a_file_that_a_later_task_deletes_goes_into_the_fix_round(self) -> None:
+        self.plan.write_text("\n".join([
+            "# Plan", "", "### Task 2: Two", "", "**Files:**", "- Modify: `src/L1.py`", "",
+            "### Task 3: Three", "", "**Files:**", "- Delete: `src/L1.py`", "",
+        ]) + "\n")
+        decisions = [{"question": "Delete the tests of L1?", "options": ["yes", "no"], "where": "src/L1.py:3"}]
+        res = self.task_route(self.report([finding("L1")], decisions_needed=decisions))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("## L1. Title L1\n", self.fix_file("task-2-fix-round-1.md").read_text())
+        self.assertIn("logged: 0", res.stdout)
+        self.assertIn("Decisions:\n- Delete the tests of L1? (src/L1.py:3): yes | no", res.stdout)
+
     def test_addressed_findings_not_in_fix_round(self) -> None:
         res = self.task_route(self.report([finding("I1", state="addressed")]))
         self.assertIn("fix-round: none", res.stdout)

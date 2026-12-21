@@ -91,7 +91,8 @@ open findings as `open after cap`.
 heading. Turn the `Decisions:` lines of one output into one choice-form
 message to the owner, and send the answers back in one message.
 
-- An implementer with `needs_decision`: ask at once, then resume the
+- An implementer with `needs_decision`: the driver prints `action: ask`. Ask at
+  once, each `decisions:` line and each `focus-request:` line, then resume the
   implementer with the answers. The task cannot go on without them.
 - Reviewer decisions: ask before the next fix round, and add the answers to
   the message of that round. With verdict `approve`, or at the cap, write the

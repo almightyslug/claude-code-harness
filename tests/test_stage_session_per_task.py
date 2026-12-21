@@ -42,6 +42,8 @@ class SessionPerTaskTest(ResumeCase):
                 self.assertEqual(second["argv"][second["argv"].index("--session-id") + 1], new)
                 self.assertIn(FIRST_PROMPT, second["argv"][-1])
                 self.assertIn("When the action is end-session, end your turn at once", second["argv"][-1])
+                self.assertIn('Settle the cases of "Decisions the stage settles" in execution.md without an owner '
+                              "question", second["argv"][-1])
                 self.assertEqual((second["stage_session"], self.state("execution")["calls"]), (new, 2))
                 self.assertFalse(self.driver()["session_end"])
                 self.assertEqual(self.grant(new).exists(), grant)

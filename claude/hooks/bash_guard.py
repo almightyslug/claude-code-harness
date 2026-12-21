@@ -50,8 +50,8 @@ try:
     from _destructive import _SHELLS, Verdict, _shell_args, classify  # noqa: E402
     from _paths import (  # noqa: E402
         FOLDER_TEXT, GUARD_TEXT, HOME, REPEAT_TEXT, SEPARATE_TEXT, STAGE_SESSION_VAR, STATE_DIR, approve_guards,
-        cleanup, focus_allows, focus_file, guard_asks, guard_hits, has_grant, is_protected, load_focus,
-        main_repo_root, marker_path, marker_root, release_prompt, ungranted_guards,
+        cleanup, focus_allows, focus_denial, focus_file, guard_asks, guard_hits, has_grant, is_protected, load_focus,
+        main_repo_root, marker_path, marker_root, release_prompt, ungranted_guards, unreadable_focus,
     )
     from _shell import TMP_MARKER, ParseError, Segment, command_word, expand, parse, substitutions  # noqa: E402
     _PARSER_READY = True
@@ -749,19 +749,12 @@ def _focus_denial(targets: list[str], root: str, session_id: str | None) -> dict
     try:
         focus = load_focus(root, session_id)
     except ValueError as exc:
-        return _decision("deny", f"{focus_path} is unreadable ({exc}). Fix or delete it before editing.")
+        return _decision("deny", unreadable_focus(focus_path, str(exc)))
     if focus is None:
         return None
     for target in inside:
         if not focus_allows(root, focus, target, bash=True):
-            listed = ", ".join(focus.get("files") or []) or "(none)"
-            return _decision("deny", (
-                f"{os.path.relpath(target, root)} is outside the focus contract. Focus files: {listed}. "
-                f"Symptom: {focus.get('symptom', '')}. "
-                "Write the finding as one line in PARKED.md and continue inside the focus. "
-                "Only the user can widen the focus: ask, and after an explicit yes add the path "
-                f"to {focus_path}."
-            ))
+            return _decision("deny", focus_denial(root, focus, target, focus_path))
     return None
 
 

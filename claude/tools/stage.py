@@ -40,6 +40,7 @@ from spec_steps import (  # noqa: E402
     read_record,
     spec_next,
 )
+from report import STAGE_DECIDED  # noqa: E402
 from task_accept import task_accept  # noqa: E402
 from guard_paths import is_guard  # noqa: E402
 from task_driver import (  # noqa: E402
@@ -477,10 +478,12 @@ PROMPT_SCOPE = {
         "When the action is end-session, end your turn at once: stage.py continues in a new session. "
         "After a dispatch or a resume of an agent, wait for its hand-back before you end your turn: "
         "the end of your turn ends this session and stops every agent that still runs. "
+        "Settle the cases of \"Decisions the stage settles\" in execution.md without an owner question. "
         "Stop before end of cycle step 1. "
     ),
     "final-review": (
-        "for each logged finding that is not Minor and whose Status is not \"accepted by the owner\", "
+        "for each logged finding that is not Minor and whose Status is not \"accepted by the owner\" or "
+        "\"{stage_decided}\", "
         "ask the owner through the questions file. "
         "Ask at most 4 questions per questions file and use several rounds when more findings "
         "need a decision. Ask one question per such finding, with the options "
@@ -488,6 +491,8 @@ PROMPT_SCOPE = {
         "with their re-review. Write the end-of-cycle message to {message}, in the owner's language, and name it "
         "in artifacts. In the message, list each entry with the Status \"accepted by the owner\" "
         "with the result \"{accepted_result}\". "
+        "Also list each entry with the Status \"{stage_decided}\" as a decision that the stage made, with its title "
+        "and its What is wrong line; it gets no question. "
     ),
 }
 
@@ -597,6 +602,7 @@ def build_prompt(cycle: Cycle, stage: str, grant_config: bool) -> str:
         "questions_example": json.dumps(questions_example),
         "needs": PLAN_NEEDS if stage == "plan" else "",
         "accepted_result": ACCEPTED_RESULT,
+        "stage_decided": STAGE_DECIDED,
     }
     scope = PROMPT_SCOPE[stage]
     if stage == "final-review":

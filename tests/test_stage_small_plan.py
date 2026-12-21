@@ -79,6 +79,8 @@ class SmallPlanTest(unittest.TestCase):
         self.assertNotIn("Run end of cycle steps 1 to 3", text)
         self.assertIn(ACCEPTED, text)
         self.assertIn("Ask one question per such finding, with the options", text)
+        self.assertIn('whose Status is not "accepted by the owner" or "decided by the stage"', text)
+        self.assertIn('list each entry with the Status "decided by the stage" as a decision that the stage made', text)
         self.assertNotIn("per finding that is not Minor, with the options", text)
 
     def test_small_plan_table(self):
