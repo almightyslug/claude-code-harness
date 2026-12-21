@@ -31,6 +31,7 @@ from _settled import (  # noqa: E402
 from _state import load_json, replace_json, state_lock  # noqa: E402
 from report import fix_block, stopped_classes, workspace_script  # noqa: E402
 from spec_steps import Refusal, Usage, run_tool  # noqa: E402
+from threat_model import NO_MODEL  # noqa: E402
 
 PHASES = ("implement", "review", "fix", "re-review", "decision", "blocked", "ruling", "checks", "complete")
 DRIVER_FILE = "driver.json"
@@ -371,9 +372,23 @@ def start_task(ctx: Context, state: dict, plan_text: str, number: int, models: d
     return task
 
 
+def write_threat_model(ctx: Context) -> Path:
+    """Write the threat model of the checkout into the workspace; when the script fails, the file tells why."""
+    out = ctx.workspace / "threat-model.md"
+    proc = run_tool([sys.executable, str(TOOLS / "threat_model.py"), "--out", str(out)], ctx.cwd)
+    if proc.returncode != 0:
+        out.write_text(f"{NO_MODEL}threat_model.py failed: {last_line(proc.stderr)}\n", encoding="utf-8")
+    return out
+
+
 def review_package(ctx: Context, task: dict, number: int, base: str, extra: list[tuple[str, Path]]) -> Path | None:
-    """Write the review package of the round with the extra sections; return None for an empty commit range."""
+    """Write the review package of the round with the extra sections; return None for an empty commit range.
+
+    The package ends with the path of the threat model. A commit after package_head makes the package stale.
+    """
     rnd = task["round"]
+    task["package_head"] = git_head(ctx)
+    model = write_threat_model(ctx)
     out = workspace_file(ctx, number, f"package-{rnd}.diff")
     script = Path(workspace_script()).parent / "review-package"
     proc = run_tool(["bash", str(script), str(ctx.plan), base, "HEAD", str(out)], ctx.cwd)
@@ -384,6 +399,7 @@ def review_package(ctx: Context, task: dict, number: int, base: str, extra: list
     with open(out, "a", encoding="utf-8") as handle:
         for title, path in extra:
             handle.write(f"\n## {title}\n\n{read_optional(path)}\n")
+        handle.write(f"\n## Threat model\n\n{model}\n")
     task["files"]["package"] = str(out)
     return out
 

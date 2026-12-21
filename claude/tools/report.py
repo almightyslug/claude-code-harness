@@ -3,12 +3,14 @@
 
 Usage:
   report.py check <report.json> --agent <id> --agent-type <type> --base <sha> [--plan <plan> --task <N> [--red] [--widened <path>]...] [--fix-round <file>]
-  report.py route <report.json> --agent <id> --agent-type <type> --plan <plan> [--task <N>] [--round <R>]
+  report.py route <report.json> --agent <id> --agent-type <type> --plan <plan> --head <commit> [--task <N>] [--round <R>]
   report.py rule <fix-round file> --class <label> --option close|accept|drop --ruling <text> --cost <text> --plan <plan> [--task <N>] [--owner-answer <label>]
 
 check prints one "defect:" or "warning:" line per finding, then the decisions the report asks for.
 route writes reviewer findings to the findings log and to a fix-round file.
 route checks the assessment of each security finding against the code and the profile, and decides its place.
+route --head names the commit that the review package ends with; an agent of the type plan-reviewer has none.
+route keeps each report that it refuses, and demands each finding of a refused report of the agent.
 route --task also writes each question of the report to the findings log and prints their number.
 rule records the orchestrator's ruling on a class stop in the fix-round file and the findings log.
 drop needs --owner-answer, the option label that the owner chose.
@@ -18,7 +20,7 @@ check --widened adds a path to the task file list.
 check --red runs each Run: command before an Expected: FAIL line of the task at the base, with the test files of
 HEAD, and prints a "red:" line when it fails or a defect when it passes or cannot run.
 Exit 0: no defect. Exit 1: at least one defect. Exit 2: usage error, or for route a file or a package
-that cannot be read or written.
+that cannot be read or written. Exit 3, for route: HEAD is not the commit of --head, and nothing is written.
 """
 from __future__ import annotations
 
@@ -51,6 +53,7 @@ from threat_model import Model, NoModel, load_model  # noqa: E402
 
 COMPLETED = ("done", "done_with_concerns")
 RED_TIMEOUT = 600
+STALE_EXIT = 3
 TASK_HEADING = re.compile(r"^#+[ \t]+Task[ \t]+([0-9]+)")
 RUN_LINE = re.compile(r"^Run:\s*`([^`]+)`")
 TEST_LINE = re.compile(r"^-\s+Test:\s*(.*)$")
@@ -539,6 +542,26 @@ def route_findings(report: dict, facts: Facts | None, labels: dict[str, list[str
     return Routed(rows, fixes, stopped)
 
 
+def lost_defects(refused: list[dict], findings: list[dict], model: Model | None) -> list[str]:
+    """Return a line for each class of a refused finding that the report lost.
+
+    A finding with the result permitted may leave the report when the profile lacks facts of its component.
+    """
+    def goes_to_notes(item: dict) -> bool:
+        return is_permitted(item) and (model is None or bool(model.missing(str(item["assessment"].get("component")))))
+
+    lost = _reports.lost_findings([item for item in refused if not goes_to_notes(item)], findings)
+    names = [f"a finding of the class {item['class']}" if _reports.is_label(item.get("class")) else "a finding"
+             for item in lost]
+    return [f"{name} of a refused report is missing: keep its id, or list its place in a finding of the same class"
+            for name in dict.fromkeys(names)]
+
+
+def is_permitted(refused: dict) -> bool:
+    assessment = refused.get("assessment")
+    return isinstance(assessment, dict) and assessment.get("result") == "permitted"
+
+
 def cmd_route(args: argparse.Namespace) -> int:
     try:
         return route_report(args)
@@ -549,6 +572,10 @@ def cmd_route(args: argparse.Namespace) -> int:
 
 def route_report(args: argparse.Namespace) -> int:
     """Check the report, write its findings to the log and to the fix-round file, and return the exit code."""
+    head = resolve("HEAD")
+    if args.head is not None and resolve(args.head) != head:
+        print(f"stale: the review package ends at {args.head}, HEAD is {head}")
+        return STALE_EXIT
     with open(args.report, encoding="utf-8") as handle:
         message = handle.read()
     report, defects = _reports.parse_report(message)
@@ -565,14 +592,18 @@ def route_report(args: argparse.Namespace) -> int:
         defects = missing_previous_ids(previous_ids, class_blocks, report)
         root = git("rev-parse", "--show-toplevel").stdout.strip()
         facts = None
-        if any(_reports.needs_assessment(item, report["scope"]) for item in report["findings"]):
+        refused = _reports.refused_findings(args.agent)
+        if (any(_reports.needs_assessment(item, report["scope"]) for item in report["findings"])
+                or any(map(is_permitted, refused))):
             try:
                 facts = load_facts(root)
             except RuntimeError as error:
                 print(f"report.py: {error}", file=sys.stderr)
                 return 2
             defects += code_defects(report["findings"], Path(root), facts.model, approved_texts(Path(args.plan)))
+        defects += lost_defects(refused, report["findings"], facts.model if facts else None)
     if defects:
+        _reports.keep_refused(args.agent, "route", message)
         print("\n".join(f"defect: {d}" for d in defects))
         return 1
 
@@ -710,6 +741,7 @@ def build_parser() -> argparse.ArgumentParser:
     route.add_argument("--agent", required=True)
     route.add_argument("--agent-type", required=True)
     route.add_argument("--plan", required=True)
+    route.add_argument("--head")
     route.add_argument("--task")
     route.add_argument("--round", type=int, choices=(0, 1, 2))
     route.set_defaults(run=cmd_route)
@@ -740,6 +772,9 @@ def main(argv: list[str]) -> int:
         return 2
     if args.command == "route" and args.task is not None and args.round is None:
         print("report.py: --task needs --round", file=sys.stderr)
+        return 2
+    if args.command == "route" and args.head is None and args.agent_type != "plan-reviewer":
+        print(f"report.py: --agent-type {args.agent_type} needs --head <commit>", file=sys.stderr)
         return 2
     if args.command == "rule":
         if args.option == "drop" and args.owner_answer is None:

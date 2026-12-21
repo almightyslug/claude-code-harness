@@ -12,13 +12,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
 import yaml
 
 from tests.helpers import GIT_ENV, TOOLS, git, git_repo, write
-from tests.test_report_route import finding
+from tests.test_report_route import finding, head_commit
 
 sys.path.insert(0, str(TOOLS))
 import profile_check  # noqa: E402
@@ -91,7 +92,9 @@ def no_input(profile: dict) -> None:
     del profile["components"]["publisher"]["input_by"]
 
 
-class ReportSecurityTest(unittest.TestCase):
+class SecurityCase(unittest.TestCase):
+    """A repository with the sample profile and the calls of report.py in it."""
+
     def setUp(self) -> None:
         self.start(FACTS)
 
@@ -139,7 +142,8 @@ class ReportSecurityTest(unittest.TestCase):
             code = report_tool.main([*args, "--plan", str(self.plan)])
         return code, out.getvalue(), err.getvalue()
 
-    def route_args(self, findings: list[dict], rnd: int, task: int) -> list[str]:
+    def route_args(self, findings: list[dict], rnd: int, task: int, agent_id: str | None = None) -> list[str]:
+        """Return the arguments that route a report with the findings, by default as the report of a new agent."""
         blocks = any(item["in_task"] and item["severity"] != "minor" and item["state"] != "addressed"
                      for item in findings)
         scope, agent = ("re-review", "re-reviewer") if rnd else ("task", "task-reviewer")
@@ -147,7 +151,8 @@ class ReportSecurityTest(unittest.TestCase):
         path.write_text(json.dumps({
             "role": "reviewer", "scope": scope, "verdict": "changes_requested" if blocks else "approve",
             "findings": findings, "decisions_needed": [], "notes": ""}))
-        return ["route", str(path), "--agent", "a1", "--agent-type", agent, "--task", str(task), "--round", str(rnd)]
+        return ["route", str(path), "--agent", agent_id or uuid.uuid4().hex, "--agent-type", agent, "--head", head_commit(self.repo),
+                "--task", str(task), "--round", str(rnd)]
 
     def try_route(self, *findings: dict, rnd: int = 0, task: int = 1) -> tuple[int, str, str]:
         return self.run_tool(*self.route_args(list(findings), rnd, task))
@@ -186,6 +191,8 @@ class ReportSecurityTest(unittest.TestCase):
         self.assertEqual(len(found), 1, found)
         return found[0].splitlines()
 
+
+class ReportSecurityTest(SecurityCase):
     def test_same_defect_in_three_components(self):
         rows = [("S1", "minor", "runner", "test-request", "medium"),
                 ("S2", "critical", "publisher", "release-request", "critical"),

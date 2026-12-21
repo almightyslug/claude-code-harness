@@ -210,6 +210,33 @@ class TaskNextTest(DriverTest):
                     self.assertIsNone(data["running"])
                     self.assertEqual(data["issued"]["lines"], lines(cp))
 
+    def test_package_names_the_threat_model(self):
+        rows = [
+            ("absent", None, None, "This project has no project-profile.yaml. "),
+            ("broken", "zones: [\n", None, "There is no threat model: project-profile.yaml: cannot read: "),
+            ("missing package", None, "raise ImportError\n",
+             "There is no threat model: threat_model.py failed: profile check needs the Python package jsonschema; "),
+        ]
+        for phase, rnd in (("review", 0), ("re-review", 1)):
+            for name, profile, library, start in rows:
+                with self.subTest(phase=phase, profile=name):
+                    d = self.make()
+                    self.next_ok(d)
+                    base = state(d)["tasks"]["1"]["base"]
+                    self.commit(d, "a.txt")
+                    if profile:
+                        (d.repo / "project-profile.yaml").write_text(profile)
+                    if library:
+                        (d.home / "jsonschema.py").write_text(library)
+                        d.env["PYTHONPATH"] = str(d.home)
+                    self.set_task(d, 1, phase=phase, round=rnd, fix_base=base)
+                    self.assertEqual(lines(self.next_ok(d))[1], "action: dispatch")
+                    model = d.workspace / "threat-model.md"
+                    self.assertTrue(model.read_text().startswith(start), model.read_text())
+                    package = (d.workspace / f"task-1-package-{rnd}.diff").read_text()
+                    self.assertTrue(package.endswith(f"\n## Threat model\n\n{model}\n"), package)
+                    self.assertEqual(state(d)["tasks"]["1"]["package_head"], git(d, "rev-parse", "HEAD"))
+
     def test_decision_with_a_lost_report_refuses(self):
         rows = [
             ("deleted", None, "missing"),

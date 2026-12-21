@@ -1,6 +1,7 @@
-"""Shared report schemas, validator and injection scan for the report hooks and tools."""
+"""Shared report schemas, validator, injection scan and record of refused reports for the report hooks and tools."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -230,6 +231,7 @@ DECISION_KEYS = ("question", "topic", "options", "where")
 FOCUS_REQUEST_KEYS = ("path", "reason")
 FIX_KEYS = ("finding", "class", "level", "residual")
 
+AGENT_ID = re.compile(r"[A-Za-z0-9_-]+")
 FILE_LINE = re.compile(r":\d+(?:-\d+)?\s*$")
 TASK_REF = re.compile(r"\bTask\s+\d+\b", re.I)
 # The digit keeps the place of a file named "run", such as bin/run:3.
@@ -309,6 +311,72 @@ def proof_places(text):
             except ValueError:  # int() refuses a number of more than 4300 digits
                 continue
     return places
+
+
+def keep_refused(agent_id, writer, message):
+    """Add a refused report to the record of its agent and writer; an agent id that is no plain name keeps nothing."""
+    if not AGENT_ID.fullmatch(agent_id):
+        return
+    with contextlib.suppress(OSError):
+        gate_dir().mkdir(parents=True, exist_ok=True)
+        with open(gate_dir() / f"{agent_id}.{writer}.refused.jsonl", "a", encoding="utf-8") as record:
+            record.write(json.dumps(message) + "\n")
+
+
+def refused_findings(agent_id):
+    """Return the findings of each kept report of the agent."""
+    if not AGENT_ID.fullmatch(agent_id):
+        return []
+    records = sorted(gate_dir().glob(f"{agent_id}.*.refused.jsonl"))
+    return [finding for record in records for line in record.read_text(encoding="utf-8").splitlines()
+            for finding in _kept_findings(line)]
+
+
+def _kept_findings(line):
+    try:
+        message = json.loads(line)
+        text = message[message.find("{"):message.rfind("}") + 1]
+        report = {} if _too_deep(text) else json.loads(text)
+    except ValueError:
+        return []
+    findings = report.get("findings")
+    return [item for item in findings if isinstance(item, dict)] if isinstance(findings, list) else []
+
+
+def lost_findings(refused, findings):
+    """Return each refused finding that the findings of a valid report hold neither by id nor by place in its class.
+
+    A refused finding with no usable id is also held by its title. With no title and no place in a class either, it
+    names nothing that a report can hold.
+    """
+    return [item for item in refused if not _is_held(item, findings)]
+
+
+def _is_held(refused, findings):
+    finding_id, title = refused.get("id"), _one_line(refused.get("title"))
+    places = _places([refused.get("where")]) if is_label(refused.get("class")) else set()
+    listed = {place for item in findings if item["class"] == refused.get("class")
+              for place in _places([item["where"], *item.get("outside", [])])}
+    if places and places <= listed:
+        return True
+    if isinstance(finding_id, str) and finding_id:
+        return any(item["id"] == finding_id for item in findings)
+    return not (title or places) or any(_one_line(item["title"]) == title for item in findings)
+
+
+def is_label(value):
+    """Return True when the value has the form of a class label."""
+    return isinstance(value, str) and bool(CLASS_LABEL.fullmatch(value))
+
+
+def _one_line(text):
+    return " ".join(text.split()) if isinstance(text, str) else ""
+
+
+def _places(texts):
+    """Return each file:line of the texts, and each part between semicolons that has none, such as a plan task."""
+    parts = [part for text in texts if isinstance(text, str) for part in text.split(";") if part.strip()]
+    return {place for part in parts for place in proof_places(part) or [_one_line(part)]}
 
 
 def _blocking(finding):

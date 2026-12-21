@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.driver_helpers import PLAN_REL, PLAN_STEM, DriverRepo, driver_repo_for, reviewer_report
+from tests.driver_helpers import PLAN_REL, PLAN_STEM, DriverRepo, driver_repo_for, git, reviewer_report
 from tests.helpers import TOOLS
 
 sys.path.insert(0, str(TOOLS))
@@ -132,7 +132,8 @@ class FindingsLogTest(unittest.TestCase):
         self.assertEqual(log, d.repo / "docs" / "superpowers" / "findings" / f"{PLAN_STEM}.md")
         stopped = "# Findings log: x\n\n" + log_entry(1, ITEM, "Task 1", "class stop")
         commands = [
-            ("route", str(report), "--agent", "a1", "--agent-type", "task-reviewer", "--round", "0"),
+            ("route", str(report), "--agent", "a1", "--agent-type", "task-reviewer", "--round", "0",
+             "--head", git(d, "rev-parse", "HEAD")),
             ("rule", str(fix_round), "--class", "class-a", "--option", "accept", "--ruling", "keep", "--cost", "low"),
         ]
         for command in commands:
