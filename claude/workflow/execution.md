@@ -264,6 +264,16 @@ level. The Status is one of these:
   The line `- Fix round:` has the number of the round; it is absent when the
   owner chose the fix and `report.py fixed` wrote the Status.
 
+The latest review of a security finding decides its open entry. An entry is open
+when it has the Status `security question`, `open after cap` or `technical debt`
+and neither an `- Owner answer:` line nor a `- Ruling:` line. `report.py route`
+finds it by the title and the place of the finding and replaces its judgement
+under the same number: it becomes a question, `open after cap`, `technical debt`,
+`fixed` or closed. A medium or low finding that a fix round closed gets
+`closed: gone`. During a fix round the entry stays as it is until the re-review.
+A question that the final review asks stays with it when the review of a later
+task finds the same defect outside its task.
+
 `report.py route` writes these entries. Each entry is self-contained: what is
 wrong, where (`file:line`), what it risks, the estimated cost of the fix, and
 its source (task number or final review). Rulings the skill asks the

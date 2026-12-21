@@ -143,22 +143,27 @@ class SecurityCase(unittest.TestCase):
             code = report_tool.main([*args, "--plan", str(self.plan)])
         return code, out.getvalue(), err.getvalue()
 
-    def route_args(self, findings: list[dict], rnd: int, task: int, agent_id: str | None = None) -> list[str]:
-        """Return the arguments that route a report with the findings, by default as the report of a new agent."""
+    def route_args(self, findings: list[dict], rnd: int, task: int | None, agent_id: str | None = None) -> list[str]:
+        """Return the arguments that route a report with the findings, by default as the report of a new agent.
+
+        A report with no task is one of the final review.
+        """
         blocks = any(item["in_task"] and item["severity"] != "minor" and item["state"] != "addressed"
                      for item in findings)
-        scope, agent = ("re-review", "re-reviewer") if rnd else ("task", "task-reviewer")
+        first = ("task", "task-reviewer") if task else ("branch", "branch-reviewer")
+        scope, agent = ("re-review", "re-reviewer") if rnd else first
         path = self.work / f"report-{task}.json"
         path.write_text(json.dumps({
             "role": "reviewer", "scope": scope, "verdict": "changes_requested" if blocks else "approve",
             "findings": findings, "decisions_needed": [], "notes": ""}))
         return ["route", str(path), "--agent", agent_id or uuid.uuid4().hex, "--agent-type", agent, "--head", head_commit(self.repo),
-                "--task", str(task), "--round", str(rnd), *(["--fix-base", self.fix_base] if rnd else [])]
+                *(["--task", str(task)] if task else []), "--round", str(rnd),
+                *(["--fix-base", self.fix_base] if rnd else [])]
 
-    def try_route(self, *findings: dict, rnd: int = 0, task: int = 1) -> tuple[int, str, str]:
+    def try_route(self, *findings: dict, rnd: int = 0, task: int | None = 1) -> tuple[int, str, str]:
         return self.run_tool(*self.route_args(list(findings), rnd, task))
 
-    def route(self, *findings: dict, rnd: int = 0, task: int = 1) -> str:
+    def route(self, *findings: dict, rnd: int = 0, task: int | None = 1) -> str:
         code, out, err = self.try_route(*findings, rnd=rnd, task=task)
         self.assertEqual((code, err), (0, ""), out)
         return out
@@ -516,10 +521,11 @@ class ReportSecurityTest(SecurityCase):
             ("first", judged(), 1),
             ("same report", judged(), 1),
             ("other words", judged(words), 1),
-            ("another level", judged({"ease": "rare", "controls": [CONTROL]}, severity="minor"), 2),
+            ("another level", judged({"ease": "rare", "controls": [CONTROL]}, severity="minor"), 1),
             ("the same level by another control", judged({"ease": "rare", "controls": [{"what": "x", "proof": "src/a.py:1"}]},
-                                                         severity="minor"), 2),
-            ("another result", closed("gone", component="publisher"), 3),
+                                                         severity="minor"), 1),
+            ("another result", closed("gone", component="publisher"), 1),
+            ("a path after a closed entry", judged(), 2),
         ]
         for name, item, count in rows:
             with self.subTest(name):

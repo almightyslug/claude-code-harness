@@ -16,6 +16,8 @@ route --head names the commit that the review package ends with; an agent of the
 route --fix-base names the commit before the fix round; a re-reviewer needs it. An addressed security path of the
 level critical or high gets an entry with the Status fixed, what changed and the changed lines without tests.
 route keeps each report that it refuses, and demands each finding of a refused report of the agent.
+A security finding that a later review judges again keeps its entry: route replaces the judgement of the entry with the
+same title and place that waits for an answer of the owner or is technical debt.
 route --task also writes each question of the report to the findings log and prints their number.
 rule records the orchestrator's ruling on a class stop in the fix-round file and the findings log.
 drop needs --owner-answer, the option label that the owner chose.
@@ -61,9 +63,9 @@ from _assessment import (  # noqa: E402
 )
 from _debt_list import NotIgnored, debt_path, find_recorded, keep_out_of_git, record  # noqa: E402
 from _findings_log import (  # noqa: E402
-    CLASS_STOP, FIXED, LIMIT_ACCEPTED, OPEN_AFTER_CAP, OWNER_QUESTION, SECURITY_QUESTION, TECH_DEBT, assessed_entries,
-    entry_assessment, entry_values, is_stop_of, log_entry, log_lock, log_path, one_line, read_log, split_entries,
-    stopped_assessments, title_and_place, with_entries, write_log,
+    CLASS_STOP, CLOSED, FIXED, LIMIT_ACCEPTED, OPEN_AFTER_CAP, OWNER_QUESTION, SECURITY_QUESTION, TECH_DEBT,
+    assessed_entries, entry_assessment, entry_value, entry_values, is_stop_of, log_entry, log_lock, log_path, one_line,
+    open_entry, read_log, replace_entry, split_entries, stopped_assessments, title_and_place, with_entries, write_log,
 )
 from _paths import entry_matches, marker_root  # noqa: E402
 from profile_check import HARNESS_SCHEMA, SCHEMA_NAME, check_profile, load_schema, parse_profile  # noqa: E402
@@ -81,6 +83,8 @@ NOT_RUN = "defect: the red check did not run: "
 HOME_CLAUDE = "~/.claude/"
 NO_BASE = "{} is no commit before HEAD; give the commit before the fix"
 NEEDS_ANSWER = (SECURITY_QUESTION, OPEN_AFTER_CAP)
+FINAL_REVIEW = "final review"
+MAIN_SESSION = "main session"
 ANSWER_STATUS = {"record": TECH_DEBT, "accept": LIMIT_ACCEPTED}
 RUN_AGAIN = "correct this, then run the command again"
 
@@ -426,7 +430,7 @@ def route_target(report: dict, task: str | None, rnd: int | None) -> tuple[str, 
         return f"task-{task}-fix-round-{(rnd or 0) + 1}.md", f"Task {task}"
     if report["scope"] == "plan":
         return "plan-fix-round.md", "plan review"
-    return "final-fix-round.md", "final review"
+    return "final-fix-round.md", FINAL_REVIEW
 
 
 def previous_fix_text(workspace: str, task: str | None, rnd: int | None, report: dict) -> str:
@@ -470,25 +474,31 @@ def missing_previous_ids(wanted: list[str], stops: dict[str, list[tuple[str, str
 
 def fixed_findings(findings: list[dict], source: str, fix_text: str,
                    log_text: str) -> tuple[list[tuple[dict, dict]], list[str]]:
-    """Return each fixed dangerous finding of a re-review with its assessment, and a defect for each unclear one."""
+    """Return each fixed security finding of a re-review with its assessment, and a defect for each unclear one."""
     found, defects = [], []
     for index, item in enumerate(findings, 1):
         if item["kind"] != "security" or item["state"] != "addressed":
             continue
         known = known_assessment(item, source, fix_text, log_text)
-        if known and is_dangerous_path(known):
+        if known:
             found.append((item, known))
-        elif known is None and stopped_assessments(log_text, item["class"], source):
+        elif stopped_assessments(log_text, item["class"], source):
             defects.append(f"finding {index} of class {item['class']} needs the title and the place of the class stop")
     return found, defects
 
 
 class LogRow(NamedTuple):
+    """A finding for the log; with only_replaces it changes its open entry and never adds one."""
+
     item: dict
     status: str | None = None
     earlier: list[str] | None = None
     options: list[str] | None = None
     extra: dict[str, str] | None = None
+    only_replaces: bool = False
+
+    def entry(self, number: int, source: str) -> str:
+        return log_entry(number, self.item, source, self.status, self.earlier, self.options, self.extra)
 
 
 class Facts(NamedTuple):
@@ -515,27 +525,44 @@ def question_row(decision: dict) -> LogRow:
     return LogRow(item, OWNER_QUESTION, options=decision["options"])
 
 
-def log_new_rows(log: Path, source: str, rows: list[LogRow]) -> int:
-    """Append each row that is not in the log, and return the number of new entries.
+def write_rows(log: Path, source: str, rows: list[LogRow], shared: set[tuple[str, str]]) -> int:
+    """Write the rows into the log, and return the number of new entries.
 
-    A row is known by its title and place, and a row with an assessment also by its judgement.
+    A row with an assessment replaces the judgement of its open entry; a class stop leaves that entry to the next
+    review. Each other row is added when the log lacks it: a row is known by its title and place, and a row with an
+    assessment also by its judgement. shared has each title and place that several findings of the report have.
     """
     with log_lock(log):
-        text, highest, seen = read_log(str(log))
-        judged = assessed_entries(text)
+        before, highest, seen = read_log(str(log))
+        text, judged = before, assessed_entries(before)
         entries: list[str] = []
         for row in rows:
-            entry = log_entry(highest + len(entries) + 1, row.item, source, *row[1:])
+            entry = row.entry(highest + len(entries) + 1, source)
             judgement = assessed_entries(entry)
             key = title_and_place(row.item)
-            if judgement <= judged if judgement else key in seen:
+            old = open_entry(text, entry, key in shared) if judgement and row.status != CLASS_STOP else None
+            if old:
+                if not leaves_the_merge(old.group(), entry, source):
+                    text = replace_entry(text, old, row.entry(int(old.group(1)), source))
+                continue
+            if row.only_replaces or (judgement <= judged if judgement else key in seen):
                 continue
             seen.add(key)
             judged |= judgement
             entries.append(entry)
-        if entries:
-            write_log(log, with_entries(log, text, entries))
+        changed = with_entries(log, text, entries) if entries else text
+        if changed != before:
+            write_log(log, changed)
     return len(entries)
+
+
+def leaves_the_merge(old: str, new: str, source: str) -> bool:
+    """Tell whether the review of one task would take a question away from the final review, for which the merge waits.
+
+    A defect outside the task under review can come from an earlier task of the branch.
+    """
+    asked = [entry_value(entry, "Asked by") for entry in (old, new)]
+    return source != FINAL_REVIEW and asked == [FINAL_REVIEW, MAIN_SESSION]
 
 
 def load_facts(root: str) -> Facts:
@@ -559,7 +586,7 @@ def assessed_row(item: dict, found: str, decided: Place, facts: Facts) -> LogRow
     missing = facts.no_model or ", ".join(facts.model.missing(component))
     if decided.reasons:
         extra["Reason"] = "; ".join(decided.reasons)
-        extra["Asked by"] = "final review" if item["in_task"] else "main session"
+        extra["Asked by"] = FINAL_REVIEW if item["in_task"] else MAIN_SESSION
     if missing:
         extra["Missing facts"] = missing
     if recorded:
@@ -573,6 +600,13 @@ def fixed_row(item: dict, known: dict, lines: int, rnd: int) -> LogRow:
     return LogRow(item, FIXED, extra={
         "Assessment": assessment_line({**item, "assessment": known}, known["level"]), "Changed": item["changed"],
         "Lines": str(lines), "Fix round": str(rnd)})
+
+
+def gone_row(item: dict, known: dict) -> LogRow:
+    """Return the log row of a medium or low finding that a fix round closed."""
+    return LogRow(item, f"{CLOSED}: gone", only_replaces=True, extra={
+        "Assessment": assessment_line({**item, "assessment": {**known, "result": "gone"}}, ""),
+        "Changed": item["changed"]})
 
 
 def route_findings(report: dict, facts: Facts | None, labels: dict[str, list[str]], rnd: int) -> Routed:
@@ -701,10 +735,12 @@ def route_report(args: argparse.Namespace) -> int:
     rows, fixes, stopped = route_findings(report, facts, labels, rnd)
     if fixed:
         lines = fix_lines(fix_base, head)
-        rows += [fixed_row(item, known, lines, rnd) for item, known in fixed]
+        rows += [fixed_row(item, known, lines, rnd) if is_dangerous_path(known) else gone_row(item, known)
+                 for item, known in fixed]
     if args.task:
         rows += [question_row(decision) for decision in report["decisions_needed"]]
-    logged = log_new_rows(log, source, rows)
+    places = Counter(map(title_and_place, report["findings"]))
+    logged = write_rows(log, source, rows, {key for key, count in places.items() if count > 1})
     fix_path = None
     if fixes or stopped:
         os.makedirs(workspace, exist_ok=True)
@@ -744,7 +780,7 @@ def rule_source(args: argparse.Namespace) -> str | None:
     if args.task:
         return f"Task {args.task}"
     return {"plan-fix-round.md": "plan review",
-            "final-fix-round.md": "final review"}.get(os.path.basename(args.fix_round))
+            "final-fix-round.md": FINAL_REVIEW}.get(os.path.basename(args.fix_round))
 
 
 def holds_dangerous_path(text: str, label: str, source: str) -> bool:

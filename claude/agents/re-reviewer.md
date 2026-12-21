@@ -15,7 +15,7 @@ The dispatch prompt names the task brief, the findings under verification, the i
 
 - Report every finding under verification with the same `id`, and set `state` to `addressed` or `not_addressed`. "Attempted" is not addressed: the specific defect must no longer exist.
 - An `addressed` finding of the kind `security` keeps `title`, `where`, `what` and `why` of the fix-round file, has no `assessment`, and says in `changed` what the fix changed, in words that need no knowledge of the code.
-- A `not_addressed` finding of the kind `security` needs no new finding of the class `profile-gap`: the first review reported the gap.
+- A `not_addressed` finding of the kind `security` keeps `title` and `where` of the fix-round file. It needs no new finding of the class `profile-gap`: the first review reported the gap.
 - Inspect the fix diff for problems that the fix introduced. Report each as a new finding with `state` `open`.
 - Check the items of "Settled items", and report a `beyond-plan` finding as a new finding with `state` `open`.
 - Do not re-review code that the fix did not touch. An issue entirely outside the fix diff goes in as a finding with `in_task` false.

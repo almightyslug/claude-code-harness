@@ -24,6 +24,7 @@ LIMIT_ACCEPTED = f"{CLOSED}: {STOP_ACCEPTED}"
 FIXED = "fixed"
 CLASS_STOP = "class stop"
 OPEN_AFTER_CAP = "open after cap"
+OPEN_STATUSES = (SECURITY_QUESTION, OPEN_AFTER_CAP, TECH_DEBT)
 ENTRY_HEADING = re.compile(r"^## F(\d+)\. (.*)$")
 # Each key that the entry of a finding, and of a settled item, can have; put_entry keeps a line with another key
 # as a line by hand.
@@ -116,6 +117,28 @@ def assessed_entries(text: str) -> set[tuple[str, str, str, str, str, str]]:
             found.add((values["Title"], values.get("Where", ""), component, result, level,
                        status if status in (CLASS_STOP, FIXED) else ""))
     return found
+
+
+def open_entry(text: str, row: str, shared: bool) -> re.Match[str] | None:
+    """Return the open entry of the log whose judgement the entry row replaces.
+
+    Both have an assessment and the same title and place. Of several such entries the one with the component, and then
+    the class, of row counts. shared tells that the report has several findings of this title and place: then only an
+    entry with both counts.
+    """
+    values, wanted = entry_values(row), entry_assessment(row)
+    found = [(block, entry_assessment(block.group())) for block in ENTRY.finditer(text)
+             if _is_open_judgement(entry_values(block.group()))
+             and all(entry_value(block.group(), key) == values[key] for key in ("Title", "Where"))]
+    for fields in [("component", "class")] if shared else [("component", "class"), ("component",), ()]:
+        same = [block for block, known in found if known and all(known.get(key) == wanted[key] for key in fields)]
+        if len(same) == 1:
+            return same[0]
+    return None
+
+
+def _is_open_judgement(values: dict[str, str]) -> bool:
+    return values.get("Status") in OPEN_STATUSES and "Owner answer" not in values and "Ruling" not in values
 
 
 def title_and_place(item: dict) -> tuple[str, str]:
@@ -263,6 +286,12 @@ def split_entry(block: str) -> tuple[str, str]:
     return written, by_hand
 
 
+def replace_entry(text: str, block: re.Match[str], entry: str) -> str:
+    """Return the text of the log with the entry in the place of the block; a line by hand stays directly below it."""
+    written, by_hand = split_entry(block.group())
+    return text if entry == written else text[:block.start()] + entry + by_hand + text[block.end():]
+
+
 def put_entry(path: Path, match: Callable[[str], bool], render: Callable[[int], str]) -> None:
     """Replace the entry that match accepts and keep its number, or append an entry with the next number.
 
@@ -271,10 +300,9 @@ def put_entry(path: Path, match: Callable[[str], bool], render: Callable[[int], 
     with log_lock(path):
         text, highest, _ = read_log(str(path))
         for block in ENTRY.finditer(text):
-            written, by_hand = split_entry(block.group())
-            if match(written):
-                entry = render(int(block.group(1)))
-                if entry != written:
-                    write_log(path, text[:block.start()] + entry + by_hand + text[block.end():])
+            if match(split_entry(block.group())[0]):
+                changed = replace_entry(text, block, render(int(block.group(1))))
+                if changed != text:
+                    write_log(path, changed)
                 return
         write_log(path, with_entries(path, text, [render(highest + 1)]))
