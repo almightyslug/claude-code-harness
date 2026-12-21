@@ -146,7 +146,7 @@ class TaskNextTest(DriverTest):
                 f"and the review package {package(d, 1, 1)}.",
             ]),
             ("decision", 1, {}, lambda d, base: [
-                "action: ask", "decisions: - Keep X? (a.txt:1): yes | no",
+                "action: ask", "decisions: - Keep X? [other] (a.txt:1): yes | no",
                 f"command: {CMD} answer --plan {PLAN_REL} --resume",
             ]),
             ("blocked", 1, {"cause": "implementer status blocked", "return_phase": "implement"}, lambda d, base: [
@@ -174,7 +174,7 @@ class TaskNextTest(DriverTest):
                 base = state(d)["tasks"][str(n)]["base"]
                 self.commit(d, "a.txt" if n == 1 else "b.txt")
                 (d.workspace / f"task-{n}-check-{fields.get('round', 0)}.txt").write_text(
-                    "warning: w\nDecisions:\n- Keep X? (a.txt:1): yes | no\n"
+                    "warning: w\nDecisions:\n- Keep X? [other] (a.txt:1): yes | no\n"
                 )
                 for r in (1, 2):
                     Path(fix_file(d, r)).write_text("# Class stop\n\n## C1. Class c\n")
@@ -203,10 +203,10 @@ class TaskNextTest(DriverTest):
         d = self.make()
         self.next_ok(d)
         files = self.save_report(d, 1, focus_requests=[{"path": "src/x.py", "reason": "it holds\nthe caller"}])
-        (d.workspace / "task-1-check-0.txt").write_text("Decisions:\n- Keep X? (a.txt:1): yes | no\n")
+        (d.workspace / "task-1-check-0.txt").write_text("Decisions:\n- Keep X? [other] (a.txt:1): yes | no\n")
         self.set_task(d, 1, phase="decision", files=files)
         self.assertEqual(lines(self.next_ok(d)), [
-            "task 1 of 3: decision", "action: ask", "decisions: - Keep X? (a.txt:1): yes | no",
+            "task 1 of 3: decision", "action: ask", "decisions: - Keep X? [other] (a.txt:1): yes | no",
             "focus-request: src/x.py - it holds the caller", f"command: {CMD} answer --plan {PLAN_REL} --resume",
         ])
 

@@ -40,7 +40,7 @@ from spec_steps import (  # noqa: E402
     read_record,
     spec_next,
 )
-from report import STAGE_DECIDED  # noqa: E402
+from _findings_log import STAGE_DECIDED  # noqa: E402
 from task_accept import task_accept  # noqa: E402
 from guard_paths import is_guard  # noqa: E402
 from task_driver import (  # noqa: E402

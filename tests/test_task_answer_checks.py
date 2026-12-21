@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -18,6 +19,7 @@ from tests.helpers import HOOKS, TOOLS
 sys.path.insert(0, str(HOOKS))
 sys.path.insert(0, str(TOOLS))
 import task_driver  # noqa: E402
+from _findings_log import log_lock, log_path  # noqa: E402
 
 CMD = "python3 ~/.claude/tools/stage.py task"
 IMPL = "agent-impl"
@@ -157,6 +159,22 @@ class AnswerChecksTest(unittest.TestCase):
         findings = (d.repo / "docs" / "superpowers" / "findings" / f"{PLAN_STEM}.md").read_text()
         self.assertIn("## F1. Task blocked on a deferred operation\n\n- Where: deferred operation #7\n", findings)
         self.assertIn("- Class: deferred operation\n- Status: open after cap\n", findings)
+
+    def test_answer_waits_for_the_lock_of_the_log(self):
+        d = self.make()
+        self.at_phase(d, "blocked", return_phase="implement", cause="implementer status blocked")
+        log = log_path(d.repo, PLAN_REL)
+        with log_lock(log):
+            process = subprocess.Popen(
+                [sys.executable, str(TOOLS / "stage.py"), "task", "answer", "--plan", PLAN_REL, "--cap", "7"],
+                cwd=d.repo, env=d.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.addCleanup(process.kill)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                process.wait(timeout=2)
+            log.write_text("# Findings log: x\n\n## F1. Written in the lock\n")
+        out, err = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 0, out + err)
+        self.assertIn("## F1. Written in the lock\n\n## F2. Task blocked on a deferred operation\n", self.findings(d))
 
     def test_answer_cap_outside_blocked(self):
         for phase in ("decision", "review", "checks"):

@@ -87,16 +87,19 @@ open findings as `open after cap`.
 
 ### 5. Decisions
 
-`check` and `route` print the decisions of a report under a `Decisions:`
-heading. Turn the `Decisions:` lines of one output into one choice-form
-message to the owner, and send the answers back in one message.
+`check`, and `route` without `--task`, print the decisions of a report under a
+`Decisions:` heading. Turn the `Decisions:` lines of one output into one
+choice-form message to the owner, and send the answers back in one message.
 
 - An implementer with `needs_decision`: the driver prints `action: ask`. Ask at
   once, each `decisions:` line and each `focus-request:` line, then resume the
   implementer with the answers. The task cannot go on without them.
-- Reviewer decisions: ask before the next fix round, and add the answers to
-  the message of that round. With verdict `approve`, or at the cap, write the
-  answers to the findings log as decisions for the end of the cycle.
+- A question of a task reviewer or a re-reviewer of a task waits in the findings
+  log for the end of the cycle, and the work goes on. When the implementer
+  cannot fix a finding without the answer, it hands the question back, and the
+  driver prints the action. The plan review and the final review print their
+  questions under `Decisions:`; the stage asks the owner before the next fix
+  round.
 
 ### 6. Stall watch
 

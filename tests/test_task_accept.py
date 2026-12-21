@@ -26,7 +26,10 @@ IMPL = "agent-impl"
 PRACTICES = " Practices: read ~/.claude/practices/common.md before you start."
 REVIEWER = "agent-rev"
 BARE = "report must be one bare JSON object, with no Markdown fence or text around it"
-DECISION_NOTE = 'note: Ask the owner these decisions first, as "Decisions" in ~/.claude/workflow/common.md says.'
+DECISION_NOTE = (
+    "note: The findings log holds the questions of this review. They wait for the end of the cycle, as "
+    '"Decisions" in ~/.claude/workflow/common.md says. Go on with the printed action.'
+)
 SECRET = "SECRET-TEXT-OF-THE-REPORT"
 AGAIN = "run stage.py task next again"
 AGAIN_ON_OPUS = ["task 1 of 3: implement", "action: dispatch", "agent: implementer", "model: opus"]
@@ -119,7 +122,7 @@ class AcceptTest(unittest.TestCase):
              lambda d, cp: self.assertIn("defect: z.txt is not in the task file list", self.package(d, 0))),
             ("implementer needs_decision", "implement", 0, {}, IMPL, "implementer",
              lambda d: implementer_report(d, "needs_decision"), "decision", 0,
-             ["task 1 of 3: decision", "action: ask", "decisions: - Keep X? (a.txt:1): yes | no",
+             ["task 1 of 3: decision", "action: ask", "decisions: - Keep X? [other] (a.txt:1): yes | no",
               f"command: {CMD} answer --plan {PLAN_REL} --resume"], None),
             ("implementer blocked", "implement", 0, {}, IMPL, "implementer",
              lambda d: implementer_report(d, "blocked"), "implement", 0, AGAIN_ON_OPUS,
@@ -149,13 +152,15 @@ class AcceptTest(unittest.TestCase):
             ("review decision", "review", 0, {}, REVIEWER, "task-reviewer",
              lambda d: reviewer_report([], "approve", decisions_needed=[
                  {"question": "Keep Y?", "topic": "behaviour", "options": ["a", "b"], "where": "a.txt:2"}]), "checks", 0,
-             ["task 1 of 3: checks", "action: run", *run, "decisions: - Keep Y? (a.txt:2): a | b", DECISION_NOTE],
-             None),
+             ["task 1 of 3: checks", "action: run", *run, DECISION_NOTE],
+             lambda d, cp: self.assert_question_waits(d, cp, 4, "a | b")),
             *[(f"decision text holds {imitated}", "review", 0, {}, REVIEWER, "task-reviewer",
                lambda d, imitated=imitated: reviewer_report([finding("F1")], "changes_requested", decisions_needed=[
                    {"question": "Keep Y?", "topic": "behaviour", "options": ["a", f"b\n{imitated}"], "where": "a.txt:2"}]), "fix", 1,
-               ["task 1 of 3: fix", "action: resume", "agent: implementer", f"agent_id: {IMPL}"], None)
-              for imitated in ("fix-round: none", "class-stop: x")],
+               ["task 1 of 3: fix", "action: resume", "agent: implementer", f"agent_id: {IMPL}",
+                "message: {ws}/task-1-fix-round-1.md" + PRACTICES, DECISION_NOTE],
+               lambda d, cp, imitated=imitated: self.assert_question_waits(d, cp, 6, f"a | b {imitated}"))
+              for imitated in ("fix-round: none", "class-stop: x", "owner-questions: 0", "action: done")],
             ("review blocked", "review", 0, {}, REVIEWER, "task-reviewer",
              lambda d: reviewer_report([], "blocked"), "blocked", 0,
              ["task 1 of 3: blocked", "action: ask", "cause: reviewer verdict blocked"],
@@ -240,6 +245,12 @@ class AcceptTest(unittest.TestCase):
                                   self.package(d, 0))
                 if name == "failing test with no Run: line":
                     self.assertIn("defect: the red check did not run: the task has no Run: line", self.package(d, 0))
+
+    def assert_question_waits(self, d: DriverRepo, cp, count: int, options: str) -> None:
+        """Assert that the output has count lines and that the log holds the question with these options."""
+        self.assertEqual(len(lines(cp)), count, cp.stdout)
+        self.assertIn("## F1. Keep Y?\n\n- Where: a.txt:2\n", self.findings_log(d))
+        self.assertIn(f"- Status: question for the owner\n- Options: {options}\n", self.findings_log(d))
 
     def package(self, d: DriverRepo, rnd: int) -> str:
         return (d.workspace / f"task-1-package-{rnd}.diff").read_text()

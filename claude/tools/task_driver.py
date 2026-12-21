@@ -21,11 +21,12 @@ sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS.parent / "hooks"))
 import _models  # noqa: E402
 import _reports  # noqa: E402
+from _findings_log import log_entry, log_path, one_line, put_entry  # noqa: E402
 from _languages import LANGUAGES, language_of  # noqa: E402
 from _paths import STAGE_SESSION_VAR, main_repo_root  # noqa: E402
 from _plan_files import task_files  # noqa: E402
 from _state import load_json, replace_json, state_lock  # noqa: E402
-from report import fix_block, log_entry, read_log, stopped_classes, workspace_script  # noqa: E402
+from report import fix_block, stopped_classes, workspace_script  # noqa: E402
 from spec_steps import Refusal, Usage, run_tool  # noqa: E402
 
 PHASES = ("implement", "review", "fix", "re-review", "decision", "blocked", "ruling", "checks", "complete")
@@ -501,10 +502,6 @@ def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: 
         return next_action(ctx, state)
 
 
-def one_line(text: str) -> str:
-    return " ".join(text.split())
-
-
 def request_lines(task: dict) -> list[str]:
     """Return one line per focus request of the saved report of the task; raise Refusal when the report is lost."""
     path = Path(task["files"]["report"])
@@ -844,12 +841,8 @@ def run_checks(ctx: Context, task: dict, number: int, plan_text: str,
 def log_task_entry(ctx: Context, item: dict, number: int, status: str) -> None:
     """Append the item to the findings log of the plan as an entry of task number with the status."""
     top = run_script("git", ["git", "rev-parse", "--show-toplevel"], ctx.cwd).strip()
-    path = Path(top) / "docs" / "superpowers" / "findings" / f"{ctx.plan.stem}.md"
-    text, highest, _ = read_log(str(path))
-    head = text if text else f"# Findings log: {path.stem}\n"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    entry = log_entry(highest + 1, item, f"Task {number}", status)
-    path.write_text(head.rstrip("\n") + "\n\n" + entry, encoding="utf-8")
+    put_entry(log_path(top, ctx.plan), lambda entry: False,
+              lambda new: log_entry(new, item, f"Task {number}", status))
 
 
 def failed_cause(task: dict, where: str, cause: str) -> str:

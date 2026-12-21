@@ -20,6 +20,16 @@ def workflow_text() -> str:
 
 
 class DocsTest(unittest.TestCase):
+    def test_questions_of_a_task_review_wait_for_the_end_of_the_cycle(self):
+        decisions = joined(text("workflow/common.md").split("### 5. Decisions")[1].split("\n### ")[0])
+        self.assertIn(
+            "A question of a task reviewer or a re-reviewer of a task waits in the findings log for the end of the "
+            "cycle, and the work goes on. When the implementer cannot fix a finding without the answer, it hands the "
+            "question back, and the driver prints the action. The plan review and the final review print their "
+            "questions under `Decisions:`; the stage asks the owner before the next fix round.",
+            decisions,
+        )
+
     def test_plan_stage_names_depends_on_line(self):
         plan = joined(text("workflow/plan.md"))
         self.assertIn("`Depends on: none`", plan)

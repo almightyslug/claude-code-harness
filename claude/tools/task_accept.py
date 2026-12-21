@@ -26,7 +26,11 @@ OUTCOME_LOG = "node-outcomes.jsonl"
 DEFECT = "defect: "
 COMPLETED = ("done", "done_with_concerns")
 AGAIN = "run stage.py task next again"
-DECISION_NOTE = 'note: Ask the owner these decisions first, as "Decisions" in ~/.claude/workflow/common.md says.'
+OWNER_QUESTIONS = "owner-questions: "
+DECISION_NOTE = (
+    "note: The findings log holds the questions of this review. They wait for the end of the cycle, as "
+    '"Decisions" in ~/.claude/workflow/common.md says. Go on with the printed action.'
+)
 
 
 def parse_time(text: object) -> datetime | None:
@@ -203,16 +207,6 @@ def defect_lines(text: str) -> list[str]:
     return [line[len(DEFECT):] for line in text.splitlines() if line.startswith(DEFECT)]
 
 
-def route_lines(text: str) -> list[str]:
-    """Return the lines that route prints before its Decisions block; the block holds text of the report."""
-    found = []
-    for line in text.splitlines():
-        if line == "Decisions:":
-            break
-        found.append(line)
-    return found
-
-
 def accept_implementer(ctx: task_driver.Context, state: dict, task: dict, number: int, agent_id: str,
                        model: str | None, saved: Path, status: str) -> None:
     phase, rnd = task["phase"], task["round"]
@@ -247,14 +241,14 @@ def accept_implementer(ctx: task_driver.Context, state: dict, task: dict, number
 
 
 def accept_reviewer(ctx: task_driver.Context, task: dict, number: int, agent: str, agent_id: str, saved: Path,
-                    verdict: str) -> tuple[str | None, list[str]]:
-    """Route a reviewer report and set the phase; return the returned-report defect and the decision lines."""
+                    verdict: str) -> tuple[str | None, int]:
+    """Route a reviewer report and set the phase; return the returned-report defect and the number of questions."""
     rnd, phase = task["round"], task["phase"]
     proc = run_report(["route", str(saved), "--agent", agent_id, "--agent-type", agent, "--plan", str(ctx.plan),
                        "--task", str(number), "--round", str(rnd)], ctx.cwd)
     if proc.returncode == 1:
-        return "; ".join(defect_lines(proc.stdout)), []
-    out = route_lines(proc.stdout)
+        return "; ".join(defect_lines(proc.stdout)), 0
+    out = proc.stdout.splitlines()
     if any(line.startswith("class-stop: ") for line in out):
         task["phase"] = "ruling"
     elif verdict == "blocked":
@@ -263,7 +257,7 @@ def accept_reviewer(ctx: task_driver.Context, task: dict, number: int, agent: st
         task["phase"] = "checks"
     else:
         task.update(phase="fix", round=rnd + 1, fix_base=None)
-    return None, task_driver.decision_lines(proc.stdout)
+    return None, next(int(line[len(OWNER_QUESTIONS):]) for line in out if line.startswith(OWNER_QUESTIONS))
 
 
 def return_report(ctx: task_driver.Context, state: dict, task: dict, agent: str, agent_id: str,
@@ -315,7 +309,7 @@ def route_report(ctx: task_driver.Context, state: dict, task: dict, agent: str, 
     report, defects = form_check(message, agent)
     if defects:
         return return_report(ctx, state, task, agent, agent_id, model, "; ".join(defects)), RETURNED
-    decisions: list[str] = []
+    questions = 0
     if agent == "implementer":
         defects = request_defects(report, project_root(str(ctx.cwd)))
         if defects:
@@ -324,13 +318,13 @@ def route_report(ctx: task_driver.Context, state: dict, task: dict, agent: str, 
         accept_implementer(ctx, state, task, number, agent_id, model, saved, outcome)
     else:
         outcome = report["verdict"]
-        defect, decisions = accept_reviewer(ctx, task, number, agent, agent_id, saved, outcome)
+        defect, questions = accept_reviewer(ctx, task, number, agent, agent_id, saved, outcome)
         if defect is not None:
             return return_report(ctx, state, task, agent, agent_id, model, defect), RETURNED
     task.update(returned=0)
     found = task_driver.next_action(ctx, state)
-    if decisions:
-        found = found + decisions + [DECISION_NOTE]
+    if questions:
+        found = found + [DECISION_NOTE]
         if state["issued"]:
             state["issued"]["lines"] = found
     return found, outcome

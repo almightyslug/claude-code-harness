@@ -8,6 +8,7 @@ Usage:
 
 check prints one "defect:" or "warning:" line per finding, then the decisions the report asks for.
 route writes reviewer findings to the findings log and to a fix-round file.
+route --task also writes each question of the report to the findings log and prints their number.
 rule records the orchestrator's ruling on a class stop in the fix-round file and the findings log.
 drop needs --owner-answer, the option label that the owner chose.
 check --fix-round demands one fixes item per block of the fix-round file.
@@ -26,10 +27,16 @@ import signal
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
+from typing import NamedTuple
 
 TOOLS_DIR = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, TOOLS_DIR)
 sys.path.insert(0, os.path.join(TOOLS_DIR, "..", "hooks"))
 import _reports  # noqa: E402
+from _findings_log import (  # noqa: E402
+    OWNER_QUESTION, log_entry, log_lock, log_path, one_line, read_log, with_entries, write_log,
+)
 from _paths import entry_matches  # noqa: E402
 
 COMPLETED = ("done", "done_with_concerns")
@@ -41,7 +48,6 @@ BACKTICKED = re.compile(r"`([^`]+)`")
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[^/.]+$|\.(test|spec)\.[^/]+$")
 NOT_RUN = "defect: the red check did not run: "
 HOME_CLAUDE = "~/.claude/"
-STAGE_DECIDED = "decided by the stage"
 
 
 def git(*args: str) -> subprocess.CompletedProcess:
@@ -120,8 +126,9 @@ def decision_lines(report: dict) -> list[str]:
     items = report.get("decisions_needed", [])
     if not items:
         return []
-    return ["Decisions:"] + [f"- {item['question']} ({item['where']}): " + " | ".join(item["options"])
-                            for item in items]
+    return ["Decisions:"] + [
+        one_line(f"- {item['question']} [{item['topic']}] ({item['where']}): " + " | ".join(item["options"]))
+        for item in items]
 
 
 def check_against_git(report: dict, args: argparse.Namespace) -> tuple[list[str], list[str]]:
@@ -320,38 +327,6 @@ def workspace_dir(plan: str) -> str | None:
     return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else None
 
 
-ENTRY_HEADING = re.compile(r"^## F(\d+)\. (.*)$")
-
-
-def read_log(path: str) -> tuple[str, int, set[tuple[str, str]]]:
-    text = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
-    highest, seen, title = 0, set(), None
-    for line in text.splitlines():
-        match = ENTRY_HEADING.match(line)
-        if match:
-            highest, title = max(highest, int(match.group(1))), match.group(2)
-        elif title is not None and line.startswith("- Where: "):
-            seen.add((title, line[len("- Where: "):]))
-            title = None
-    return text, highest, seen
-
-
-def log_entry(number: int, item: dict, source: str, status: str | None = None,
-              earlier: list[str] | None = None) -> str:
-    lines = [f"## F{number}. {item['title']}", "",
-             f"- Where: {item['where']}",
-             f"- What is wrong: {item['what']}",
-             f"- Risk: {item['why']}",
-             f"- Cost: {item['fix_cost']}",
-             f"- Source: {source} ({item['severity']})",
-             f"- Class: {item['class']}"]
-    if status:
-        lines.append(f"- Status: {status}")
-    if earlier:
-        lines.append(f"- Earlier ids: {', '.join(earlier)}")
-    return "\n".join(lines) + "\n"
-
-
 def fix_block(item: dict) -> str:
     return (f"## {item['id']}. {item['title']}\n\n- Severity: {item['severity']}\n"
             f"- Class: {item['class']}\n"
@@ -418,6 +393,36 @@ def missing_previous_ids(wanted: list[str], class_blocks: list[str], report: dic
                for label in class_blocks if label not in classes])
 
 
+class LogRow(NamedTuple):
+    item: dict
+    status: str | None = None
+    earlier: list[str] | None = None
+    options: list[str] | None = None
+
+
+def question_row(decision: dict) -> LogRow:
+    item = {"title": decision["question"], "where": decision["where"], "what": decision["question"],
+            "why": "the review needs the answer of the owner",
+            "fix_cost": "one more fix and a review before the merge",
+            "severity": "important", "class": "owner-question"}
+    return LogRow(item, OWNER_QUESTION, options=decision["options"])
+
+
+def log_new_rows(log: Path, source: str, rows: list[LogRow]) -> int:
+    """Append each row whose title and place are not in the log, and return the number of new entries."""
+    with log_lock(log):
+        text, highest, seen = read_log(str(log))
+        entries: list[str] = []
+        for item, status, earlier, options in rows:
+            key = (one_line(item["title"]), one_line(item["where"]))
+            if key not in seen:
+                seen.add(key)
+                entries.append(log_entry(highest + len(entries) + 1, item, source, status, earlier, options))
+        if entries:
+            write_log(log, with_entries(log, text, entries))
+    return len(entries)
+
+
 def cmd_route(args: argparse.Namespace) -> int:
     with open(args.report, encoding="utf-8") as handle:
         message = handle.read()
@@ -440,36 +445,24 @@ def cmd_route(args: argparse.Namespace) -> int:
     fix_name, source = route_target(report, args.task, args.round)
     capped = args.round == 2
     root = git("rev-parse", "--show-toplevel").stdout.strip()
-    log_path = os.path.join(root, "docs", "superpowers", "findings",
-                            re.sub(r"\.md$", "", os.path.basename(args.plan)) + ".md")
-    text, highest, seen = read_log(log_path)
-    entries, fixes, stopped = [], [], []
-
-    def log(item: dict, status: str | None = None, earlier: list[str] | None = None) -> None:
-        key = (item["title"], item["where"])
-        if key not in seen:
-            seen.add(key)
-            entries.append(log_entry(highest + len(entries) + 1, item, source, status, earlier))
-
+    rows, fixes, stopped = [], [], []
     for item in report["findings"]:
         blocking = (item["in_task"] is True and item["severity"] in ("critical", "important")
                     and _reports.is_open(item))
         if item.get("outside"):
-            log({**item, "where": "; ".join(item["outside"]), "in_task": False})
+            rows.append(LogRow({**item, "where": "; ".join(item["outside"]), "in_task": False}))
         if blocking and capped:
-            log(item, "open after cap", labels.get(item["class"]))
+            rows.append(LogRow(item, "open after cap", labels.get(item["class"])))
         elif blocking and args.round == 1 and item["class"] in labels:
             stopped.append(item)
-            log(item, "class stop", labels[item["class"]])
+            rows.append(LogRow(item, "class stop", labels[item["class"]]))
         elif blocking:
             fixes.append(item)
         elif item["severity"] == "minor" or item["in_task"] is not True:
-            log(item)
-    if entries:
-        os.makedirs(os.path.dirname(log_path), exist_ok=True)
-        head = text if text else "# Findings log: " + os.path.basename(log_path)[:-3] + "\n"
-        with open(log_path, "w", encoding="utf-8") as handle:
-            handle.write(head.rstrip("\n") + "\n\n" + "\n".join(entries))
+            rows.append(LogRow(item))
+    if args.task:
+        rows += [question_row(decision) for decision in report["decisions_needed"]]
+    logged = log_new_rows(log_path(root, args.plan), source, rows)
     fix_path = None
     if fixes or stopped:
         os.makedirs(workspace, exist_ok=True)
@@ -481,11 +474,14 @@ def cmd_route(args: argparse.Namespace) -> int:
         if fix_name == "plan-fix-round.md":
             subprocess.run([sys.executable, os.path.join(TOOLS_DIR, "stage.py"), "step", "fix", "--plan", args.plan],
                            capture_output=True, check=False)
-    print(f"logged: {len(entries)}")
+    print(f"logged: {logged}")
     print(f"fix-round: {fix_path or 'none'}")
     if stopped:
         print(f"class-stop: {fix_path}")
-    print("\n".join(decision_lines(report)))
+    if args.task:
+        print(f"owner-questions: {len(report['decisions_needed'])}")
+    else:
+        print("\n".join(decision_lines(report)))
     return 0
 
 
@@ -538,27 +534,24 @@ def cmd_rule(args: argparse.Namespace) -> int:
         return 1
     summary = f"{args.option}: {args.ruling}"
     root = git("rev-parse", "--show-toplevel").stdout.strip()
-    log_path = os.path.join(root, "docs", "superpowers", "findings",
-                            re.sub(r"\.md$", "", os.path.basename(args.plan)) + ".md")
-    if not os.path.isfile(log_path):
-        print(f"report.py: findings log {log_path} does not exist", file=sys.stderr)
-        return 2
-    with open(log_path, encoding="utf-8") as handle:
-        log_text = handle.read()
-    owner_line = f"- Owner answer: {args.owner_answer}\n" if args.owner_answer is not None else ""
-    lines = f"- Ruling: {summary}\n{owner_line}- Cost if wrong: {args.cost}\n"
-    new_log = add_ruling_to_log(log_text, args.cls, source, lines)
-    if new_log is None:
-        print(f"report.py: no class-stop entry of class {args.cls} and source {source} in {log_path}",
-              file=sys.stderr)
-        return 2
+    log = log_path(root, args.plan)
+    owner_line = f"- Owner answer: {one_line(args.owner_answer)}\n" if args.owner_answer is not None else ""
+    lines = f"- Ruling: {one_line(summary)}\n{owner_line}- Cost if wrong: {one_line(args.cost)}\n"
+    with log_lock(log):
+        if not log.is_file():
+            print(f"report.py: findings log {log} does not exist", file=sys.stderr)
+            return 2
+        new_log = add_ruling_to_log(read_log(str(log))[0], args.cls, source, lines)
+        if new_log is None:
+            print(f"report.py: no class-stop entry of class {args.cls} and source {source} in {log}",
+                  file=sys.stderr)
+            return 2
+        write_log(log, new_log)
     section = f"# Ruling\n\nClass {args.cls}. {summary} Cost if wrong: {args.cost}\n"
     if args.option != "accept":
         section += (f"\n## {args.cls}. Class {args.cls}\n\n- Ruling: {summary}\n"
                     f"- Cost if wrong: {args.cost}\n- Findings:\n"
                     + "".join(f"  {line}\n" for line in classes[args.cls]))
-    with open(log_path, "w", encoding="utf-8") as handle:
-        handle.write(new_log)
     with open(args.fix_round, "a", encoding="utf-8") as handle:
         handle.write("\n" + section)
     print(f"Ruling: {summary} - cost if wrong: {args.cost}")
