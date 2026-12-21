@@ -136,7 +136,14 @@ class AssessmentTest(unittest.TestCase):
         ]
         for name, listed, component, label, files, expected in rows:
             with self.subTest(name):
-                self.assertEqual(find_recorded(listed, component, label, files), expected)
+                self.assertEqual(find_recorded(listed, component, label, files, "high"), expected)
+        unrated = text.replace('"level": "high", ', "")
+        self.assertNotEqual(unrated, text)
+        levels = [("critical", text, None), ("medium", text, found), ("", text, found),
+                  ("low", unrated, None), ("", unrated, found)]
+        for level_found, listed, expected in levels:
+            with self.subTest(level=level_found, rated=listed is text):
+                self.assertEqual(find_recorded(listed, "runner", "code-execution", {"src/a.py"}, level_found), expected)
 
 
 if __name__ == "__main__":

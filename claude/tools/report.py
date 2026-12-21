@@ -582,7 +582,7 @@ def assessed_row(item: dict, found: str, decided: Place, facts: Facts) -> LogRow
     if decided.kind == "closed":
         return LogRow(item, decided.status, extra=extra)
     files = {path for path, _, _ in _reports.proof_places(item["where"])}
-    recorded = find_recorded(facts.debt_list, component, item["class"], files)
+    recorded = find_recorded(facts.debt_list, component, item["class"], files, found)
     missing = facts.no_model or ", ".join(facts.model.missing(component))
     if decided.reasons:
         extra["Reason"] = "; ".join(decided.reasons)

@@ -26,10 +26,10 @@ CAP = "open after cap"
 WAITS = "- Waits for an answer of the owner since 2026-12-21."
 
 
-def logged(number: int, status: str, item: dict | None = None, answer: str = "") -> str:
+def logged(number: int, status: str, item: dict | None = None, answer: str = "", level: str = "medium") -> str:
     """Return the entry number of a log; its default finding has a class of its own."""
     item = item or security(f"S{number}")
-    extra = {"Assessment": assessment_line(item, "medium")} if "assessment" in item else {}
+    extra = {"Assessment": assessment_line(item, level)} if "assessment" in item else {}
     if answer:
         extra["Owner answer"] = answer
     return log_entry(number, item, "Task 1", status, extra=extra)
@@ -233,6 +233,34 @@ class RecordDebtTest(DebtCase):
         self.write_log(*entries, logged(4, DEBT_STATUS, security("S4", **same)))
         self.assertEqual(self.record(), 1)
         self.assertEqual(self.titles(), ["Title S1", "Title S2", "Title S4"])
+
+    def test_a_worse_finding_gets_its_own_entry(self):
+        listed = DEBT.replace('"critical"', '"medium"')
+        other = security("S1", title="Other", where="src/a.py:3")
+        same = logged(1, DEBT_STATUS)
+        rows = [
+            ("the same cycle", None, [same, logged(2, QUESTION, security("S1"), level="critical")], 1),
+            ("an earlier cycle", listed, [logged(1, QUESTION, other, level="critical")], 1),
+            ("a milder finding of the same cycle", None,
+             [logged(1, QUESTION, level="critical"), logged(2, DEBT_STATUS, security("S1"))], 0),
+            ("a milder finding of an earlier cycle", listed, [logged(1, DEBT_STATUS, other, level="low")], 0),
+            ("the same cycle, first with no assessment", None,
+             [logged(1, DEBT_STATUS, finding("Q1", title="Title S1", where="src/a.py:2")), logged(2, DEBT_STATUS, security("S1"))],
+             1),
+        ]
+        for name, before, entries, count in rows:
+            with self.subTest(name):
+                self.list.unlink(missing_ok=True)
+                if before:
+                    write(self.repo, LIST, before)
+                else:
+                    self.write_log(entries[0])
+                    self.assertEqual(self.record("--unanswered"), 1)
+                self.write_log(*entries)
+                self.assertEqual(self.record("--unanswered"), count)
+                text = self.list.read_bytes()
+                self.assertEqual(self.record("--unanswered"), 0)
+                self.assertEqual(self.list.read_bytes(), text)
 
     def test_linked_worktree(self):
         main = self.repo

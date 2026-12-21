@@ -62,7 +62,7 @@ DEBT = """# Local technical debt
 
 - Recorded: 2026-12-01, cycle 2026-12-01-x
 - Where: src/a.py:1
-- Assessment: {"class": "class-s1", "component": "publisher"}
+- Assessment: {"class": "class-s1", "component": "publisher", "level": "critical"}
 """
 
 
@@ -485,6 +485,18 @@ class ReportSecurityTest(SecurityCase):
                 self.route(item)
                 self.assertEqual([line for line in self.entry()
                                   if line.startswith(("- Recorded before:", "- Options:"))], lines)
+
+    def test_a_worse_finding_was_not_recorded_before(self):
+        recorded = "- Recorded before: 2026-12-01, cycle 2026-12-01-x"
+        write(self.repo, "docs/superpowers/tech-debt.md", DEBT.replace('"critical"', '"medium"'))
+        rows = [("worse", security(in_task=False), False),
+                ("the same level", security(severity="minor", fields={"damage": "medium"}), True)]
+        for name, item, is_recorded in rows:
+            with self.subTest(name):
+                self.log.unlink(missing_ok=True)
+                self.route(item)
+                self.assertEqual(recorded in self.entry(), is_recorded)
+                self.assertEqual(ALL_OPTIONS in self.entry(), not is_recorded)
 
     def test_the_local_list_is_in_the_main_checkout(self):
         write(self.repo, "docs/superpowers/tech-debt.md", DEBT)

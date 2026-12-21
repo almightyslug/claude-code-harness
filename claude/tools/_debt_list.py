@@ -14,7 +14,7 @@ from _findings_log import (  # noqa: E402
     OPEN_AFTER_CAP, SECURITY_QUESTION, TECH_DEBT, entry_assessment, entry_value, entry_values, log_lock, one_line,
     read_log, split_entries, with_entries, write_log,
 )
-from _reports import proof_places  # noqa: E402
+from _reports import DAMAGES, proof_places  # noqa: E402
 
 LIST = "docs/superpowers/tech-debt.md"
 LOCK = "docs/superpowers/state.lock"
@@ -37,13 +37,16 @@ def debt_path(main_root: Path) -> Path:
     return main_root / LIST
 
 
-def find_recorded(text: str, component: str, label: str, files: set[str]) -> tuple[str, str] | None:
-    """Return the date and the cycle of the first entry with the component, the class label and each of the files."""
+def find_recorded(text: str, component: str, label: str, files: set[str], level: str) -> tuple[str, str] | None:
+    """Return the date and the cycle of the first entry with the component, the class label and each of the files.
+
+    An entry of a lower level than the finding does not count.
+    """
     for entry in _listed_entries(text):
         assessment = entry_assessment(entry)
         recorded = RECORDED.fullmatch(entry_value(entry, "Recorded") or "")
         listed = {path for path, _, _ in proof_places(entry_value(entry, "Where") or "")}
-        if (recorded and files and files <= listed
+        if (recorded and files and files <= listed and _covers(entry, level)
                 and (assessment.get("component"), assessment.get("class")) == (component, label)):
             return recorded.group(1), recorded.group(2)
     return None
@@ -91,7 +94,7 @@ def record(log_text: str, cycle: str, date: str, path: Path, unanswered: bool) -
     with log_lock(path):
         text = read_log(str(path))[0]
         listed = _listed_entries(text)
-        same_cycle = {_title_and_place(entry) for entry in listed if _cycle(entry) == cycle}
+        same_cycle = [entry for entry in listed if _cycle(entry) == cycle]
         earlier = "".join(entry for entry in listed if _cycle(entry) != cycle)
         added = []
         for block in split_entries(log_text)[1:]:
@@ -100,8 +103,9 @@ def record(log_text: str, cycle: str, date: str, path: Path, unanswered: bool) -
             if not wanted or _is_recorded(earlier, block):
                 continue
             entry = debt_entry(values, date, cycle)
-            if _title_and_place(entry) not in same_cycle:
-                same_cycle.add(_title_and_place(entry))
+            if not any(_title_and_place(other) == _title_and_place(entry) and _covers(other, _level(entry))
+                       for other in same_cycle):
+                same_cycle.append(entry)
                 added.append(entry)
         if added:
             write_log(path, with_entries(path, text or INTRODUCTION, added))
@@ -125,10 +129,20 @@ def _title_and_place(entry: str) -> tuple[str, str | None]:
     return entry.partition("\n")[0], entry_value(entry, "Where")
 
 
+def _level(entry: str) -> str:
+    return str(entry_assessment(entry).get("level", ""))
+
+
+def _covers(entry: str, level: str) -> bool:
+    """Tell whether the level of the entry is the same or higher; an entry with no assessment has the lowest one."""
+    own, other = (DAMAGES.index(name) if name in DAMAGES else len(DAMAGES) for name in (_level(entry), level))
+    return own <= other
+
+
 def _is_recorded(earlier: str, block: str) -> bool:
     files = {path for path, _, _ in proof_places(entry_value(block, "Where") or "")}
     component = entry_assessment(block).get("component")
-    return find_recorded(earlier, component, entry_value(block, "Class"), files) is not None
+    return find_recorded(earlier, component, entry_value(block, "Class"), files, _level(block)) is not None
 
 
 def _waits_for_owner(entry: dict[str, str]) -> bool:
