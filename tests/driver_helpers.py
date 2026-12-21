@@ -255,7 +255,7 @@ def implementer_report(d: DriverRepo, status: str, **over: object) -> str:
     """Return a valid implementer report of the current task of d, with HEAD as the commit and a.txt as the file."""
     data = state(d)
     done = status in ("done", "done_with_concerns")
-    decisions = [{"question": "Keep X?", "options": ["yes", "no"], "where": "a.txt:1"}]
+    decisions = [{"question": "Keep X?", "topic": "other", "options": ["yes", "no"], "where": "a.txt:1"}]
     report = {
         "role": "implementer", "status": status, "base": data["tasks"][str(data["task"])]["base"],
         "commits": [git(d, "rev-parse", "HEAD")] if done else [], "files_changed": ["a.txt"] if done else [],

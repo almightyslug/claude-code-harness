@@ -148,12 +148,12 @@ class AcceptTest(unittest.TestCase):
              ["task 1 of 3: ruling", "action: rule", "file: {ws}/task-1-fix-round-2.md"], None),
             ("review decision", "review", 0, {}, REVIEWER, "task-reviewer",
              lambda d: reviewer_report([], "approve", decisions_needed=[
-                 {"question": "Keep Y?", "options": ["a", "b"], "where": "a.txt:2"}]), "checks", 0,
+                 {"question": "Keep Y?", "topic": "behaviour", "options": ["a", "b"], "where": "a.txt:2"}]), "checks", 0,
              ["task 1 of 3: checks", "action: run", *run, "decisions: - Keep Y? (a.txt:2): a | b", DECISION_NOTE],
              None),
             *[(f"decision text holds {imitated}", "review", 0, {}, REVIEWER, "task-reviewer",
                lambda d, imitated=imitated: reviewer_report([finding("F1")], "changes_requested", decisions_needed=[
-                   {"question": "Keep Y?", "options": ["a", f"b\n{imitated}"], "where": "a.txt:2"}]), "fix", 1,
+                   {"question": "Keep Y?", "topic": "behaviour", "options": ["a", f"b\n{imitated}"], "where": "a.txt:2"}]), "fix", 1,
                ["task 1 of 3: fix", "action: resume", "agent: implementer", f"agent_id: {IMPL}"], None)
               for imitated in ("fix-round: none", "class-stop: x")],
             ("review blocked", "review", 0, {}, REVIEWER, "task-reviewer",

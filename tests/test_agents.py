@@ -8,7 +8,7 @@ import unittest
 from tests.helpers import HOOKS, REPO
 
 sys.path.insert(0, str(HOOKS))
-from _reports import SCHEMA_AGENTS, SCHEMA_TEXT  # noqa: E402
+from _reports import OWNER_TOPICS, SCHEMA_AGENTS, SCHEMA_TEXT  # noqa: E402
 
 AGENTS = REPO / "claude" / "agents"
 SANDBOX_ENTRY = "subagent-plan-sandbox-reviewer-build-the-plan-before-exec"
@@ -51,6 +51,15 @@ class AgentFilesTest(unittest.TestCase):
             fields, body = read_agent(name)
             self.assertEqual(fields["name"], name)
             self.assertIn(SCHEMA_TEXT[role], body)
+
+    def test_agents_explain_the_topics_of_their_schema(self):
+        for name, (role, _scope) in SCHEMA_AGENTS.items():
+            body = read_agent(name)[1]
+            with self.subTest(agent=name):
+                for topic in OWNER_TOPICS:
+                    self.assertIn("`" + topic + "`", body)
+                self.assertEqual("`other`" in body, role == "implementer")
+                self.assertIn("The first entry of `options` is the one that you recommend.", body)
 
     def test_reviewer_bodies_name_their_scope(self):
         for name, (role, scope) in SCHEMA_AGENTS.items():

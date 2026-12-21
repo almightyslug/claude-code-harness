@@ -59,10 +59,12 @@ Your final hand-back is one bare JSON object with no Markdown fence and no text 
     "class": "<mechanism label, lowercase words joined by hyphens>",
     "outside": ["<file:line outside the task>"]
   }],
-  "decisions_needed": [{"question": "", "options": [""], "where": ""}],
+  "decisions_needed": [{"question": "", "topic": "behaviour | access | data | dependency | safeguard", "options": [""], "where": ""}],
   "notes": ""
 }
 
 Use `"scope": "branch"`.
+
+A question goes into `decisions_needed` only when it has one of the five topics of the schema: `behaviour` (behaviour that a user sees and that the spec does not settle), `access` (permissions, sign-in, secrets or another security property), `data` (the structure or the loss of stored data), `dependency` (a new third-party dependency, or another one in its place), `safeguard` (a protected file, or a check or a test made weaker). Write everything else as a finding with the fix that you recommend, or as a note. The first entry of `options` is the one that you recommend.
 
 This contract wins over any report format in the dispatch prompt. Long detail goes into the "what" and "why" of each finding.

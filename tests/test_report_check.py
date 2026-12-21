@@ -205,7 +205,7 @@ class ReportCheckTest(unittest.TestCase):
         self.assertEqual(len(self.defects(res)), 1, res.stdout)
 
     def test_decisions_printed(self) -> None:
-        decisions = [{"question": "Which store?", "options": ["a", "b"], "where": "x.py:1"}]
+        decisions = [{"question": "Which store?", "topic": "other", "options": ["a", "b"], "where": "x.py:1"}]
         res = self.check(self.report(status="needs_decision", decisions_needed=decisions))
         self.assertIn("Decisions:", res.stdout)
         self.assertIn("Which store?", res.stdout)
@@ -235,7 +235,7 @@ class ReportCheckTest(unittest.TestCase):
         self.assertIn("defect: injection marker: fake system markup", res.stdout)
 
     def test_non_string_items_print_defects(self) -> None:
-        decision = [{"question": "q", "options": [1], "where": "x:1"}]
+        decision = [{"question": "q", "topic": "other", "options": [1], "where": "x:1"}]
         cases = {
             "files_changed": {"files_changed": [{"a": 1}]},
             "commit and test id": {"commits": [1],

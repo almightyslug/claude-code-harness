@@ -132,7 +132,7 @@ class ReportRouteTest(unittest.TestCase):
             "# Plan", "", "### Task 2: Two", "", "**Files:**", "- Modify: `src/L1.py`", "",
             "### Task 3: Three", "", "**Files:**", "- Delete: `src/L1.py`", "",
         ]) + "\n")
-        decisions = [{"question": "Delete the tests of L1?", "options": ["yes", "no"], "where": "src/L1.py:3"}]
+        decisions = [{"question": "Delete the tests of L1?", "topic": "behaviour", "options": ["yes", "no"], "where": "src/L1.py:3"}]
         res = self.task_route(self.report([finding("L1")], decisions_needed=decisions))
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("## L1. Title L1\n", self.fix_file("task-2-fix-round-1.md").read_text())
@@ -274,7 +274,7 @@ class ReportRouteTest(unittest.TestCase):
 
     def test_decisions_printed(self) -> None:
         res = self.task_route(self.report(
-            [], decisions_needed=[{"question": "Q?", "options": ["a", "b"], "where": "f.py:1"}]))
+            [], decisions_needed=[{"question": "Q?", "topic": "behaviour", "options": ["a", "b"], "where": "f.py:1"}]))
         self.assertIn("Decisions:\n- Q? (f.py:1): a | b", res.stdout)
 
     def re_review(self, findings: list[dict], rnd: int = 1):

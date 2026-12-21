@@ -50,13 +50,26 @@ Your final hand-back is one bare JSON object with no Markdown fence and no text 
   "commits": ["<sha>"],
   "files_changed": ["<repo-relative path>"],
   "tests": [{"id": "<path>::<name>", "red": "<failing output line>", "green": "<passing output line>"}],
-  "decisions_needed": [{"question": "", "options": [""], "where": "<file:line or spec section>"}],
+  "decisions_needed": [{"question": "", "topic": "behaviour | access | data | dependency | safeguard | other", "options": [""], "where": "<file:line or spec section>"}],
   "focus_requests": [{"path": "<repo-relative path>", "reason": ""}],
   "parked": [{"what": "", "where": "<file:line>", "why": ""}],
   "fixes": [{"finding": "<id>", "class": "<class label>", "level": "class | instance", "residual": ""}],
   "report_file": "<path>",
   "notes": ""
 }
+
+Each item of `decisions_needed` has a `topic`:
+
+| Topic | The question is about |
+|---|---|
+| `behaviour` | behaviour that a user sees and that the spec does not settle |
+| `access` | permissions, sign-in, secrets or another security property |
+| `data` | the structure of stored data, or the loss of data |
+| `dependency` | a new third-party dependency, or another one in its place |
+| `safeguard` | a protected file, or a check or a test made weaker |
+| `other` | everything else: a helper, a name, a copy of code, an order of work |
+
+When you are not sure, pick the owner topic. The first entry of `options` is the one that you recommend. The stage settles a question with the topic `other`; the owner answers every other one.
 
 Use the role `implementer`. The `fixes` list holds one item per fix-round finding, with `level` `class` or `instance`. An instance fix names its residual, the part of the class that is still open. For a dropped check report `level: class` with the residual `check removed`. Outside a fix round `fixes` is an empty list.
 

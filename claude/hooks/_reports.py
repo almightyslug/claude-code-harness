@@ -158,7 +158,7 @@ SCHEMA_TEXT = {
   "commits": ["<sha>"],
   "files_changed": ["<repo-relative path>"],
   "tests": [{"id": "<path>::<name>", "red": "<failing output line>", "green": "<passing output line>"}],
-  "decisions_needed": [{"question": "", "options": [""], "where": "<file:line or spec section>"}],
+  "decisions_needed": [{"question": "", "topic": "behaviour | access | data | dependency | safeguard | other", "options": [""], "where": "<file:line or spec section>"}],
   "focus_requests": [{"path": "<repo-relative path>", "reason": ""}],
   "parked": [{"what": "", "where": "<file:line>", "why": ""}],
   "fixes": [{"finding": "<id>", "class": "<class label>", "level": "class | instance", "residual": ""}],
@@ -178,7 +178,7 @@ SCHEMA_TEXT = {
     "class": "<mechanism label, lowercase words joined by hyphens>",
     "outside": ["<file:line outside the task>"]
   }],
-  "decisions_needed": [{"question": "", "options": [""], "where": ""}],
+  "decisions_needed": [{"question": "", "topic": "behaviour | access | data | dependency | safeguard", "options": [""], "where": ""}],
   "notes": ""
 }""",
 }
@@ -205,7 +205,9 @@ LEVELS = ("class", "instance")
 CLASS_LABEL = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 TEST_KEYS = ("id", "red", "green")
 PARKED_KEYS = ("what", "where", "why")
-DECISION_KEYS = ("question", "options", "where")
+OWNER_TOPICS = ("behaviour", "access", "data", "dependency", "safeguard")
+TOPICS = (*OWNER_TOPICS, "other")
+DECISION_KEYS = ("question", "topic", "options", "where")
 FOCUS_REQUEST_KEYS = ("path", "reason")
 FIX_KEYS = ("finding", "class", "level", "residual")
 
@@ -310,6 +312,19 @@ def _items(report, key, required, label):
     return defects
 
 
+def _decision_defects(report, topics):
+    defects = _items(report, "decisions_needed", DECISION_KEYS, "decisions_needed")
+    for i, item in enumerate(report["decisions_needed"]):
+        if not isinstance(item, dict):
+            continue
+        name = "decisions_needed[" + str(i) + "]"
+        if isinstance(item.get("topic"), str):
+            defects += _enum(item["topic"], topics, name + " topic")
+        if item.get("options") == []:
+            defects.append(name + " options must not be empty")
+    return defects
+
+
 def _list_keys(report, keys):
     return ["missing key " + k for k in keys if k not in report]
 
@@ -352,7 +367,7 @@ def _validate_implementer(report):
     defects += _string_items(report["files_changed"], "files_changed")
     defects += _items(report, "tests", TEST_KEYS, "tests")
     defects += _items(report, "parked", PARKED_KEYS, "parked")
-    defects += _items(report, "decisions_needed", DECISION_KEYS, "decisions_needed")
+    defects += _decision_defects(report, TOPICS)
     defects += _focus_request_defects(report)
     defects += _fix_defects(report)
     status, decisions, requests = report["status"], report["decisions_needed"], report.get("focus_requests")
@@ -445,7 +460,7 @@ def _validate_reviewer(report, scope):
     if report["scope"] != scope:
         defects.append("scope must be " + scope + " for this agent")
     defects += _enum(report["verdict"], VERDICTS, "verdict")
-    defects += _items(report, "decisions_needed", DECISION_KEYS, "decisions_needed")
+    defects += _decision_defects(report, OWNER_TOPICS)
     findings = report["findings"]
     for i, item in enumerate(findings):
         defects += _validate_finding(item, i, scope)

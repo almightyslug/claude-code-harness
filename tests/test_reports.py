@@ -102,8 +102,53 @@ class ValidatorTests(unittest.TestCase):
 
     def test_decisions_only_with_needs_decision(self):
         report = implementer()
-        report["decisions_needed"] = [{"question": "q", "options": ["a"], "where": "x:1"}]
+        report["decisions_needed"] = [{"question": "q", "topic": "other", "options": ["a"], "where": "x:1"}]
         self.assertTrue(any("decisions_needed" in d for d in check(report)))
+
+    def decision_report(self, agent, items):
+        if agent == "implementer":
+            return {**implementer(), "status": "needs_decision", "decisions_needed": items}
+        scope = _reports.SCHEMA_AGENTS[agent][1]
+        findings = [finding(where="Task 1", kind="spec")] if scope == "plan" else None
+        return {**reviewer(scope=scope, findings=findings), "decisions_needed": items}
+
+    def test_topic_of_a_decision(self):
+        owner_defect = "decisions_needed[0] topic must be one of behaviour, access, data, dependency, safeguard"
+        all_defect = owner_defect + ", other"
+        rows = [(topic, [], []) for topic in _reports.OWNER_TOPICS]
+        rows += [
+            ("other", [], [owner_defect]),
+            ("Behaviour", [all_defect], [owner_defect]),
+            ("", [all_defect], [owner_defect]),
+            ("files", [all_defect], [owner_defect]),
+            (None, ["decisions_needed[0] lacks topic"], ["decisions_needed[0] lacks topic"]),
+            (1, ["decisions_needed[0] topic must be a string"], ["decisions_needed[0] topic must be a string"]),
+        ]
+        for topic, implementer_want, reviewer_want in rows:
+            item = {"question": "q", "options": ["a"], "where": "x:1"}
+            if topic is not None:
+                item["topic"] = topic
+            for agent in _reports.SCHEMA_AGENTS:
+                want = implementer_want if agent == "implementer" else reviewer_want
+                with self.subTest(topic=topic, agent=agent):
+                    self.assertEqual(check(self.decision_report(agent, [item]), agent), want)
+
+    def test_requests_and_questions_together(self):
+        request = {"path": "src/b.py", "reason": "r"}
+        owner = {"question": "q", "topic": "access", "options": ["a"], "where": "x:1"}
+        other = {**owner, "topic": "other"}
+        for items in ([], [owner, other]):
+            report = {**implementer(), "status": "needs_decision", "decisions_needed": items,
+                      "focus_requests": [request]}
+            with self.subTest(items=len(items)):
+                self.assertEqual(check(report), [])
+
+    def test_empty_options_is_a_defect(self):
+        for agent in _reports.SCHEMA_AGENTS:
+            item = {"question": "q", "topic": "behaviour", "options": [], "where": "x:1"}
+            with self.subTest(agent=agent):
+                self.assertEqual(check(self.decision_report(agent, [item]), agent),
+                                 ["decisions_needed[0] options must not be empty"])
 
     def test_done_needs_commit_and_files(self):
         for key in ("commits", "files_changed"):
@@ -224,7 +269,7 @@ class ValidatorTests(unittest.TestCase):
     def test_non_list_options_is_a_defect(self):
         report = implementer()
         report["status"] = "needs_decision"
-        report["decisions_needed"] = [{"question": "q", "options": None, "where": "x:1"}]
+        report["decisions_needed"] = [{"question": "q", "topic": "other", "options": None, "where": "x:1"}]
         self.assertIn("decisions_needed[0] options must be a list", check(report))
 
     def test_non_string_implementer_items_are_defects(self):
@@ -260,7 +305,7 @@ class ValidatorTests(unittest.TestCase):
             "decisions_needed[0] options[1] must be a string": {"options": ["a", 2]},
         }
         for expected, over in cases.items():
-            item = {"question": "q", "options": ["a"], "where": "x:1"}
+            item = {"question": "q", "topic": "other", "options": ["a"], "where": "x:1"}
             item.update(over)
             report = implementer()
             report["status"] = "needs_decision"
