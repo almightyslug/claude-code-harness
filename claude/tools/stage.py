@@ -40,7 +40,7 @@ from spec_steps import (  # noqa: E402
     read_record,
     spec_next,
 )
-from _findings_log import STAGE_DECIDED  # noqa: E402
+from _findings_log import OWNER_DECIDED, OWNER_QUESTION, STAGE_DECIDED  # noqa: E402
 from _settled import MAX_QUESTIONS  # noqa: E402
 from _task_settle import task_settle  # noqa: E402
 from task_accept import task_accept  # noqa: E402
@@ -481,20 +481,24 @@ PROMPT_SCOPE = {
         "the end of your turn ends this session and stops every agent that still runs. "
         "When the action lists numbered items, do what \"Decisions the stage settles\" in execution.md says: "
         "ask the owner only about the items marked (owner), and settle the others yourself. "
+        "When the driver prints a summary: line, the summary of the result holds its text. "
         "Stop before end of cycle step 1. "
     ),
     "final-review": (
-        "for each logged finding that is not Minor and whose Status is not \"accepted by the owner\" or "
-        "\"{stage_decided}\", "
+        "for each logged finding that is not Minor, that has no Ruling line and "
+        "whose Status is not \"accepted by the owner\", \"{stage_decided}\" or \"{owner_decided}\", "
         "ask the owner through the questions file. "
         "Ask at most 4 questions per questions file and use several rounds when more findings "
         "need a decision. Ask one question per such finding, with the options "
-        "fix now, defer to TODO.md, reject. After the answers arrive, dispatch the approved fixes "
+        "fix now, defer to TODO.md, reject. "
+        "Ask each entry with the Status \"{owner_question}\" with its own options from its Options line in place of "
+        "these three, the first one recommended, and end the question with \"The branch now does this: <current behaviour>.\" "
+        "After the answers arrive, dispatch the approved fixes "
         "with their re-review. Write the end-of-cycle message to {message}, in the owner's language, and name it "
         "in artifacts. In the message, list each entry with the Status \"accepted by the owner\" "
         "with the result \"{accepted_result}\". "
-        "Also list each entry with the Status \"{stage_decided}\" as a decision that the stage made, with its title "
-        "and its Choice, Why and Cost if wrong lines; it gets no question. "
+        "Write the sections \"Decided without you\" and \"Decided by you\" as end of cycle step 3 of execution.md "
+        "says, with the final state of each entry and the line about a reversal. "
     ),
 }
 
@@ -605,6 +609,8 @@ def build_prompt(cycle: Cycle, stage: str, grant_config: bool) -> str:
         "needs": PLAN_NEEDS if stage == "plan" else "",
         "accepted_result": ACCEPTED_RESULT,
         "stage_decided": STAGE_DECIDED,
+        "owner_decided": OWNER_DECIDED,
+        "owner_question": OWNER_QUESTION,
     }
     scope = PROMPT_SCOPE[stage]
     if stage == "final-review":

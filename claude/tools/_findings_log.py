@@ -62,6 +62,24 @@ def read_log(path: str) -> tuple[str, int, set[tuple[str, str]]]:
     return text, highest, seen
 
 
+def decision_counts(text: str) -> tuple[int, int]:
+    """Return how many files and how many questions of the log the stage decided without the owner.
+
+    A ruling with no owner answer counts as a question.
+    """
+    files = questions = 0
+    for entry in re.split(r"(?m)^(?=## F\d+\. )", text):
+        lines = entry.splitlines()
+        keys = {line.partition(":")[0] for line in lines}
+        by_stage = f"- Status: {STAGE_DECIDED}" in lines
+        ruled_alone = "- Ruling" in keys and "- Owner answer" not in keys
+        if by_stage and "- File" in keys:
+            files += 1
+        elif (by_stage and "- Question" in keys) or ruled_alone:
+            questions += 1
+    return files, questions
+
+
 def write_log(path: Path, text: str) -> None:
     """Replace the log in one step; the caller holds the lock."""
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="", dir=path.parent, prefix=f".{path.stem}.",

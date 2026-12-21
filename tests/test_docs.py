@@ -92,6 +92,27 @@ class DocsTest(unittest.TestCase):
         self.assertIn("as an owner decision", end)
         self.assertIn('your choice "<option label>". Result:', end)
 
+    def test_owner_list(self):
+        end = joined(text("workflow/execution.md").split("### 7. End of cycle")[1])
+        for needle in (
+            "The stage made <N> decisions without you: <F> files and <Q> questions. The full record is in <path of the "
+            "findings log>, until the worktree of this cycle is deleted.",
+            "<n>. The stage let the agent change <path>, because <reason>. If this is wrong: <cost>.",
+            "did not let the agent change",
+            "<n>. The agent asked: <question>. The stage chose: <choice>, because <why>. If this is wrong: <cost>.",
+            "The change is in the branch.", "The review took the change out.",
+            "The review still objects: see the open finding <title>.",
+            "To reverse a decision, reply with its number before you approve the merge. The change is then corrected "
+            "and reviewed, and the merge waits for it.",
+            "<question in one sentence> Your answer: <label or text as you saw it>.",
+            "If one of these answers is not yours, say so before you approve the merge.",
+            "The branch now does this: <current behaviour>.",
+            "Nothing changes.", "One more fix and a review before the merge.",
+        ):
+            with self.subTest(needle):
+                self.assertIn(needle, end)
+        self.assertIn("reply with its number", joined(text("workflow/stages.md")))
+
     def test_logic_review_point_of_control(self):
         review = " ".join(text("skills/contract/logic-review.md").split())
         self.assertIn("point of control", review)

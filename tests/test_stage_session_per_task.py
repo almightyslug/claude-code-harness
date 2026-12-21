@@ -45,6 +45,8 @@ class SessionPerTaskTest(ResumeCase):
                 self.assertIn('When the action lists numbered items, do what "Decisions the stage settles" in execution.md '
                               "says: ask the owner only about the items marked (owner), and settle the others "
                               "yourself.", second["argv"][-1])
+                self.assertIn("When the driver prints a summary: line, the summary of the result holds its text.",
+                              second["argv"][-1])
                 self.assertEqual((second["stage_session"], self.state("execution")["calls"]), (new, 2))
                 self.assertFalse(self.driver()["session_end"])
                 self.assertEqual(self.grant(new).exists(), grant)

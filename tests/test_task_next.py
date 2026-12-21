@@ -19,6 +19,7 @@ from tests.helpers import HOOKS, TOOLS
 sys.path.insert(0, str(HOOKS))
 sys.path.insert(0, str(TOOLS))
 import task_driver  # noqa: E402
+from _findings_log import STAGE_DECIDED, log_path  # noqa: E402
 
 CMD = "python3 ~/.claude/tools/stage.py task"
 PRACTICES = " Practices: read ~/.claude/practices/common.md before you start."
@@ -54,6 +55,13 @@ class DriverTest(unittest.TestCase):
         cp = run_driver(d, "next", "--plan", PLAN_REL, *args, cwd=cwd)
         self.assertEqual(cp.returncode, 0, cp.stderr)
         return cp
+
+    def write_decisions(self, d: DriverRepo) -> None:
+        log = log_path(d.repo, PLAN_REL)
+        log.parent.mkdir(parents=True)
+        items = ("File: a.py", "File: b.py", "Question: Q?")
+        log.write_text("\n".join(f"## F{number}. T\n\n- {item}\n- Status: {STAGE_DECIDED}\n"
+                                 for number, item in enumerate(items, 1)))
 
     def plan(self, d: DriverRepo) -> Path:
         return d.repo / PLAN_REL
@@ -402,6 +410,11 @@ class TaskNextTest(DriverTest):
         self.assertFalse(focus.exists())
         self.assertEqual(lines(self.next_ok(d)), ["task 3 of 3: complete", "action: done"])
         self.assertEqual(self.ledger(d).count("Task 3: complete"), 1)
+
+        self.write_decisions(d)
+        summary = ("summary: The stage decided 3 things without you (2 files, 1 questions). "
+                   "You get the list before the merge.")
+        self.assertEqual(lines(self.next_ok(d)), ["task 3 of 3: complete", "action: done", summary])
 
         d = self.make()
         self.next_ok(d)

@@ -288,33 +288,79 @@ has the skip line as the first line after the `close` output.
    The final review stage session writes the message in the owner's language to
    `final-review-message.md` in the cycle folder, with no length limit, and
    names the file in `artifacts` of its result. It writes the file after step
-   4, first part. The message holds the output of `close` as printed, then the
-   merge plan (what merges where, which checks are green, what the repo still
-   requires, for example the external security review) and every logged
-   finding that is not Minor, with the owner's decision and its result:
-   "fixed", "deferred to TODO.md" or "rejected by the owner". An entry with
-   the Status "accepted by the owner" has the result "stop accepted by the
-   owner, the cause is still open: check it before the merge". Do not list
-   the Minor findings. When the findings log holds at least one entry whose
-   `- Source:` line ends with `(minor)` and does not start with
-   `- Source: plan review`, add the line "Minor findings are recorded in the
-   findings log <path of the log>. They need no decision. The log is not
-   committed and is deleted together with the worktree of this cycle." Else add
-   no such line. `<path of the log>` is
-   `docs/superpowers/findings/<plan-basename>.md`. List every
-   findings-log entry with an `- Owner answer:` line as an owner decision, with
-   the item "Class <label>, task <N>: your choice "<option label>". Result:
-   <the check is removed / the class is closed at <point> / the gap is
-   accepted>. What still gets through: <residual>." List every other entry with
-   a `- Ruling:` line as a ruling the orchestrator made. List every entry with
-   the Status "decided by the stage" as a decision that the stage made, with
-   its title and its `- Choice:`, `- Why:` and `- Cost if wrong:` lines. Each
+   4, first part. The message holds, in this order:
+
+   1. The output of `close` without its last line, and for a small plan the
+      skip line.
+   2. The section "Decided without you", then the section "Decided by you",
+      both as "The list for the owner" below says.
+   3. The merge plan: what merges where, which checks are green, what the repo
+      still requires, for example the external security review.
+   4. Every other logged finding that is not Minor, with the owner's decision
+      and its result: "fixed", "deferred to TODO.md" or "rejected by the
+      owner". An entry with the Status "accepted by the owner" has the result
+      "stop accepted by the owner, the cause is still open: check it before the
+      merge". List every entry with a `- Ruling:` line and an
+      `- Owner answer:` line as an owner decision, with the item "Class
+      <label>, task <N>: your choice "<option label>". Result: <the check is
+      removed / the class is closed at <point> / the gap is accepted>. What
+      still gets through: <residual>."
+   5. When the findings log holds at least one entry whose `- Source:` line ends
+      with `(minor)` and does not start with `- Source: plan review`, the line
+      "Minor findings are recorded in the findings log <path of the log>. They
+      need no decision. The log is not committed and is deleted together with
+      the worktree of this cycle." `<path of the log>` is
+      `docs/superpowers/findings/<plan-basename>.md`. This line is all that the
+      message says about the Minor findings.
+
+   Each entry of the findings log stands in one place of the message, and each
    item explains itself inline.
+
+   The list for the owner: the quoted texts are English source texts. Write
+   them, with the headings, in the owner's language.
+
+   - "Decided without you" starts with the last line of `close`, moved here:
+     "The stage made <N> decisions without you: <F> files and <Q> questions. The
+     full record is in <path of the findings log>, until the worktree of this
+     cycle is deleted." Then it lists every entry in three groups, with one
+     numbering through all groups:
+     1. Files, the entries `decided by the stage` with a `- File:` line: "<n>.
+        The stage let the agent change <path>, because <reason>. If this is
+        wrong: <cost>." A refused file says "did not let the agent change".
+     2. Questions, the entries `decided by the stage` with a `- Question:` line:
+        "<n>. The agent asked: <question>. The stage chose: <choice>, because
+        <why>. If this is wrong: <cost>."
+     3. Rulings that the stage made alone after a repeated finding, the entries
+        with a `- Ruling:` line and no `- Owner answer:` line, in the form of
+        group 2.
+   - Each entry of the list ends with its final state: "The change is in the
+     branch.", "The review took the change out." or "The review still objects:
+     see the open finding <title>." Read the state from the diff of the branch
+     and from the findings of the class `beyond-plan`. Describe the work in
+     words, with no task number and no topic.
+   - After the list the section ends with: "To reverse a decision, reply with
+     its number before you approve the merge. The change is then corrected and
+     reviewed, and the merge waits for it." When all three groups are empty, the
+     section says in place of the list that the stage decided nothing alone.
+   - "Decided by you" has one line for each entry with the Status
+     `decided by the owner`: "<question in one sentence> Your answer: <label or
+     text as you saw it>." It ends with: "If one of these answers is not yours,
+     say so before you approve the merge." With no such entry, leave the section
+     out.
 4. First part, in the final review stage session: for each logged finding that
    is not Minor, ask the owner for a decision through the questions file. An
-   entry with the Status "accepted by the owner" or "decided by the stage"
-   gets no question. After
+   entry with the Status "accepted by the owner", "decided by the stage" or
+   "decided by the owner", or with a `- Ruling:` line, gets no question. After
    `resume`, dispatch the approved fixes with their re-review.
+   An entry with the Status "question for the owner" is a question of a
+   reviewer. Ask it with the options of its `- Options:` line, the first one
+   recommended, and end the question with "The branch now does this: <current
+   behaviour>." The option that matches the code has the description "Nothing
+   changes." Each other option has the description "One more fix and a review
+   before the merge. <What the user of the product then sees>." After the answer
+   set the Status of the entry to `decided by the owner` and add the line
+   `- Owner answer: <the answer, verbatim>`. An entry that another entry
+   `decided by the owner` already answers gets no question.
    Second part: The main session runs the deferred operations, the pull
    request state and the merge. For each deferred
    operation in `python3 ~/.claude/tools/deferred.py list`, run its replay

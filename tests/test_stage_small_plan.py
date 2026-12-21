@@ -13,6 +13,12 @@ from tests.stage_helpers import PLAN_REL, SPEC_REL, load_stage_module
 
 SKIP = ("The whole-branch review did not run: the plan has 3 tasks (at most 4), no task is marked as risky, "
         "and the branch changes no protected file (hooks, settings, the stage tools).")
+OWNER_LIST = (
+    'whose Status is not "accepted by the owner", "decided by the stage" or "decided by the owner"',
+    'Ask each entry with the Status "question for the owner" with its own options',
+    'end the question with "The branch now does this: <current behaviour>."',
+    '"Decided without you"', '"Decided by you"', "the final state of each entry", "the line about a reversal",
+)
 ACCEPTED = "stop accepted by the owner, the cause is still open: check it before the merge"
 
 
@@ -37,7 +43,7 @@ def write(path: Path, rel: str) -> None:
     target.write_text("x\n")
 
 
-def prompt(repo: Path):
+def prompt(repo: Path) -> tuple[int | None, str]:
     stage = load_stage_module()
     cycle = stage.find_cycle("final-review", None, PLAN_REL, repo)
     return stage.small_plan_tasks(cycle), stage.build_prompt(cycle, "final-review", False)
@@ -79,8 +85,6 @@ class SmallPlanTest(unittest.TestCase):
         self.assertNotIn("Run end of cycle steps 1 to 3", text)
         self.assertIn(ACCEPTED, text)
         self.assertIn("Ask one question per such finding, with the options", text)
-        self.assertIn('whose Status is not "accepted by the owner" or "decided by the stage"', text)
-        self.assertIn('list each entry with the Status "decided by the stage" as a decision that the stage made', text)
         self.assertNotIn("per finding that is not Minor, with the options", text)
 
     def test_small_plan_table(self):
@@ -102,6 +106,8 @@ class SmallPlanTest(unittest.TestCase):
             with self.subTest(name):
                 tasks, text = prompt(self.make_repo(**options))
                 self.assertEqual(tasks, expected)
+                for needle in OWNER_LIST:
+                    self.assertIn(needle, text)
                 if expected is None:
                     self.assertIn("Run end of cycle steps 1 to 3 of execution.md", text)
                     self.assertNotIn("Skip end of cycle steps 1 and 2", text)

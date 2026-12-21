@@ -12,7 +12,10 @@ from tests.driver_helpers import PLAN_REL, PLAN_STEM, DriverRepo, driver_repo_fo
 from tests.helpers import TOOLS
 
 sys.path.insert(0, str(TOOLS))
-from _findings_log import OWNER_DECIDED, STAGE_DECIDED, log_entry, log_lock, log_path, put_entry  # noqa: E402
+from _findings_log import (  # noqa: E402
+    OWNER_DECIDED, OWNER_QUESTION, STAGE_DECIDED, decision_counts, log_entry, log_lock, log_path, put_entry,
+    settled_entry,
+)
 
 ITEM = {"title": "Title", "where": "src/a.py:3", "what": "what", "why": "why", "fix_cost": "small",
         "severity": "important", "class": "class-a"}
@@ -27,6 +30,7 @@ from _findings_log import put_entry
 print("ready", flush=True)
 put_entry(Path(sys.argv[2]), lambda entry: False, lambda number: f"## F{number}. Second\\n")
 """
+RULING = "- Ruling: accept: keep\n"
 FIX_ROUND = "# Class stop\n\nClass class-a: earlier ids F1; current ids F1.\n\n- F1. Title (important) at src/a.py:3.\n"
 
 
@@ -157,6 +161,32 @@ class FindingsLogTest(unittest.TestCase):
         for text in rows:
             with self.subTest(text):
                 self.assertEqual(len(text.splitlines()), len(plain.splitlines()))
+
+    def test_decision_counts(self):
+        def settled(status: str) -> str:
+            record = {"choice": "c", "why": "w", "cost": "x", "owner_answer": None, "status": status}
+            files = [{**record, "kind": "file", "path": path, "reason": "r"} for path in ("a.py", "b.py")]
+            records = [*files, {**record, "kind": "question", "question": "Q?"}]
+            return "\n".join(settled_entry(number, 1, item) for number, item in enumerate(records, 1))
+
+        def logged(number: int, status: str | None, **fields: str) -> str:
+            return log_entry(number, {**ITEM, **fields}, "Task 1", status) + "\n"
+
+        stopped = logged(1, "class stop")
+        others = (logged(1, None, severity="minor") + logged(2, "open after cap") + logged(3, OWNER_QUESTION)
+                  + logged(4, "accepted by the owner"))
+        rows = [
+            ("empty", "", (0, 0)),
+            ("by the stage", settled(STAGE_DECIDED), (2, 1)),
+            ("by the owner", settled(OWNER_DECIDED), (0, 0)),
+            ("ruling", stopped.rstrip("\n") + "\n" + RULING, (0, 1)),
+            ("ruling with an owner answer", stopped.rstrip("\n") + "\n" + RULING + "- Owner answer: Keep\n", (0, 0)),
+            ("other entries", others, (0, 0)),
+            ("ruling below a note by hand", stopped + "A note.\n" + RULING + "\n" + others, (0, 1)),
+        ]
+        for name, text, expected in rows:
+            with self.subTest(name):
+                self.assertEqual(decision_counts(text), expected)
 
 
 if __name__ == "__main__":

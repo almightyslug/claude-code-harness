@@ -21,7 +21,7 @@ sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS.parent / "hooks"))
 import _models  # noqa: E402
 import _reports  # noqa: E402
-from _findings_log import log_entry, log_path, put_entry  # noqa: E402
+from _findings_log import decision_counts, log_entry, log_path, put_entry, read_log  # noqa: E402
 from _languages import LANGUAGES, language_of  # noqa: E402
 from _paths import STAGE_SESSION_VAR, main_repo_root, project_root  # noqa: E402
 from _plan_files import task_files  # noqa: E402
@@ -512,11 +512,20 @@ def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: 
         if (ends_session or not later) and focus and os.path.exists(focus):
             os.remove(focus)
         if not later:
-            return head + ["action: done"]
+            return head + ["action: done", *summary_lines(ctx)]
         state["task"] = later[0]
         if ends_session:
             state["session_end"] = True
         return next_action(ctx, state)
+
+
+def summary_lines(ctx: Context) -> list[str]:
+    """Return the line that counts the decisions of the stage, or no line when it decided nothing."""
+    files, questions = decision_counts(read_log(str(findings_log(ctx)))[0])
+    if files + questions == 0:
+        return []
+    return [f"summary: The stage decided {files + questions} things without you ({files} files, {questions} questions). "
+            "You get the list before the merge."]
 
 
 def decision_items(ctx: Context, task: dict) -> list[dict]:
