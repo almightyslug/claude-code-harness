@@ -506,11 +506,13 @@ def one_line(text: str) -> str:
 
 
 def request_lines(task: dict) -> list[str]:
-    """Return one line per focus request of the last report of the task."""
-    path = task["files"].get("report")
-    report, _ = load_json(Path(path)) if path else (None, None)
-    requests = report.get("focus_requests", []) if isinstance(report, dict) else []
-    return [f"focus-request: {one_line(item['path'])} - {one_line(item['reason'])}" for item in requests]
+    """Return one line per focus request of the saved report of the task; raise Refusal when the report is lost."""
+    path = Path(task["files"]["report"])
+    report, defect = load_json(path)
+    if not isinstance(report, dict):
+        raise Refusal(f"{path}: {defect or 'not a JSON object'}")
+    return [f"focus-request: {one_line(item['path'])} - {one_line(item['reason'])}"
+            for item in report.get("focus_requests", [])]
 
 
 def accept_command(plan: str, number: int) -> str:
