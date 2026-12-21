@@ -25,6 +25,10 @@ PROMPT_STALE_SECONDS = 120
 OWNER_FOLDERS = {".git", ".githooks", ".husky", ".github", ".claude"}
 TOOLS_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "tools")
 _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_PLAIN_NAME = re.compile(r"[\w./@+ -]+")
+_PLAIN_WORD = re.compile(r"""(?:[\w./@+-]|'[\w./@+ -]*'|"[\w./@+ -]*")+""")
+# Plain characters, quotes, escapes, ~ and variables: the guard resolves such a word to its one path.
+_RESOLVED_WORD = re.compile(r"""(?:[\w./@+ '"\\~$-]|\$\{\w+\})+""")
 
 GUARD_TEXT = (
     "this edits a guard of the harness ({path}). "
@@ -40,10 +44,10 @@ INPUT_DENIAL = (
     "The edit is refused: the guard could not read the tool input ({cause}). Try the edit once more. "
     "When it is refused again, hand back blocked with this text."
 )
-PATTERN_TEXT = (
-    "{word} holds a character of a shell pattern (*, ?, [, {{ or }}), so this command can change other files. "
-    "Write the command again with the plain name of each file. "
-    "Change a file whose real name holds such a character with the Edit or Write tool."
+PLAIN_NAME_TEXT = (
+    "{word} is not one plain name for the shell, so this command can change other files. "
+    "Write the command again with the plain name of each file: letters, digits and . _ / - + @, in quotes for a "
+    "space. Change a file whose real name holds another character with the Edit or Write tool."
 )
 SEPARATE_TEXT = "Guard files of the harness (~/.claude/hooks/, settings files) ask separately."
 
@@ -153,15 +157,20 @@ def owner_path(root: str, path: str) -> bool:
     return os.path.isfile(os.path.join(root, "claude", "tools", "guard_paths.py")) and _is_harness_guard(rel)
 
 
+def plain_word(word: str) -> bool:
+    """Tell whether a raw shell word, quotes included, is one plain name that no shell expands."""
+    return _PLAIN_WORD.fullmatch(word) is not None
+
+
 def focus_denial(root: str, focus: dict, target: str, focus_path: str, word: str | None = None) -> str:
     """Return the denial text for a write to the real path target that the focus contract at focus_path refuses.
 
-    word is the target as a shell command names it.
+    word is the raw shell word that names the target.
     """
-    if word is not None and _shell_expands(word):
-        return PATTERN_TEXT.format(word=word)
     rel = os.path.relpath(target, root)
     if os.environ.get(STAGE_SESSION_VAR):
+        if word is not None and not plain_word(word) and (_is_added(focus, rel) or not _can_request(word, rel)):
+            return PLAIN_NAME_TEXT.format(word=word)
         who = (
             "This is a protected file: the owner decides, and the stage resumes you with the answer."
             if owner_path(root, target) else "The stage decides and resumes you."
@@ -193,12 +202,11 @@ def unreadable_focus(focus_path: str, cause: str) -> str:
 def focus_allows(root: str, focus: dict, target: str, word: str | None = None) -> bool:
     """Tell whether the focus contract permits a write to target.
 
-    word is the target as a shell command names it. With a word, a path under a build or cache directory is
-    also permitted, and an added file is permitted only when the shell cannot expand the word to other files.
+    word is the raw shell word that names the target. With a word, a path under a build or cache directory is
+    also permitted, and an added file is permitted only when the word is its plain name.
     """
     rel = os.path.relpath(target, root)
-    literal = word is None or not _shell_expands(word)
-    if literal and rel in [entry["path"] for entry in focus.get("widened", [])]:
+    if (word is None or plain_word(word)) and _is_added(focus, rel):
         return True
     for pattern in focus.get("files", []) + ALWAYS_ALLOWED:
         if entry_matches(rel, pattern) or fnmatch.fnmatch(rel, pattern):
@@ -348,9 +356,12 @@ def display_path(real: str, root: str) -> str:
     return real
 
 
-def _shell_expands(word: str) -> bool:
-    # The target of a copy keeps the last part of its source, which can cut the opening brace off a brace group.
-    return is_pattern(word) or "}" in word
+def _is_added(focus: dict, rel: str) -> bool:
+    return rel in [entry["path"] for entry in focus.get("widened", [])]
+
+
+def _can_request(word: str, rel: str) -> bool:
+    return _RESOLVED_WORD.fullmatch(word) is not None and _PLAIN_NAME.fullmatch(rel) is not None
 
 
 def _is_harness_guard(rel: str) -> bool:

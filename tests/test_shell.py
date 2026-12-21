@@ -75,6 +75,16 @@ class ParseTest(unittest.TestCase):
             [("<", "in.txt"), (">", "out.txt"), (">>", "err.log"), (">", '"$T/all"')],
         )
 
+    def test_pattern_that_directly_follows_a_word_is_kept(self):
+        for command, glued in (
+            ("touch a(b)/c", "(b)/c"), ("touch 'a'(b|c)", "(b|c)"), ("echo >a(b)", "(b)"),
+            ("touch a<->/c", "<->/c"), ("touch a<1-9>", "<1-9>"), ("touch a<->;ls", "<->;ls"), ("touch <-5>a", "<-5>a"),
+            ("touch a", ""), ("touch a;(b)", ""), ("touch a (b)", ""), ("touch a>b", ""), ("touch a<b", ""),
+            ("touch a<-", ""), ("touch 'a(b)<->'", ""), ("touch a >(b)", ""),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(parse(command)[0].glued, glued)
+
     def test_assignments(self):
         first, second = parse('T=$(mktemp -d) && rm -rf "$T"')
         self.assertEqual(first.assigns, {"T": "$(mktemp -d)"})

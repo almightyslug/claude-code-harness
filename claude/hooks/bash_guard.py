@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
+from typing import NamedTuple
 
 sys.path.insert(0, os.path.dirname(__file__))
 
@@ -51,7 +52,7 @@ try:
     from _paths import (  # noqa: E402
         FOLDER_TEXT, GUARD_TEXT, HOME, REPEAT_TEXT, SEPARATE_TEXT, STAGE_SESSION_VAR, STATE_DIR, approve_guards,
         cleanup, focus_allows, focus_denial, focus_file, guard_asks, guard_hits, has_grant, is_protected, load_focus,
-        main_repo_root, marker_path, marker_root, release_prompt, ungranted_guards, unreadable_focus,
+        main_repo_root, marker_path, marker_root, plain_word, release_prompt, ungranted_guards, unreadable_focus,
     )
     from _shell import TMP_MARKER, ParseError, Segment, command_word, expand, parse, substitutions  # noqa: E402
     _PARSER_READY = True
@@ -151,10 +152,17 @@ class _Visit:
     cwd_unknown: bool
 
 
+class _Target(NamedTuple):
+    """The path of a write target, None when it does not resolve, and the raw word that names it."""
+
+    path: str | None
+    word: str
+
+
 def write_targets(
     segments: list[Segment], env: dict, cwd: str, visits: list[_Visit] | None = None,
     cwd_unknown: bool = False,
-) -> tuple[list[str], bool, list[str]]:
+) -> tuple[list[_Target], bool, list[str]]:
     """Return the write targets of the segments, whether a target did not resolve, and the names.
 
     cwd is the folder that the segments start in; a relative target is relative to
@@ -164,10 +172,10 @@ def write_targets(
     every operand of ln. When visits is given, it receives each segment that runs,
     nested ones included, with its folder and the variables set before it.
     """
-    targets: list[str] = []
+    targets: list[_Target] = []
     names: list[str | None] = []
     unknown = False
-    base: str | None = None if cwd_unknown else ""
+    base = None if cwd_unknown else _Target("", "")
     previous_heredoc: str | None = None
     for seg in segments:
         # A pipe is not recorded, so a heredoc of the previous segment counts as stdin.
@@ -180,27 +188,30 @@ def write_targets(
         if seg.argv[:1] in (["pushd"], ["popd"]):
             base = None
             continue
-        seg_cwd = os.path.join(cwd, base) if base else cwd
+        seg_cwd = os.path.join(cwd, base.path) if base and base.path else cwd
         if visits is not None:
             visits.append(_Visit(seg, seg_cwd, dict(env), base is None))
-        values = [expand(target, env) for op, target in seg.redirects if op in (">", ">>")]
+        values = [_target(target, env) for op, target in seg.redirects if op in (">", ">>")]
         argv = command_word(seg)
         inner_texts = substitutions(seg.raw)
         if seg.heredoc is not None and _UNQUOTED_HEREDOC.search(seg.raw):
             inner_texts += substitutions(seg.heredoc, in_heredoc=True)
         if argv:
             stripped = len(seg.argv) - len(argv)
-            raw_command = seg.raw_argv[stripped] if seg.argv[stripped:] == argv else argv[0]
+            verbatim = seg.argv[stripped:] == argv
+            raw_command = seg.raw_argv[stripped] if verbatim else argv[0]
             unknown |= "xargs" in seg.argv[:stripped] or bool(_DYNAMIC_WORD.search(raw_command))
             inner_texts += _shell_text(argv, stdin_text)
-            raw_args = seg.raw_argv[stripped + 1:] if seg.argv[stripped:] == argv else argv[1:]
+            raw_args = seg.raw_argv[stripped + 1:] if verbatim else argv[1:]
             found, code_unknown = _command_targets(argv, raw_args, seg.heredoc, env, seg_cwd)
+            if not verbatim:
+                found = [target._replace(word=seg.raw) for target in found]
             values += found
             unknown |= code_unknown
             if os.path.basename(argv[0]) == "ln":
                 # A link made here can move a later write of the same command into a protected folder.
                 names += [expand(raw_args[i], env) for i in _operands(argv[1:], _OPTIONS_WITH_ARG["ln"])]
-        names += values
+        names += [target.path for target in values]
         for text in inner_texts:
             try:
                 inner_targets, inner_unknown, inner_names = write_targets(
@@ -210,19 +221,25 @@ def write_targets(
                 inner_targets, inner_unknown, inner_names = [], True, []
             unknown |= inner_unknown
             names += inner_names
-            for target in inner_targets:
-                if base is None and not os.path.isabs(target):
-                    unknown = True
-                else:
-                    targets.append(os.path.join(base, target) if base else target)
-        for value in values:
-            if value is not None and value.startswith(TMP_MARKER):
+            values += inner_targets
+        for target in values:
+            if target.path is not None and target.path.startswith(TMP_MARKER):
                 continue
-            if value is None or (base is None and not os.path.isabs(value)):
+            if target.path is None or (base is None and not os.path.isabs(target.path)):
                 unknown = True
             else:
-                targets.append(os.path.join(base, value) if base else value)
+                targets.append(_below(base, target._replace(word=target.word + seg.glued)))
     return targets, unknown, [name for name in names if name is not None]
+
+
+def _target(raw: str, env: dict) -> _Target:
+    return _Target(expand(raw, env), raw)
+
+
+def _below(base: _Target | None, target: _Target) -> _Target:
+    if base is None or not base.path or os.path.isabs(target.path):
+        return target
+    return _Target(os.path.join(base.path, target.path), f"{base.word}/{target.word}")
 
 
 def _pushd_folder(seg: Segment) -> bool:
@@ -250,24 +267,26 @@ def _shell_text(argv: list[str], stdin_text: str | None) -> list[str]:
     return [] if command is None else [command]
 
 
-def _cd(seg: Segment, base: str | None, env: dict) -> str | None:
+def _cd(seg: Segment, base: _Target | None, env: dict) -> _Target | None:
     raw_args = [raw for word, raw in zip(seg.argv[1:], seg.raw_argv[1:]) if word not in ("-L", "-P")]
-    target = expand(raw_args[0], env) if raw_args else os.environ.get("HOME")
-    if target is None or target == "-":
+    path = expand(raw_args[0], env) if raw_args else os.environ.get("HOME")
+    if path is None or path == "-":
         return None
-    if os.path.isabs(target):
-        return os.path.normpath(target)
-    return None if base is None else os.path.join(base, target)
+    # zsh replaces the first of two operands in the current folder, so the word holds all of them.
+    word = (" ".join(raw_args) or "~") + seg.glued
+    if os.path.isabs(path):
+        return _Target(os.path.normpath(path), word)
+    return None if base is None else _below(base, _Target(path, word))
 
 
 def _command_targets(
     argv: list[str], raw_args: list[str], heredoc: str | None, env: dict, cwd: str,
-) -> tuple[list[str | None], bool]:
+) -> tuple[list[_Target], bool]:
     name = os.path.basename(argv[0])
     if name in _COPY_COMMANDS:
         return _copy_targets(name, argv[1:], raw_args, env, cwd), False
     raws, unknown = _raw_targets(argv, raw_args, heredoc)
-    return [expand(raw, env) for raw in raws], unknown
+    return [_target(raw, env) for raw in raws], unknown
 
 
 def _raw_targets(argv: list[str], raw_args: list[str], heredoc: str | None) -> tuple[list[str], bool]:
@@ -316,25 +335,26 @@ def _operands(args: list[str], with_arg: set[str]) -> list[int]:
     return found
 
 
-def _copy_targets(name: str, args: list[str], raw_args: list[str], env: dict, cwd: str) -> list[str | None]:
+def _copy_targets(name: str, args: list[str], raw_args: list[str], env: dict, cwd: str) -> list[_Target]:
     operands = _copy_operands(name, args, raw_args)
     if operands is None:
         return []
     sources, raw_destination = operands
-    destination = expand(raw_destination, env)
-    writes_destination = destination is None or not os.path.isdir(os.path.join(cwd, destination))
-    targets: list[str | None] = []
+    destination = _target(raw_destination, env)
+    writes_destination = destination.path is None or not os.path.isdir(os.path.join(cwd, destination.path))
+    targets: list[_Target] = []
     for raw in sources:
-        source = expand(raw, env)
+        source = _target(raw, env)
         if name == "mv":
             targets.append(source)
-        if source is None:
+        if source.path is None:
             writes_destination = True
             continue
-        if source.endswith(_CONTENTS_SUFFIXES):
+        if source.path.endswith(_CONTENTS_SUFFIXES):
             writes_destination = True
-        elif destination is not None:
-            targets.append(os.path.join(destination, os.path.basename(source)))
+        elif destination.path is not None:
+            word = raw_destination if plain_word(raw) else raw
+            targets.append(_Target(os.path.join(destination.path, os.path.basename(source.path)), word))
     if writes_destination:
         targets.append(destination)
     return targets
@@ -453,10 +473,11 @@ def _default_branch(cwd: str) -> str | None:
 def _resolved_targets(command: str, cwd: str) -> tuple[list[str], list[str], bool, list[str]]:
     """Return the real path and the word of each write target, whether a target did not resolve, and the names."""
     try:
-        words, unknown, names = write_targets(parse(command), {}, cwd)
+        found, unknown, names = write_targets(parse(command), {}, cwd)
     except ParseError:
         return [], [], True, []
-    return [os.path.realpath(os.path.join(cwd, word)) for word in words], words, unknown, names
+    paths = [os.path.realpath(os.path.join(cwd, target.path)) for target in found]
+    return paths, [target.word for target in found], unknown, names
 
 
 def _only_reads(seg: Segment) -> bool:
@@ -743,7 +764,6 @@ def _decision(kind: str, reason: str) -> dict:
 
 
 def _focus_denial(targets: list[str], words: list[str], root: str, session_id: str | None) -> dict | None:
-    # Only the word shows each shell pattern: the real path of "{a/../b,c}/../d" holds no brace.
     inside = [(target, word) for target, word in zip(targets, words) if target.startswith(root + os.sep)]
     if not session_id or not inside:
         return None

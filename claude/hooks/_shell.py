@@ -13,6 +13,8 @@ _ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _BRACED_NAME = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _MKTEMP = re.compile(r'"?(?:\$\(\s*mktemp\b[^()`;&|<>\n#]*\)|`\s*mktemp\b[^`;&|<>\n#]*`)"?')
+# zsh reads a group or a number range as a part of the word; the lexer splits the word there.
+_GLUED_PATTERN = re.compile(r"\(\S*|<\d*-\d*>\S*")
 _ANSI_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0"}
 _PREFIX_OPTIONS_WITH_ARG = {
     "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T", "-a", "-c", "-R",
@@ -38,6 +40,7 @@ class Segment:
     redirects holds (operator, raw target) pairs; the operator is >, >> or <.
     heredoc holds the here-document or here-string text given on stdin.
     raw is the source text of the segment without the here-document body.
+    glued is the zsh pattern text, "(b)" or "<1-5>" and what follows it, that argv and raw_argv cut off a word.
     """
 
     argv: list[str] = field(default_factory=list)
@@ -46,6 +49,7 @@ class Segment:
     redirects: list[tuple[str, str]] = field(default_factory=list)
     heredoc: str | None = None
     raw: str = ""
+    glued: str = ""
 
 
 @dataclass
@@ -91,6 +95,8 @@ class _Lexer:
             elif s.startswith("&>", i):
                 i = self._redirect(i, i)
             elif c in ";&|()":
+                if self.draft is not None and self.draft.end == i:
+                    self._mark_glued(self.draft.segment, i)
                 self._separator(c, i + 1)
                 i += 1
             elif c in "<>" and not s.startswith("(", i + 1):
@@ -133,8 +139,14 @@ class _Lexer:
         seg.argv.append(value)
         seg.raw_argv.append(raw)
 
+    def _mark_glued(self, seg: Segment, i: int) -> None:
+        match = _GLUED_PATTERN.match(self.s, i)
+        if match:
+            seg.glued = match.group()
+
     def _redirect(self, start: int, i: int) -> int:
         s = self.s
+        operator_start = i
         for op in ("&>>", "&>", "<<<", "<<-", "<<", ">>", ">|", ">&", "<&", "<>", ">", "<"):
             if s.startswith(op, i):
                 break
@@ -144,11 +156,14 @@ class _Lexer:
         target_start = i
         raw, value, i = self._read_word(i)
         if not raw:
+            if self.draft is not None and self.draft.segment.glued:
+                return i
             raise ParseError(f"redirect {op} without a target")
         draft = self._current(start)
         draft.end = i
         draft.tokens.extend([s[start:target_start].strip(), raw])
         seg = draft.segment
+        self._mark_glued(seg, operator_start)
         if op in ("<<", "<<-"):
             self.pending.append((draft, value, op == "<<-"))
         elif op == "<<<":

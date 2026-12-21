@@ -7,12 +7,19 @@ import unittest
 from pathlib import Path
 
 from tests.helpers import git_repo, hook_json, run_hook, temp_home
-from tests.test_focus import STAGE, check_stage_denials, check_unreadable_focus
+from tests.test_focus import (
+    STAGE, STAGE_DECIDES, STAGE_DENIAL, check_stage_denials, check_unreadable_focus, link,
+)
 
-PATTERN_DENIAL = (
-    "{word} holds a character of a shell pattern (*, ?, [, {{ or }}), so this command can change other files. "
-    "Write the command again with the plain name of each file. "
-    "Change a file whose real name holds such a character with the Edit or Write tool."
+PLAIN_NAME_DENIAL = (
+    "{word} is not one plain name for the shell, so this command can change other files. "
+    "Write the command again with the plain name of each file: letters, digits and . _ / - + @, in quotes for a "
+    "space. Change a file whose real name holds another character with the Edit or Write tool."
+)
+CONTRACT_DENIAL = (
+    "{path} is outside the focus contract. Focus files: src/a.py. Symptom: s. "
+    "Write the finding as one line in PARKED.md and continue inside the focus. "
+    "Only the user can widen the focus: ask, and after an explicit yes add the path to .claude/focus/A.json."
 )
 
 
@@ -63,10 +70,15 @@ class BashGuardWritesTest(unittest.TestCase):
         self.assertIn(".claude/focus/A.json", reason)
 
     def sed_denial(self, rel: str, env: dict | None) -> str:
+        return self.denial(f"sed -i '' 's/a/b/' {rel}", env)
+
+    def denial(self, command: str, env: dict | None) -> str:
         payload = {"hook_event_name": "PreToolUse", "session_id": "A", "cwd": str(self.repo),
-                   "tool_name": "Bash", "tool_input": {"command": f"sed -i '' 's/a/b/' {rel}"}}
+                   "tool_name": "Bash", "tool_input": {"command": command}}
         cp = run_hook("bash_guard.py", payload, self.home, env={"TMPDIR": str(self.tmpdir), **(env or {})})
-        decision, reason = self.decision(hook_json(cp))
+        out = hook_json(cp)
+        self.assertNotEqual(out, {}, "the write passed")
+        decision, reason = self.decision(out)
         self.assertEqual((decision, reason[:len("bash_guard: ")]), ("deny", "bash_guard: "))
         return reason[len("bash_guard: "):]
 
@@ -81,37 +93,70 @@ class BashGuardWritesTest(unittest.TestCase):
         (self.repo / ".claude" / "focus" / "A.json").write_text(json.dumps(
             {"symptom": "s", "task": "t", "files": files, "widened": widened}))
 
-    def test_added_file_opens_no_shell_pattern(self):
-        rows = [(path, path) for path in (
-            ".githu[b]/ci.yml", ".github/*.yml", ".github/c?.yml", ".github/{ci,x}.yml",
-            "src/[b].py", "src/*.py", "src/?.py", "src/{b,c}.py",
+    def test_added_file_opens_only_by_its_plain_name(self):
+        rows = [(path, f"touch {path}", path) for path in (
+            ".githu[b]/ci.yml", ".github/*.yml", ".github/c?.yml", ".github/{ci,x}.yml", "src/{b,c}.py",
+            "src/w^x.py", "^w.py", "src/w#", "src/w~x.py", "=w.py", "src/w=x.py", "src/w!.py", "src/w%.py",
+        )] + [(".githu", f"touch {word}", word) for word in (
+            ".githu(b)/ci.yml", ".githu(b|c)/ci.yml", ".githu<->/ci.yml", ".githu<1-9>", "'.githu'(b)/ci.yml",
+            ".git'hu'<->/ci.yml",
         )] + [
-            ("x,.github/ci.yml}", "{a/../x,.github/ci.yml}"),
-            ("x,.github/ci.yml", "{a/../x,.github/workflows}/../ci.yml"),
-        ]
-        for added, word in rows:
-            self.set_focus(["src/a.py"], [added])
-            for env in (STAGE, None):
-                with self.subTest(word=word, env=env):
-                    self.assertEqual(self.sed_denial(word, env), PATTERN_DENIAL.format(word=word))
-
-    def test_each_command_with_the_pattern_of_an_added_file_is_denied(self):
-        for added, command, word in (
-            (".githu[b]/ci.yml", "echo x > .githu[b]/ci.yml", ".githu[b]/ci.yml"),
+            (".githu", "echo x > .githu(b)/ci.yml", ".githu(b)/ci.yml"),
+            (".githu", "dd if=src/a.py of=.githu(b)/ci.yml", ".githu(b)/ci.yml"),
+            (".githu", "bash -c 'touch .githu(b)/ci.yml'", ".githu(b)/ci.yml"),
+            (".githu/ci.yml", "cd .githu(b) && touch ci.yml", ".githu(b)/ci.yml"),
+            (".githu/ci.yml", "cd .githu<-> && touch ci.yml", ".githu<->/ci.yml"),
             (".githu[b]/ci.yml", "cd .githu[b] && touch ci.yml", ".githu[b]/ci.yml"),
-            ("app/[id]/page.tsx", "touch 'app/[id]/page.tsx'", "app/[id]/page.tsx"),
-            ("CLAUDE.md,z}", "cp s/{a/CLAUDE.md,z} .", "./CLAUDE.md,z}"),
-        ):
+            ("tests/w.py", "cd tests src && touch w.py", "tests src/w.py"),
+            ("x,.github/ci.yml}", "touch {a/../x,.github/ci.yml}", "{a/../x,.github/ci.yml}"),
+            ("x,.github/ci.yml", "touch {a/../x,.github/workflows}/../ci.yml",
+             "{a/../x,.github/workflows}/../ci.yml"),
+            ("CLAUDE.md,z}", "cp s/{a/CLAUDE.md,z} .", "s/{a/CLAUDE.md,z}"),
+            ("tests/w.py", "X=tests; cp src/w.py $X", "$X"),
+            ("app/[id]/page.tsx", "touch 'app/[id]/page.tsx'", "'app/[id]/page.tsx'"),
+            ("src/w*", "touch src/w'*'", "src/w'*'"),
+            ("tests/w.py", "X=tests/w.py; for X in .github/ci.yml; do touch $X; done", "$X"),
+            ("tests/w.py", f"HOME={self.repo}; touch ~/tests/w.py", "~/tests/w.py"),
+            ("tests/a b.py", "touch tests/a\\ b.py", "tests/a\\ b.py"),
+            ("tests/w.py", "env -S 'touch tests/w.py'", "env -S 'touch tests/w.py'"),
+        ]
+        for added, command, word in rows:
             with self.subTest(command=command):
                 self.set_focus(["src/a.py"], [added])
-                out = self.call(command)
-                self.assertNotEqual(out, {}, "the write passed")
-                self.assertEqual(self.decision(out), ("deny", "bash_guard: " + PATTERN_DENIAL.format(word=word)))
+                self.assertEqual(self.denial(command, STAGE), PLAIN_NAME_DENIAL.format(word=word))
+                self.assertEqual(self.denial(command, None), CONTRACT_DENIAL.format(path=added))
+
+    def test_stage_denial_invites_no_request_for_a_shell_pattern(self):
+        for command, word in [(f"touch {word}", word) for word in (
+            "src/*.py", ".githu(b)/ci.yml", ".githu<->/ci.yml", "{a/../x/,.github}/../ci.yml", "'app/[id]/page.tsx'",
+        )] + [("X='src/*.py'; touch $X", "$X")]:
+            with self.subTest(command=command):
+                self.assertEqual(self.denial(command, STAGE), PLAIN_NAME_DENIAL.format(word=word))
+        link(self.repo, "src/link.py", "b,c.py")
+        for command, path in (
+            ("touch 'src/a b.py'", "src/a b.py"),
+            ("touch src/link.py", "src/b,c.py"),
+            ("touch src/a\\ b.py", "src/a b.py"),
+            ("X=src; touch ${X}/b.py", "src/b.py"),
+            ('X=src; touch "$X/b.py"', "src/b.py"),
+            (f"HOME={self.repo}; touch ~/src/b.py", "src/b.py"),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.denial(command, STAGE), STAGE_DENIAL.format(path=path, who=STAGE_DECIDES))
 
     def test_plain_added_name_and_planned_pattern_pass(self):
-        self.set_focus(["src/*.py", "app/[id]/page.tsx"], ["tests/w.py", "tests/a b.py"])
-        for command in ("touch tests/w.py", "touch 'tests/a b.py'", "cd tests && touch w.py", "touch src/x.py",
-                        "sed -i '' s/a/b/ src/*.py", "touch 'app/[id]/page.tsx'"):
+        (self.repo / "tests").mkdir()
+        self.set_focus(["src/*.py", "app/[id]/page.tsx"], ["tests/w.py", "tests/a b.py", "tests/+w@2-x.py"])
+        for command in (
+            "touch tests/w.py", "touch 'tests/a b.py'", "touch tests/'a b'.py", 'touch "tests/a b.py"',
+            "touch tests/+w@2-x.py", "cd tests && touch w.py", "cd 'tests' && touch 'a b.py'",
+            "touch tests/w.py>/dev/null", "touch tests/w.py 2>&1", "touch tests/w.py<src/a.py", "touch tests/w.py;",
+            "touch tests/w.py&", "touch tests/w.py|cat", "touch tests/w.py&&ls", "(touch tests/w.py)",
+            "touch tests/w.py\nls", "echo x >tests/w.py", "echo x >>tests/w.py;ls", "echo $(touch tests/w.py)",
+            "bash -c 'touch tests/w.py'", "f() { touch tests/w.py; }; f", "cp src/w.py tests/",
+            "sed -i '' 's/<1-2>(b)/x/' tests/w.py", "python3 -c \"open('tests/w.py', 'w')\"",
+            "touch src/x.py", "sed -i '' s/a/b/ src/*.py", "touch 'app/[id]/page.tsx'",
+        ):
             with self.subTest(command=command):
                 self.assertEqual(self.call(command), {})
 
