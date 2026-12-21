@@ -6,6 +6,8 @@ Usage:
   report.py route <report.json> --agent <id> --agent-type <type> --plan <plan> --head <commit> [--fix-base <commit>] [--task <N>] [--round <R>]
   report.py rule <fix-round file> --class <label> --option close|accept|drop --ruling <text> --cost <text> --plan <plan> [--task <N>] [--owner-answer <label>]
   report.py fixed --plan <plan> --entry F<n> --base <commit> --changed <text>
+  report.py answer --plan <plan> --entry F<n> --option fix|record|accept|reject --owner-answer <text> [--name <name> --text <text>]
+  report.py record-debt --plan <plan> [--unanswered]
 
 check prints one "defect:" or "warning:" line per finding, then the decisions the report asks for.
 route writes reviewer findings to the findings log and to a fix-round file.
@@ -20,12 +22,17 @@ drop needs --owner-answer, the option label that the owner chose.
 A class stop with a security path of the level critical or high takes only --option close.
 fixed gives an entry of the findings log the Status fixed, after the owner approved its fix. --base is the commit
 before the fix.
+answer writes the answer of the owner to a security question or to an entry that is open after the cap. record makes
+it technical debt. accept closes it and adds the accepted limit --name with the text --text to the profile.
+record-debt writes the technical debt of the findings log into docs/superpowers/tech-debt.md of the main checkout,
+which git ignores. --unanswered also writes each security finding that waits for an answer of the owner.
 check --fix-round demands one fixes item per block of the fix-round file.
 check --widened adds a path to the task file list.
 check --red runs each Run: command before an Expected: FAIL line of the task at the base, with the test files of
 HEAD, and prints a "red:" line when it fails or a defect when it passes or cannot run.
-Exit 0: no defect. Exit 1: at least one defect. Exit 2: usage error, or for route a file or a package
-that cannot be read or written. Exit 3, for route: HEAD is not the commit of --head, and nothing is written.
+Exit 0: no defect. Exit 1: at least one defect, or a change that was refused. Exit 2: usage error, or for route a
+file or a package that cannot be read or written. Exit 3, for route: HEAD is not the commit of --head, and nothing is
+written.
 """
 from __future__ import annotations
 
@@ -38,6 +45,8 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 from typing import NamedTuple
 
@@ -45,18 +54,20 @@ TOOLS_DIR = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, TOOLS_DIR)
 sys.path.insert(0, os.path.join(TOOLS_DIR, "..", "hooks"))
 import _reports  # noqa: E402
+from _accepted_limits import add_limit  # noqa: E402
 from _assessment import (  # noqa: E402
-    LAST_ROUND, Place, approved_texts, assessment_line, code_defects, finding_level, is_dangerous_path,
-    known_assessment, no_model_reason, options, place, readable_lines,
+    ACCEPT, LAST_ROUND, NO_COMPONENT, Place, approved_texts, assessment_line, code_defects, finding_level,
+    is_dangerous_path, known_assessment, no_model_reason, options, place, readable_lines,
 )
-from _debt_list import debt_path, find_recorded  # noqa: E402
+from _debt_list import NotIgnored, debt_path, find_recorded, keep_out_of_git, record  # noqa: E402
 from _findings_log import (  # noqa: E402
-    CLASS_STOP, FIXED, OPEN_AFTER_CAP, OWNER_QUESTION, SECURITY_QUESTION, TECH_DEBT, assessed_entries, entry_values,
-    is_stop_of, log_entry, log_lock, log_path, one_line, read_log, split_entries, stopped_assessments, title_and_place,
-    with_entries, write_log,
+    CLASS_STOP, FIXED, LIMIT_ACCEPTED, OPEN_AFTER_CAP, OWNER_QUESTION, SECURITY_QUESTION, TECH_DEBT, assessed_entries,
+    entry_assessment, entry_values, is_stop_of, log_entry, log_lock, log_path, one_line, read_log, split_entries,
+    stopped_assessments, title_and_place, with_entries, write_log,
 )
 from _paths import entry_matches, marker_root  # noqa: E402
-from threat_model import Model, NoModel, load_model  # noqa: E402
+from profile_check import HARNESS_SCHEMA, SCHEMA_NAME, check_profile, load_schema, parse_profile  # noqa: E402
+from threat_model import PROFILE_NAME, Model, NoModel, load_model  # noqa: E402
 
 COMPLETED = ("done", "done_with_concerns")
 RED_TIMEOUT = 600
@@ -70,6 +81,8 @@ NOT_RUN = "defect: the red check did not run: "
 HOME_CLAUDE = "~/.claude/"
 NO_BASE = "{} is no commit before HEAD; give the commit before the fix"
 NEEDS_ANSWER = (SECURITY_QUESTION, OPEN_AFTER_CAP)
+ANSWER_STATUS = {"record": TECH_DEBT, "accept": LIMIT_ACCEPTED}
+RUN_AGAIN = "correct this, then run the command again"
 
 
 def git(*args: str) -> subprocess.CompletedProcess:
@@ -795,50 +808,146 @@ def cmd_rule(args: argparse.Namespace) -> int:
     return 0
 
 
-class NotFixed(Exception):
-    """Why an entry does not get the Status fixed, and what to do."""
+class Refused(Exception):
+    """Why a command changes no entry of the findings log, and what to do."""
 
 
-def fixed_entry(entry: str, changed: str, lines: int) -> str:
-    """Return the entry with the Status fixed, what the fix changed and its lines; raise NotFixed without an approval."""
-    values = entry_values(entry)
-    status = values.get("Status", "none")
-    if status != TECH_DEBT and not (status in NEEDS_ANSWER and "Owner answer" in values):
-        raise NotFixed(f'the entry has the Status "{status}" and no fix that the owner approved; name an entry with '
-                       f'the Status "{TECH_DEBT}", or a question with a line "- Owner answer:"')
-    written = f"- Status: {FIXED}\n- Changed: {changed}\n- Lines: {lines}"
+def with_status(entry: str, status: str, *lines: str) -> str:
+    """Return the entry with the Status, and the lines below it."""
+    written = "\n".join([f"- Status: {status}", *lines])
     return re.sub(r"(?m)^- Status: [^\r\n]*", lambda _: written, entry, count=1)
 
 
-def set_fixed(args: argparse.Namespace) -> None:
-    """Write the entry of the log as fixed; raise NotFixed when that is not possible."""
-    changed = one_line(args.changed)
-    if not changed:
-        raise NotFixed("--changed is empty; say what the fix changed")
-    base = commit_before(args.base, "HEAD")
-    if base is None:
-        raise NotFixed(NO_BASE.format(args.base))
-    lines = fix_lines(base, "HEAD")
-    log = log_path(git("rev-parse", "--show-toplevel").stdout.strip(), args.plan)
+def fixed_entry(entry: str, changed: str, lines: int) -> str:
+    """Return the entry with the Status fixed, what the fix changed and its lines; raise Refused without an approval."""
+    values = entry_values(entry)
+    status = values.get("Status", "none")
+    if status != TECH_DEBT and not (status in NEEDS_ANSWER and "Owner answer" in values):
+        raise Refused(f'the entry has the Status "{status}" and no fix that the owner approved; name an entry with '
+                      f'the Status "{TECH_DEBT}", or a question with a line "- Owner answer:"')
+    return with_status(entry, FIXED, f"- Changed: {changed}", f"- Lines: {lines}")
+
+
+def change_entry(root: str, args: argparse.Namespace, change: Callable[[str], str]) -> None:
+    """Replace the entry of the log with what change returns for it, under the lock of the log."""
+    log = log_path(root, args.plan)
     with log_lock(log):
         chunks = split_entries(read_log(str(log))[0])
         number = next((i for i, chunk in enumerate(chunks) if chunk.startswith(f"## {args.entry}. ")), None)
         if number is None:
-            raise NotFixed(f"{log} has no entry {args.entry}; name an entry in the form F<n>")
-        chunks[number] = fixed_entry(chunks[number], changed, lines)
+            raise Refused(f"{log} has no entry {args.entry}; name an entry in the form F<n>")
+        chunks[number] = change(chunks[number])
         write_log(log, "".join(chunks))
 
 
-def cmd_fixed(args: argparse.Namespace) -> int:
+def set_fixed(args: argparse.Namespace) -> None:
+    """Write the entry of the log as fixed; raise Refused when that is not possible."""
+    changed = one_line(args.changed)
+    if not changed:
+        raise Refused("--changed is empty; say what the fix changed")
+    base = commit_before(args.base, "HEAD")
+    if base is None:
+        raise Refused(NO_BASE.format(args.base))
+    lines = fix_lines(base, "HEAD")
+    change_entry(git("rev-parse", "--show-toplevel").stdout.strip(), args,
+                 lambda entry: fixed_entry(entry, changed, lines))
+
+
+def accept_limit(root: Path, component: str, name: str, text: str) -> None:
+    """Add the accepted limit to the profile of the checkout; raise Refused when the project cannot take it."""
     try:
-        set_fixed(args)
-    except NotFixed as error:
+        model = load_model(root)
+    except NoModel as error:
+        raise Refused(f"{no_model_reason(error)}; {RUN_AGAIN}") from error
+    except RuntimeError as error:
+        raise Refused(str(error)) from error
+    if ACCEPT not in options({"assessment": {"component": component}}, model, False):
+        raise Refused(f"the project takes no accepted limit for the component {component}; choose another answer")
+    path = root / PROFILE_NAME
+    with open(path, encoding="utf-8", newline="") as handle:
+        old = handle.read()
+    try:
+        new = add_limit(old, component, name, text)
+    except ValueError as error:
+        raise Refused(f"{error}; correct --name or --text, or add the limit to {PROFILE_NAME} by hand and run the "
+                      "command again") from error
+    schema = root / SCHEMA_NAME
+    defects = check_profile(parse_profile(new, PROFILE_NAME)[0],
+                            load_schema(schema if schema.exists() else HARNESS_SCHEMA)[0])
+    if defects:
+        raise Refused(f"{defects[0]}; {RUN_AGAIN}")
+    mode = path.stat().st_mode
+    write_log(path, new)
+    path.chmod(mode)
+
+
+def set_answer(args: argparse.Namespace) -> None:
+    """Write the answer of the owner into the entry of the log; raise Refused when that is not possible."""
+    answer = one_line(args.owner_answer)
+    if not answer:
+        raise Refused("--owner-answer is empty; give the answer of the owner")
+    if args.option == "accept" and (args.name is None or args.text is None):
+        raise Refused("--option accept has no name or no text; give --name and --text")
+    root = git("rev-parse", "--show-toplevel").stdout.strip()
+
+    def answered(entry: str) -> str:
+        values = entry_values(entry)
+        status = values.get("Status", "none")
+        if status not in NEEDS_ANSWER:
+            raise Refused(f'the entry has the Status "{status}"; name an entry with the Status '
+                          f'"{SECURITY_QUESTION}" or "{OPEN_AFTER_CAP}"')
+        if "Owner answer" in values:
+            raise Refused(f'the entry has the owner answer "{values["Owner answer"]}"; name an entry with no answer')
+        if args.option == "accept":
+            component = str(entry_assessment(entry).get("component", NO_COMPONENT))
+            accept_limit(Path(root), component, args.name, args.text)
+        return with_status(entry, ANSWER_STATUS.get(args.option, status), f"- Owner answer: {answer}")
+
+    change_entry(root, args, answered)
+
+
+def run_change(change: Callable[[argparse.Namespace], None], args: argparse.Namespace) -> int:
+    """Run a command that changes one entry of the log; print why it is refused, and return the exit code."""
+    try:
+        change(args)
+    except Refused as error:
         cause = str(error)
     except (OSError, UnicodeError) as error:
-        cause = f"{error}; correct this, then run the command again"
+        cause = f"{error}; {RUN_AGAIN}"
     else:
         return 0
     print(f"report.py: {one_line(cause)}", file=sys.stderr)
+    return 1
+
+
+def cmd_fixed(args: argparse.Namespace) -> int:
+    return run_change(set_fixed, args)
+
+
+def cmd_answer(args: argparse.Namespace) -> int:
+    return run_change(set_answer, args)
+
+
+def cmd_record_debt(args: argparse.Namespace) -> int:
+    root = git("rev-parse", "--show-toplevel").stdout.strip()
+    log = log_path(root, args.plan)
+    main_root = Path(marker_root(root))
+    path = debt_path(main_root)
+    count = 0
+    try:
+        if log.is_file():
+            log_text = read_log(str(log))[0]
+            keep_out_of_git(main_root)
+            count = record(log_text, log.stem, date.today().isoformat(), path, args.unanswered)
+    except NotIgnored as error:
+        cause = str(error)
+    except (OSError, UnicodeError) as error:
+        cause = f"cannot write {path}: {error}"
+    else:
+        print(f"recorded: {count}\nlist: {path}")
+        return 0
+    print(f"report.py: the local list was not written: {one_line(cause)}. The findings are only in {log}.",
+          file=sys.stderr)
     return 1
 
 
@@ -882,6 +991,18 @@ def build_parser() -> argparse.ArgumentParser:
     fixed.add_argument("--base", required=True)
     fixed.add_argument("--changed", required=True)
     fixed.set_defaults(run=cmd_fixed)
+    answer = commands.add_parser("answer")
+    answer.add_argument("--plan", required=True)
+    answer.add_argument("--entry", required=True)
+    answer.add_argument("--option", required=True, choices=("fix", "record", "accept", "reject"))
+    answer.add_argument("--owner-answer", required=True)
+    answer.add_argument("--name")
+    answer.add_argument("--text")
+    answer.set_defaults(run=cmd_answer)
+    record_debt = commands.add_parser("record-debt")
+    record_debt.add_argument("--plan", required=True)
+    record_debt.add_argument("--unanswered", action="store_true")
+    record_debt.set_defaults(run=cmd_record_debt)
     return parser
 
 
