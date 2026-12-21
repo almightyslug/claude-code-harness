@@ -81,6 +81,8 @@ class ProfileFactsTest(unittest.TestCase):
                          {"guards-catch-mistakes": GUARDS_TEXT})
         self.assertEqual(PROFILE["components"]["stage-session"]["accepted"],
                          {"runs-commands": RUNS_TEXT})
+        self.assertEqual(PROFILE["components"]["repo-files"].get("keeps"), ["unfixed-findings"])
+        self.assertEqual(PROFILE["data"]["unfixed-findings"]["class"], "restricted")
         self.assertEqual(PROFILE["components"]["threat-model"]["kind"], "job")
         self.assertEqual(PROFILE["flows"]["stage-threat-model"]["to"], "threat-model")
         self.assertEqual(PROFILE["flows"]["run-threat-model"]["from"], "developer")
