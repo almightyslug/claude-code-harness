@@ -17,6 +17,10 @@ MEDIUM = {"damage": "medium"}
 RUNNER = {"component": "runner", "entry": "test-request"}
 ROUNDS = "- Reason: two fix rounds did not close it"
 SAME = {"title": "Same", "class": "class-s1"}
+OTHER_CLASS = {"title": "Same", "class": "class-s2"}
+HIGH = {"severity": "important", "fields": {"damage": "high"}}
+QUESTION, CAP, DEBT, STOP = "security question", "open after cap", "technical debt", "class stop"
+NO_PATH, GONE, REPAIRED = "closed: no path", "closed: gone", "fixed"
 
 
 def medium(**over: object) -> dict:
@@ -219,12 +223,40 @@ class SharedPlaceTest(FixedCase):
 
     def test_a_replaced_judgement_hides_no_other_finding(self):
         lower = medium(in_task=False, **SAME)
-        other = security("S2", in_task=False, **{**SAME, "class": "class-s2"})
+        other = security("S2", in_task=False, **OTHER_CLASS)
         for name, findings in (("the replacement first", [lower, other]), ("the other finding first", [other, lower])):
             with self.subTest(name):
                 self.log.unlink(missing_ok=True)
                 self.route(security(in_task=False, **SAME))
                 self.assert_same_after_each_route("technical debt", "security question", findings=findings, task=FINAL)
+
+
+class SeveralInLogTest(FixedCase):
+    """The log has several entries with one title and place; each row is a name, the reports and the Statuses."""
+
+    def check(self, rows: list[tuple[str, list[tuple], list[str]]]) -> None:
+        """Route the reports of each row and compare the Statuses; the last report again changes nothing."""
+        for name, reports, wanted in rows:
+            with self.subTest(name):
+                self.log.unlink(missing_ok=True)
+                for task, rnd, *findings in reports:
+                    self.route(*findings, task=task, rnd=rnd)
+                self.assertEqual([entry_values(text)["Status"] for text in self.entries()], wanted)
+                before = self.log.read_bytes()
+                self.route(*findings, task=task, rnd=rnd)
+                self.assertEqual(self.log.read_bytes(), before)
+
+    def test_f38_each_class_has_its_own_entry(self):
+        first, second = security(in_task=False, **SAME), security("S2", in_task=False, **OTHER_CLASS)
+        self.check([
+            ("an empty log", [(1, 0, first, second)], [QUESTION, QUESTION]),
+            ("a log with the first finding", [(1, 0, first), (FINAL, 0, first, second)], [QUESTION, QUESTION]),
+            ("the second finding first", [(1, 0, first), (FINAL, 0, second, first)], [QUESTION, QUESTION]),
+            ("fixed in one round", [(1, 0, security(**SAME), security("S2", **OTHER_CLASS)),
+                                    (1, 1, addressed(**SAME), addressed("S2", **OTHER_CLASS))], [REPAIRED, REPAIRED]),
+            ("one finding that gets another class", [(1, 0, first), (FINAL, 0, second)], [QUESTION]),
+        ])
+        self.assertIn("- Class: class-s2", self.entry())
 
 
 class LaterTaskTest(SecurityCase):

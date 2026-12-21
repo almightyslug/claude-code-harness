@@ -25,6 +25,7 @@ FIXED = "fixed"
 CLASS_STOP = "class stop"
 OPEN_AFTER_CAP = "open after cap"
 OPEN_STATUSES = (SECURITY_QUESTION, OPEN_AFTER_CAP, TECH_DEBT)
+JUDGEMENT = ("component", "class", "result", "level")
 ENTRY_HEADING = re.compile(r"^## F(\d+)\. (.*)$")
 # Each key that the entry of a finding, and of a settled item, can have; put_entry keeps a line with another key
 # as a line by hand.
@@ -102,8 +103,8 @@ def entry_assessment(entry: str) -> dict:
     return found if isinstance(found, dict) else {}
 
 
-def assessed_entries(text: str) -> set[tuple[str, str, str, str, str, str]]:
-    """Return title, place, component, result, level and Status of each entry with an assessment.
+def assessed_entries(text: str) -> set[tuple[str, ...]]:
+    """Return title, place, component, class, result, level and Status of each entry with an assessment.
 
     The Status is an empty text when it is neither CLASS_STOP nor FIXED.
     """
@@ -112,9 +113,8 @@ def assessed_entries(text: str) -> set[tuple[str, str, str, str, str, str]]:
         assessment = entry_assessment(entry)
         if assessment:
             values = entry_values(entry)
-            component, result, level = (str(assessment.get(key, "")) for key in ("component", "result", "level"))
             status = values.get("Status")
-            found.add((values["Title"], values.get("Where", ""), component, result, level,
+            found.add((values["Title"], values.get("Where", ""), *(str(assessment.get(key, "")) for key in JUDGEMENT),
                        status if status in (CLASS_STOP, FIXED) else ""))
     return found
 

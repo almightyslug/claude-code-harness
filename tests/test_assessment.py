@@ -101,17 +101,17 @@ class AssessmentTest(unittest.TestCase):
             item = assessed(result)
             return log_entry(1, item, "Task 1", status, extra={"Assessment": assessment_line(item, found)})
 
-        known = ("Title", "src/a.py:3", "runner", "path", "high")
+        known = ("Title", "src/a.py:3", "runner", "code-execution", "path", "high")
         rows = [
             ("an open question", entry("security question", "high"), {(*known, "")}),
             ("a class stop", entry("class stop", "high"), {(*known, "class stop")}),
             ("a fixed finding", entry("fixed", "high"), {(*known, "fixed")}),
-            ("a closed finding", entry("closed: gone", "", "gone"), {(*known[:3], "gone", "", "")}),
+            ("a closed finding", entry("closed: gone", "", "gone"), {(*known[:4], "gone", "", "")}),
             ("no assessment", log_entry(1, assessed(), "Task 1", "class stop"), set()),
             ("an assessment that a person broke", entry("fixed", "high").replace('"class":', "class:"), set()),
             ("an assessment that is no object", log_entry(1, assessed(), "Task 1", extra={"Assessment": "[1]"}), set()),
             ("two entries", entry("fixed", "high") + "\n" + entry("fixed", "low"),
-             {(*known, "fixed"), (*known[:4], "low", "fixed")}),
+             {(*known, "fixed"), (*known[:5], "low", "fixed")}),
         ]
         for name, text, expected in rows:
             with self.subTest(name):
