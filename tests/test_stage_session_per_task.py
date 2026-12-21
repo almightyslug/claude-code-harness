@@ -11,7 +11,7 @@ from tests.test_stage_start import ERROR_RESULT, STAGE_DIR, result_file, writes
 DRIVER = f"{STAGE_DIR}/driver.json"
 FIRST_PROMPT = "You are the execution stage session"
 OPEN_DRIVER = {
-    "task": 4, "session_end": False,
+    "task": 4, "session_end": False, "tasks": {"4": {"phase": "implement"}},
     "issued": {"kind": "resume", "agent": "implementer", "agent_id": "a1"},
     "running": {"task": 4, "agent": "implementer", "kind": "resume", "agent_id": "a1"},
 }

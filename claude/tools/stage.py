@@ -1257,22 +1257,16 @@ def first_sentence(text: str) -> str:
 def driver_position(cycle: Cycle) -> tuple[int, list[int]] | None:
     """Return the current task and the finished tasks of the driver state, or None when it is unreadable."""
     data, defect = load_json(cycle.folder / "driver.json")
-    if defect is not None or not isinstance(data, dict):
+    if defect is not None:
         return None
-    task, tasks = data.get("task"), data.get("tasks")
-    if type(task) is not int or not isinstance(tasks, dict):
-        return None
-    finished = sorted(
-        int(number) for number, item in tasks.items()
-        if number.isdigit() and isinstance(item, dict) and item.get("phase") == "complete"
-    )
-    return task, finished
+    finished = sorted(int(number) for number, item in data["tasks"].items() if item["phase"] == "complete")
+    return data["task"], finished
 
 
 def stopped_message(cycle: Cycle, stage: str, state: dict) -> str:
     """Return the sentence that tells the owner what stopped the stage and which command goes on."""
     where, finished = "", ""
-    position = driver_position(cycle) if stage == "execution" and cycle.plan is not None else None
+    position = driver_position(cycle) if stage == "execution" else None
     if position is not None:
         task, done = position
         total = len(PLAN_TASK_HEADING.findall(cycle.plan.read_text()))
