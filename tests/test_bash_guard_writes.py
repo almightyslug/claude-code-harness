@@ -7,7 +7,13 @@ import unittest
 from pathlib import Path
 
 from tests.helpers import git_repo, hook_json, run_hook, temp_home
-from tests.test_focus import check_stage_denials, check_unreadable_focus
+from tests.test_focus import STAGE, check_stage_denials, check_unreadable_focus
+
+PATTERN_DENIAL = (
+    "{word} holds a character of a shell pattern (*, ?, [, {{ or }}), so this command can change other files. "
+    "Write the command again with the plain name of each file. "
+    "Change a file whose real name holds such a character with the Edit or Write tool."
+)
 
 
 class BashGuardWritesTest(unittest.TestCase):
@@ -69,6 +75,45 @@ class BashGuardWritesTest(unittest.TestCase):
 
     def test_bash_write_with_an_unreadable_focus_is_denied(self):
         check_unreadable_focus(self, self.repo, self.sed_denial)
+
+    def set_focus(self, files: list[str], added: list[str]) -> None:
+        widened = [{"path": path, "reason": "r"} for path in added]
+        (self.repo / ".claude" / "focus" / "A.json").write_text(json.dumps(
+            {"symptom": "s", "task": "t", "files": files, "widened": widened}))
+
+    def test_added_file_opens_no_shell_pattern(self):
+        rows = [(path, path) for path in (
+            ".githu[b]/ci.yml", ".github/*.yml", ".github/c?.yml", ".github/{ci,x}.yml",
+            "src/[b].py", "src/*.py", "src/?.py", "src/{b,c}.py",
+        )] + [
+            ("x,.github/ci.yml}", "{a/../x,.github/ci.yml}"),
+            ("x,.github/ci.yml", "{a/../x,.github/workflows}/../ci.yml"),
+        ]
+        for added, word in rows:
+            self.set_focus(["src/a.py"], [added])
+            for env in (STAGE, None):
+                with self.subTest(word=word, env=env):
+                    self.assertEqual(self.sed_denial(word, env), PATTERN_DENIAL.format(word=word))
+
+    def test_each_command_with_the_pattern_of_an_added_file_is_denied(self):
+        for added, command, word in (
+            (".githu[b]/ci.yml", "echo x > .githu[b]/ci.yml", ".githu[b]/ci.yml"),
+            (".githu[b]/ci.yml", "cd .githu[b] && touch ci.yml", ".githu[b]/ci.yml"),
+            ("app/[id]/page.tsx", "touch 'app/[id]/page.tsx'", "app/[id]/page.tsx"),
+            ("CLAUDE.md,z}", "cp s/{a/CLAUDE.md,z} .", "./CLAUDE.md,z}"),
+        ):
+            with self.subTest(command=command):
+                self.set_focus(["src/a.py"], [added])
+                out = self.call(command)
+                self.assertNotEqual(out, {}, "the write passed")
+                self.assertEqual(self.decision(out), ("deny", "bash_guard: " + PATTERN_DENIAL.format(word=word)))
+
+    def test_plain_added_name_and_planned_pattern_pass(self):
+        self.set_focus(["src/*.py", "app/[id]/page.tsx"], ["tests/w.py", "tests/a b.py"])
+        for command in ("touch tests/w.py", "touch 'tests/a b.py'", "cd tests && touch w.py", "touch src/x.py",
+                        "sed -i '' s/a/b/ src/*.py", "touch 'app/[id]/page.tsx'"):
+            with self.subTest(command=command):
+                self.assertEqual(self.call(command), {})
 
     def test_sed_inplace_inside_focus_passes(self):
         self.assertEqual(self.call("sed -i '' 's/a/b/' src/a.py"), {})

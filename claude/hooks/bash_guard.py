@@ -450,12 +450,13 @@ def _default_branch(cwd: str) -> str | None:
     return None
 
 
-def _resolved_targets(command: str, cwd: str) -> tuple[list[str], bool, list[str]]:
+def _resolved_targets(command: str, cwd: str) -> tuple[list[str], list[str], bool, list[str]]:
+    """Return the real path and the word of each write target, whether a target did not resolve, and the names."""
     try:
-        targets, unknown, names = write_targets(parse(command), {}, cwd)
+        words, unknown, names = write_targets(parse(command), {}, cwd)
     except ParseError:
-        return [], True, []
-    return [os.path.realpath(os.path.join(cwd, t)) for t in targets], unknown, names
+        return [], [], True, []
+    return [os.path.realpath(os.path.join(cwd, word)) for word in words], words, unknown, names
 
 
 def _only_reads(seg: Segment) -> bool:
@@ -741,8 +742,9 @@ def _decision(kind: str, reason: str) -> dict:
     }
 
 
-def _focus_denial(targets: list[str], root: str, session_id: str | None) -> dict | None:
-    inside = [t for t in targets if t.startswith(root + os.sep)]
+def _focus_denial(targets: list[str], words: list[str], root: str, session_id: str | None) -> dict | None:
+    # Only the word shows each shell pattern: the real path of "{a/../b,c}/../d" holds no brace.
+    inside = [(target, word) for target, word in zip(targets, words) if target.startswith(root + os.sep)]
     if not session_id or not inside:
         return None
     focus_path = os.path.relpath(focus_file(root, session_id), root)
@@ -752,9 +754,9 @@ def _focus_denial(targets: list[str], root: str, session_id: str | None) -> dict
         return _decision("deny", unreadable_focus(focus_path, str(exc)))
     if focus is None:
         return None
-    for target in inside:
-        if not focus_allows(root, focus, target, bash=True):
-            return _decision("deny", focus_denial(root, focus, target, focus_path))
+    for target, word in inside:
+        if not focus_allows(root, focus, target, word):
+            return _decision("deny", focus_denial(root, focus, target, focus_path, word))
     return None
 
 
@@ -793,7 +795,7 @@ def _protected_command_denial(command: str, cwd: str) -> dict | None:
     reason = None
     if _PARSER_READY:
         try:
-            targets, _, names = _resolved_targets(command, cwd)
+            targets, _, _, names = _resolved_targets(command, cwd)
         except Exception:
             # The string rule holds when the parser fails; main reports the failure when the string rule is silent.
             targets, names = [], []
@@ -875,7 +877,7 @@ def _short_path_reason(command: str, cwd: str) -> str:
 
 
 def _pre_tool_use(command: str, cwd: str, git_root: str | None, root: str, session_id: str | None) -> dict | None:
-    targets, unknown, _ = _resolved_targets(command, cwd)
+    targets, words, unknown, _ = _resolved_targets(command, cwd)
     current = default = None
     if git_root:
         current = _git(cwd, "branch", "--show-current") or None
@@ -898,7 +900,7 @@ def _pre_tool_use(command: str, cwd: str, git_root: str | None, root: str, sessi
     lint_errors = _commit_gate(command, cwd)
     if lint_errors:
         return _decision("deny", "Fix the message before the commit.\n" + lint_errors)
-    denial = _focus_denial(targets, root, session_id)
+    denial = _focus_denial(targets, words, root, session_id)
     if denial:
         return denial
     if _holds_grant_flag(command, cwd):
@@ -930,7 +932,7 @@ def _pre_tool_use(command: str, cwd: str, git_root: str | None, root: str, sessi
 
 
 def _post_tool_use(command: str, cwd: str, root: str, session_id: str | None) -> None:
-    targets, unknown, _ = _resolved_targets(command, cwd)
+    targets, _, unknown, _ = _resolved_targets(command, cwd)
     guards, label = _config_targets(command, targets, unknown, cwd, root)
     session = session_id or "no-session"
     if not guards and label is None:
@@ -945,7 +947,7 @@ def _post_tool_use(command: str, cwd: str, root: str, session_id: str | None) ->
 
 
 def _release_prompts(command: str, cwd: str, root: str, session_id: str | None) -> None:
-    targets, unknown, _ = _resolved_targets(command, cwd)
+    targets, _, unknown, _ = _resolved_targets(command, cwd)
     guards, _ = _config_targets(command, targets, unknown, cwd, root)
     for guard in guards:
         release_prompt(session_id or "no-session", marker_root(cwd), guard)

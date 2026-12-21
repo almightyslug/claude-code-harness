@@ -196,9 +196,12 @@ class FocusGuardTest(unittest.TestCase):
         focus = self.repo / ".claude" / "focus" / "A.json"
         focus.write_text(json.dumps({"symptom": "s", "task": "t", "files": ["src/a.py"],
                                      "widened": [{"path": "*[/tests/]*", "reason": "r"},
+                                                 {"path": "app/[id]/page.tsx", "reason": "r"},
+                                                 {"path": "src/{b,c}?.py", "reason": "r"},
                                                  {"path": "tests/w.py", "reason": "r"}]}))
         for rel, allowed in (("tests/w.py", True), ("src/other.py", False), ("tests/other.py", False),
-                             ("*[/tests/]*", True)):
+                             ("*[/tests/]*", True), ("app/[id]/page.tsx", True), ("app/i/page.tsx", False),
+                             ("src/{b,c}?.py", True), ("src/b1.py", False)):
             with self.subTest(rel=rel):
                 self.assertEqual(hook_json(self.edit("A", rel)) == {}, allowed)
 

@@ -40,6 +40,11 @@ INPUT_DENIAL = (
     "The edit is refused: the guard could not read the tool input ({cause}). Try the edit once more. "
     "When it is refused again, hand back blocked with this text."
 )
+PATTERN_TEXT = (
+    "{word} holds a character of a shell pattern (*, ?, [, {{ or }}), so this command can change other files. "
+    "Write the command again with the plain name of each file. "
+    "Change a file whose real name holds such a character with the Edit or Write tool."
+)
 SEPARATE_TEXT = "Guard files of the harness (~/.claude/hooks/, settings files) ask separately."
 
 
@@ -148,8 +153,13 @@ def owner_path(root: str, path: str) -> bool:
     return os.path.isfile(os.path.join(root, "claude", "tools", "guard_paths.py")) and _is_harness_guard(rel)
 
 
-def focus_denial(root: str, focus: dict, target: str, focus_path: str) -> str:
-    """Return the denial text for a write to the real path target that the focus contract at focus_path refuses."""
+def focus_denial(root: str, focus: dict, target: str, focus_path: str, word: str | None = None) -> str:
+    """Return the denial text for a write to the real path target that the focus contract at focus_path refuses.
+
+    word is the target as a shell command names it.
+    """
+    if word is not None and _shell_expands(word):
+        return PATTERN_TEXT.format(word=word)
     rel = os.path.relpath(target, root)
     if os.environ.get(STAGE_SESSION_VAR):
         who = (
@@ -180,18 +190,20 @@ def unreadable_focus(focus_path: str, cause: str) -> str:
     return f"{focus_path} is unreadable ({cause}). Fix or delete it before editing."
 
 
-def focus_allows(root: str, focus: dict, target: str, bash: bool = False) -> bool:
+def focus_allows(root: str, focus: dict, target: str, word: str | None = None) -> bool:
     """Tell whether the focus contract permits a write to target.
 
-    With bash=True a path under a build or cache directory is also permitted.
+    word is the target as a shell command names it. With a word, a path under a build or cache directory is
+    also permitted, and an added file is permitted only when the shell cannot expand the word to other files.
     """
     rel = os.path.relpath(target, root)
-    if rel in [entry["path"] for entry in focus.get("widened", [])]:
+    literal = word is None or not _shell_expands(word)
+    if literal and rel in [entry["path"] for entry in focus.get("widened", [])]:
         return True
     for pattern in focus.get("files", []) + ALWAYS_ALLOWED:
         if entry_matches(rel, pattern) or fnmatch.fnmatch(rel, pattern):
             return True
-    return bash and any(part in SAFE_BUILD_DIRS for part in rel.split(os.sep))
+    return word is not None and any(part in SAFE_BUILD_DIRS for part in rel.split(os.sep))
 
 
 def is_protected(path: str, cwd: str, root: str) -> bool:
@@ -334,6 +346,11 @@ def display_path(real: str, root: str) -> str:
     if real.startswith(HOME + os.sep):
         return "~/" + os.path.relpath(real, HOME)
     return real
+
+
+def _shell_expands(word: str) -> bool:
+    # The target of a copy keeps the last part of its source, which can cut the opening brace off a brace group.
+    return is_pattern(word) or "}" in word
 
 
 def _is_harness_guard(rel: str) -> bool:
