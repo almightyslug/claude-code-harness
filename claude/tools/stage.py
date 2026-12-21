@@ -479,7 +479,8 @@ PROMPT_SCOPE = {
         "When the action is end-session, end your turn at once: stage.py continues in a new session. "
         "After a dispatch or a resume of an agent, wait for its hand-back before you end your turn: "
         "the end of your turn ends this session and stops every agent that still runs. "
-        "Settle the cases of \"Decisions the stage settles\" in execution.md without an owner question. "
+        "When the action lists numbered items, do what \"Decisions the stage settles\" in execution.md says: "
+        "ask the owner only about the items marked (owner), and settle the others yourself. "
         "Stop before end of cycle step 1. "
     ),
     "final-review": (
