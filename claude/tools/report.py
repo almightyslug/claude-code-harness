@@ -16,6 +16,9 @@ route --head names the commit that the review package ends with; an agent of the
 route --fix-base names the commit before the fix round; a re-reviewer needs it. An addressed security path of the
 level critical or high gets an entry with the Status fixed, what changed and the changed lines without tests.
 route keeps each report that it refuses, and demands each finding of a refused report of the agent.
+route keeps each report of a task review and of the final review as a findings file in the workspace.
+route puts a finding whose fix the reviewer refused into no fix round while its entry in the log has no answer of the
+owner.
 A security finding that a later review judges again keeps its entry: route replaces the judgement of the entry with the
 same title and place that waits for an answer of the owner or is technical debt. An entry that waits for an answer
 changes only for a finding of the same class.
@@ -61,17 +64,18 @@ sys.path.insert(0, os.path.join(TOOLS_DIR, "..", "hooks"))
 import _reports  # noqa: E402
 from _accepted_limits import add_limit  # noqa: E402
 from _assessment import (  # noqa: E402
-    ACCEPT, FIX, LAST_ROUND, NO_COMPONENT, Place, approved_texts, assessment_line, code_defects, finding_level,
+    ACCEPT, DANGEROUS, FIX, LAST_ROUND, NO_COMPONENT, Place, approved_texts, assessment_line, code_defects, finding_level,
     is_dangerous_path, known_assessment, no_model_reason, options, place, readable_lines,
 )
 from _debt_list import NotIgnored, debt_path, find_recorded, keep_out_of_git, record  # noqa: E402
 from _findings_log import (  # noqa: E402
     CLASS_STOP, CLOSED, FIXED, LIMIT_ACCEPTED, NEEDS_ANSWER, OPEN_AFTER_CAP, OWNER_QUESTION, SECURITY_QUESTION,
     TECH_DEBT, assessed_entries, entry_assessment, entry_value, entry_values, is_stop_of, log_entry, log_lock, log_path,
-    one_line, open_entry, read_log, replace_entry, split_entries, stopped_assessments, title_and_place, with_entries,
-    write_log,
+    one_line, open_entry, read_log, refused_entries, refused_places, replace_entry, split_entries,
+    stopped_assessments, title_and_place, with_entries, write_log,
 )
 from _paths import entry_matches, marker_root  # noqa: E402
+from _state import load_json, replace_json  # noqa: E402
 from profile_check import HARNESS_SCHEMA, SCHEMA_NAME, check_profile, load_schema, parse_profile  # noqa: E402
 from threat_model import PROFILE_NAME, Model, NoModel, load_model  # noqa: E402
 
@@ -90,6 +94,10 @@ FINAL_REVIEW = "final review"
 MAIN_SESSION = "main session"
 ANSWER_STATUS = {"record": TECH_DEBT, "accept": LIMIT_ACCEPTED}
 RUN_AGAIN = "correct this, then run the command again"
+REFUSED_REASON = "the agents described a fix three times and the reviewer refused each one, the last time because {}. {}"
+NO_CODE = "No code was written for it."
+EARLIER_FIX = "An earlier fix is in the branch and does not close the defect."
+CLOSE_CLASS = "Close the class"
 
 
 def git(*args: str) -> subprocess.CompletedProcess:
@@ -500,11 +508,12 @@ class LogRow(NamedTuple):
     options: list[str] | None = None
     extra: dict[str, str] | None = None
     only_replaces: bool = False
+    refused: bool = False
 
     def entry(self, number: int, source: str) -> str:
         answers = self.options
         if self.earlier and self.status == OPEN_AFTER_CAP:
-            answers = ["Close the class" if answer == FIX else answer for answer in answers or [FIX, "Accept the gap"]]
+            answers = [CLOSE_CLASS if answer == FIX else answer for answer in answers or [FIX, "Accept the gap"]]
         return log_entry(number, self.item, source, self.status, self.earlier, answers, self.extra)
 
 
@@ -622,6 +631,33 @@ def assessed_row(item: dict, found: str, decided: Place, facts: Facts) -> LogRow
     return LogRow(item, decided.status, options=answers, extra=extra)
 
 
+def refused_row(item: dict, found: str, because: str, facts: Facts) -> LogRow:
+    """Return the log row of a security path whose fix the reviewer refused: the owner gets it, or the debt list."""
+    if found not in DANGEROUS:
+        return assessed_row(item, found, Place("debt", TECH_DEBT, []), facts)._replace(refused=True)
+    sentence = EARLIER_FIX if item.get("state") == "not_addressed" else NO_CODE
+    reason = REFUSED_REASON.format(because.rstrip("."), sentence)
+    row = assessed_row(item, found, Place("cap", OPEN_AFTER_CAP, [reason]), facts)
+    return row._replace(options=[CLOSE_CLASS if answer == FIX else answer for answer in row.options],
+                        extra={**row.extra, "Asked by": FINAL_REVIEW}, refused=True)
+
+
+def with_refusal(row: LogRow, entries: dict[tuple[str, str], dict[str, str]]) -> LogRow | None:
+    """Return the row with the lines of its refusal, or None when an entry that counts the finding asks already."""
+    if not row.refused:
+        return row
+    key = title_and_place(row.item)
+    values = entries[key]
+    kept = ["Refused proposals", "Refused because"]
+    if (values["Title"], values.get("Where", "")) == key:
+        kept.append("Counts for")
+        if "Reason" in row.extra:
+            kept.append("Reason")
+    elif values.get("Status") in NEEDS_ANSWER:
+        return None
+    return row._replace(extra={**row.extra, **{name: values[name] for name in kept if name in values}})
+
+
 def fixed_row(item: dict, known: dict, lines: int, rnd: int) -> LogRow:
     """Return the log row of a finding that the fix round rnd closed with the changed lines."""
     return LogRow(item, FIXED, extra={
@@ -647,8 +683,12 @@ def shared_places(findings: list[dict]) -> set[tuple[str, str]]:
     return {key for key, count in Counter(map(title_and_place, parts)).items() if count > 1}
 
 
-def route_findings(report: dict, facts: Facts | None, labels: dict[str, list[str]], rnd: int) -> Routed:
-    """Give each open finding its place; facts is None when no finding needs an assessment."""
+def route_findings(report: dict, facts: Facts | None, labels: dict[str, list[str]], rnd: int,
+                   waiting: dict[tuple[str, str], str]) -> Routed:
+    """Give each open finding its place; facts is None when no finding needs an assessment.
+
+    waiting has the reason of the last refusal for each title and place that waits for the owner.
+    """
     rows, fixes, joins, stopped = [], [], [], []
     for item in report["findings"]:
         outside = outside_finding(item)
@@ -656,10 +696,14 @@ def route_findings(report: dict, facts: Facts | None, labels: dict[str, list[str
             rows += [LogRow(outside)] if outside else []
             continue
         earlier = labels.get(item["class"])
+        because = waiting.get(title_and_place(item))
         if _reports.needs_assessment(item, report["scope"]):
             found = finding_level(item, facts.model)
             if outside:
                 rows.append(assessed_row(outside, found, place(outside, found, rnd), facts))
+            if because is not None and item["assessment"]["result"] == "path":
+                rows.append(refused_row(item, found, because, facts))
+                continue
             decided = place(item, found, rnd)
             row = assessed_row(item, found, decided, facts)
             if decided.kind == "fix" and rnd == 1 and earlier:
@@ -675,6 +719,8 @@ def route_findings(report: dict, facts: Facts | None, labels: dict[str, list[str
         blocking = item["in_task"] is True and item["severity"] in ("critical", "important")
         if outside:
             rows.append(LogRow(outside))
+        if because is not None:
+            continue
         if blocking and rnd == LAST_ROUND:
             rows.append(LogRow(item, OPEN_AFTER_CAP, earlier))
         elif blocking and rnd == 1 and earlier:
@@ -689,6 +735,23 @@ def route_findings(report: dict, facts: Facts | None, labels: dict[str, list[str
     else:
         rows += [row for _, row in joins]
     return Routed(rows, fixes, stopped)
+
+
+def keep_findings(workspace: str, task: str | None, rnd: int, report: dict) -> None:
+    """Write the report into the findings file of its review; a plan review has none.
+
+    A task review replaces the file of its round. The final review takes the first number from its round on that
+    has no file or already holds this report.
+    """
+    if report["scope"] == "plan":
+        return
+    os.makedirs(workspace, exist_ok=True)
+    if task:
+        path = Path(workspace, f"task-{task}-findings-{rnd}.json")
+    else:
+        while (path := Path(workspace, f"final-findings-{rnd}.json")).exists() and load_json(path)[0] != report:
+            rnd += 1
+    replace_json(path, report)
 
 
 def lost_defects(refused: list[dict], findings: list[dict], model: Model | None) -> list[str]:
@@ -770,7 +833,10 @@ def route_report(args: argparse.Namespace) -> int:
         return 1
 
     rnd = args.round or 0
-    rows, fixes, stopped = route_findings(report, facts, labels, rnd)
+    keep_findings(workspace, args.task, rnd, report)
+    rows, fixes, stopped = route_findings(report, facts, labels, rnd, refused_places(log_text))
+    entries = refused_entries(log_text)
+    rows = [kept for row in rows if (kept := with_refusal(row, entries))]
     if fixed:
         lines = fix_lines(fix_base, head)
         rows += [fixed_row(item, known, lines, rnd) if is_dangerous_path(known) else gone_row(item, known)

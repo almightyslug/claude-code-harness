@@ -10,7 +10,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import GIT_ENV, TOOLS, git, git_repo
+from tests.helpers import GIT_ENV, TOOLS, git, git_repo, write
+
+sys.path.insert(0, str(TOOLS))
+from _findings_log import entry_values, log_entry  # noqa: E402
 
 SLUG = "plan-x"
 LOG_HEAD = """# Findings log: plan-x
@@ -32,6 +35,29 @@ def finding(fid: str, **over: object) -> dict:
             "class": "class-" + fid.lower()}
     item.update(over)
     return item
+
+
+def security(severity: str = "important", damage: str = "high", **over: object) -> dict:
+    """Return the security finding I1 of the result path on src/a.py."""
+    assessment = {"result": "path", "component": "runner", "who": "a user", "entry": "src/a.py:1",
+                  "reaches": "the data", "stride": "tampering", "damage": damage, "ease": "at-will", "controls": [],
+                  "closes": "class", "class_point": "src/a.py:1", "changes_approved": False}
+    item = {"severity": severity, "kind": "security", "where": "src/a.py:2", "assessment": assessment}
+    return finding("I1", **{**item, **over})
+
+
+def medium(**over: object) -> dict:
+    return security("minor", "medium", **over)
+
+
+def refused_entry(item: dict, status: str, tail: str = "", **extra: str) -> str:
+    """Return the log entry 4 of a finding whose fix the reviewer refused three times."""
+    lines = {**extra, "Refused proposals": "3", "Refused because": "the class stays open."}
+    return log_entry(4, {**item, "fix_cost": "small"}, "final review", status, extra=lines) + tail
+
+
+def assessed(item: dict) -> str:
+    return json.dumps({**item["assessment"], "class": item["class"], "level": item["assessment"]["damage"]})
 
 
 def head_commit(repo: Path) -> str:
@@ -665,6 +691,149 @@ class ReportRouteTest(unittest.TestCase):
         res = self.re_review([finding("F9", **{"class": "c-d"})], rnd=2)
         self.assertEqual(res.returncode, 1)
         self.assertIn("a-b", res.stdout)
+
+    def findings_files(self) -> list[str]:
+        return sorted(path.name for path in self.workspace.glob("*findings*"))
+
+    def saved(self, name: str) -> dict:
+        return json.loads((self.workspace / name).read_text())
+
+    def branch_route(self, *findings: dict, rnd: int = 0):
+        res = self.route(self.report(list(findings), scope="branch"), "--round", str(rnd),
+                         agent_type="branch-reviewer")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return res
+
+    def test_route_keeps_the_findings(self) -> None:
+        kept = [finding("I1"), finding("M1", severity="minor"), finding("A1", state="addressed")]
+        task_0, final_0, final_1 = "task-2-findings-0.json", "final-findings-0.json", "final-findings-1.json"
+        with self.subTest("a plan review"):
+            self.route(self.report([finding("I1", where="Task 3")], scope="plan"), agent_type="plan-reviewer")
+            self.assertEqual(self.findings_files(), [])
+        task, final = self.report(kept), self.report(kept, scope="branch")
+        self.task_route(task)
+        self.branch_route(*kept)
+        self.assertEqual(self.findings_files(), [final_0, task_0])
+        self.assertEqual((self.saved(task_0), self.saved(final_0)), (task, final))
+        with self.subTest("the same final report again, then another one"):
+            self.branch_route(*kept)
+            self.assertEqual(self.findings_files(), [final_0, task_0])
+            self.branch_route(finding("I2"))
+            self.branch_route(finding("I2"))
+            self.assertEqual(self.findings_files(), [final_0, final_1, task_0])
+            self.assertEqual(self.saved(final_0), final)
+        with self.subTest("another report of the task"):
+            other = self.report([finding("I2")])
+            self.task_route(other)
+            self.assertEqual(self.saved(task_0), other)
+            self.assertEqual(self.findings_files(), [final_0, final_1, task_0])
+        with self.subTest("a refused report"):
+            self.task_route(self.report([finding("I9", severity="huge")]))
+            self.assertEqual((self.findings_files(), self.saved(task_0)), ([final_0, final_1, task_0], other))
+
+    def seed(self, *entries: str) -> None:
+        self.log.write_text("\n".join([LOG_HEAD, *entries]))
+
+    def added(self) -> list[dict[str, str]]:
+        """Return the values of each entry of the log after the old one."""
+        return [entry_values("## " + text) for text in self.log.read_text().split("\n## ")[2:]]
+
+    def test_a_refused_finding_waits_for_the_owner(self) -> None:
+        item = finding("I1")
+        same_place = finding("M1", severity="minor", title=item["title"], where=item["where"])
+        counted = json.dumps([[item["title"], item["where"]]])
+        entries = [
+            ("its own entry", "open after cap", item, {}),
+            ("a counted finding", "open after cap", finding("T1"), {"Counts for": counted}),
+            ("technical debt", "technical debt", item, {}),
+        ]
+        rows = [("no answer", "", None), ("answered", "- Owner answer: Accept the gap\n", "final-fix-round.md")]
+        for name, status, entry_item, extra in entries:
+            for answer_name, answer, fix_name in rows:
+                with self.subTest(name, answer=answer_name):
+                    shutil.rmtree(self.workspace, ignore_errors=True)
+                    self.seed(refused_entry(entry_item, status, answer, **extra))
+                    before = self.log.read_text()
+                    res = self.branch_route(item, same_place)
+                    self.assertEqual(self.fix_file("final-fix-round.md").exists(), fix_name is not None)
+                    if fix_name is None:
+                        self.assertIn("logged: 0\nfix-round: none\n", res.stdout)
+                        self.assertEqual(self.log.read_text(), before)
+
+    def test_the_part_outside_of_a_refused_finding_is_logged(self) -> None:
+        item = finding("I1", outside=["src/x.py:1"])
+        self.seed(refused_entry(item, "open after cap"))
+        self.branch_route(item)
+        self.assertEqual([values["Where"] for values in self.added()], ["src/I1.py:1", "src/x.py:1"])
+
+    def add_source(self) -> None:
+        write(self.repo, "src/a.py", "one\ntwo\n")
+        git(self.repo, "add", "src")
+        git(self.repo, "commit", "-q", "-m", "source")
+
+    def test_a_refused_security_finding_stays_one_entry(self) -> None:
+        self.add_source()
+        asks = {"Assessment": assessed(security()), "Asked by": "final review"}
+        debt = {"Assessment": assessed(medium())}
+        because = ("the agents described a fix three times and the reviewer refused each one, the last time because "
+                   "the class stays open. ")
+        no_code = because + "No code was written for it."
+        earlier = because + "An earlier fix is in the branch and does not close the defect."
+        with self.subTest("medium, then high"):
+            self.seed(refused_entry(security(), "technical debt", **debt))
+            self.branch_route(security())
+            [values] = self.added()
+            keys = ("Status", "Reason", "Asked by", "Options", "Refused proposals", "Refused because")
+            self.assertEqual([values.get(key) for key in keys], [
+                "open after cap", no_code, "final review",
+                "Close the class | Record it in the local list | Reject it", "3", "the class stays open."])
+            self.assertFalse(self.fix_file("final-fix-round.md").exists())
+        with self.subTest("a defect outside the task with an earlier fix"):
+            self.seed(refused_entry(security(), "technical debt", **debt))
+            self.branch_route(security(in_task=False, state="not_addressed"))
+            [values] = self.added()
+            self.assertEqual((values["Reason"], values["Asked by"]), (earlier, "final review"))
+        with self.subTest("the reason of the first refusal stays"):
+            self.seed(refused_entry(security(), "open after cap", Reason=earlier, **asks))
+            self.branch_route(security())
+            self.assertEqual(self.added()[0]["Reason"], earlier)
+        with self.subTest("high, then medium"):
+            self.seed(refused_entry(security(), "open after cap", Reason=no_code, **asks))
+            self.branch_route(medium())
+            [values] = self.added()
+            self.assertEqual([values.get(key) for key in ("Status", "Reason", "Options", "Refused proposals")],
+                             ["technical debt", None, None, "3"])
+            self.assertFalse(self.fix_file("final-fix-round.md").exists())
+        with self.subTest("gone"):
+            self.seed(refused_entry(security(), "open after cap", **asks))
+            gone = {"result": "gone", "component": "runner", "proof": "src/a.py:2"}
+            self.branch_route(security("minor", assessment=gone))
+            [values] = self.added()
+            self.assertEqual(values["Status"], "closed: gone")
+
+    def test_a_counted_security_finding(self) -> None:
+        self.add_source()
+        counted = {"Counts for": json.dumps([["Title I1", "src/a.py:2"]])}
+        other = finding("T1")
+        with self.subTest("the entry asks the owner"):
+            self.seed(refused_entry(other, "open after cap", **counted))
+            before = self.log.read_text()
+            self.branch_route(security())
+            self.assertEqual(self.log.read_text(), before)
+        with self.subTest("the entry is technical debt"):
+            self.seed(refused_entry(other, "technical debt", **counted))
+            self.branch_route(security())
+            _, values = self.added()
+            self.assertEqual([values.get(key) for key in ("Title", "Status", "Refused proposals", "Counts for")],
+                             ["Title I1", "open after cap", "3", None])
+            self.assertFalse(self.fix_file("final-fix-round.md").exists())
+        with self.subTest("its own entry keeps the counted findings"):
+            pairs = json.dumps([["Title T1", "src/T1.py:1"]])
+            self.seed(refused_entry(security(), "technical debt", Assessment=assessed(medium()),
+                                    **{"Counts for": pairs}))
+            self.branch_route(security())
+            [values] = self.added()
+            self.assertEqual((values["Status"], values["Counts for"]), ("open after cap", pairs))
 
 
 if __name__ == "__main__":

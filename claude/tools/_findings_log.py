@@ -32,7 +32,8 @@ ENTRY_HEADING = re.compile(r"^## F(\d+)\. (.*)$")
 # Each key that the entry of a finding, and of a settled item, can have; put_entry keeps a line with another key
 # as a line by hand.
 ENTRY_KEYS = ("Where", "What is wrong", "Risk", "Cost", "Source", "Class", "Status", "Assessment", "Reason",
-              "Asked by", "Missing facts", "Recorded before", "Changed", "Lines", "Fix round", "Earlier ids", "Options")
+              "Asked by", "Missing facts", "Recorded before", "Changed", "Lines", "Fix round",
+              "Refused proposals", "Refused because", "Counts for", "Earlier ids", "Options")
 SETTLED_KEYS = ("File", "Question", "Choice", "Why", "Cost if wrong", "Owner answer", "Source", "Status")
 # The heading, one empty line and the lines up to the next empty line or heading.
 ENTRY = re.compile(r"^## F(\d+)\. .*\n?(?:\r?\n)?(?:(?!## |\r?\n).+\n?)*", re.MULTILINE)
@@ -199,17 +200,48 @@ def stopped_assessments(text: str, label: str, source: str) -> list[tuple[tuple[
     return found
 
 
+def refused_entries(text: str, source: str | None = None) -> dict[tuple[str, str], dict[str, str]]:
+    """Return each title and place of a refused finding without an owner answer, with the values of its entry.
+
+    The pairs of `- Counts for:` are included; an entry of the finding itself wins over one that only counts it.
+    With source, only the entries of that source count.
+    """
+    found: dict[tuple[str, str], dict[str, str]] = {}
+    for entry in split_entries(text)[1:]:
+        values = entry_values(entry)
+        if ("Refused proposals" not in values or "Owner answer" in values or values.get("Status") == CLASS_STOP
+                or (source and not values.get("Source", "").startswith(f"{source} ("))):
+            continue
+        for pair in _counted_pairs(values):
+            found.setdefault(pair, values)
+        found[values["Title"], values.get("Where", "")] = values
+    return found
+
+
+def refused_places(text: str, source: str | None = None) -> dict[tuple[str, str], str]:
+    """Return the text of `- Refused because:` for each title and place of refused_entries."""
+    return {key: values.get("Refused because", "") for key, values in refused_entries(text, source).items()}
+
+
+def _counted_pairs(values: dict[str, str]) -> list[tuple[str, str]]:
+    # A person can break the line.
+    try:
+        return [(one_line(title), one_line(where)) for title, where in json.loads(values.get("Counts for", "[]"))]
+    except (ValueError, TypeError, AttributeError):
+        return []
+
+
 def decision_counts(text: str) -> tuple[int, int]:
     """Return how many files and how many questions of the log the stage decided without the owner.
 
-    A ruling with no owner answer counts as a question.
+    A ruling with no owner answer counts as a question, unless the reviewer refused the fix of the entry.
     """
     files = questions = 0
     for entry in split_entries(text):
         lines = entry.splitlines()
         keys = {line.partition(":")[0] for line in lines}
         by_stage = f"- Status: {STAGE_DECIDED}" in lines
-        ruled_alone = "- Ruling" in keys and "- Owner answer" not in keys
+        ruled_alone = "- Ruling" in keys and not keys & {"- Owner answer", "- Refused proposals"}
         if by_stage and "- File" in keys:
             files += 1
         elif (by_stage and "- Question" in keys) or ruled_alone:

@@ -14,7 +14,7 @@ from tests.helpers import TOOLS
 sys.path.insert(0, str(TOOLS))
 from _findings_log import (  # noqa: E402
     OWNER_DECIDED, OWNER_QUESTION, STAGE_DECIDED, decision_counts, entry_values, log_entry, log_lock, log_path,
-    put_entry, settled_entry,
+    put_entry, refused_places, settled_entry,
 )
 
 ITEM = {"title": "Title", "where": "src/a.py:3", "what": "what", "why": "why", "fix_cost": "small",
@@ -195,6 +195,42 @@ class FindingsLogTest(unittest.TestCase):
         for name, text, expected in rows:
             with self.subTest(name):
                 self.assertEqual(decision_counts(text), expected)
+
+    def test_a_refused_class_stop_is_no_decision_of_the_stage(self):
+        ruled = log_entry(1, ITEM, "Task 1", "class stop") + "- Ruling: close: x\n"
+        self.assertEqual(decision_counts(ruled), (0, 1))
+        self.assertEqual(decision_counts(ruled + "- Refused proposals: 3\n"), (0, 0))
+
+    def test_refused_places(self):
+        def entry(source: str = "Task 2", status: str = "open after cap", **extra: str) -> str:
+            lines = {"Refused proposals": "3", "Refused because": "why not", **extra}
+            return log_entry(1, ITEM, source, status, extra=lines)
+
+        own = {("Title", "src/a.py:3"): "why not"}
+        both = {**own, ("T2", "b.py:1"): "why not"}
+        second = log_entry(2, {**ITEM, "title": "T2", "where": "b.py:1"}, "Task 2", "open after cap",
+                           extra={"Refused proposals": "3", "Refused because": "its own"})
+        counts = {"Counts for": '[["T2", "b.py:1"]]'}
+        with_own = {**own, ("T2", "b.py:1"): "its own"}
+        rows = [
+            ("open", entry(), None, own),
+            ("counted", entry(**counts), None, both),
+            ("own entry after the count", entry(**counts) + "\n" + second, None, with_own),
+            ("own entry before the count", second + "\n" + entry(**counts), None, with_own),
+            ("technical debt", entry(status="technical debt"), None, own),
+            ("not refused", log_entry(1, ITEM, "Task 2", "open after cap"), None, {}),
+            ("answered", entry(**{"Owner answer": "Accept the gap"}), None, {}),
+            ("class stop", entry(status="class stop"), None, {}),
+            ("its source", entry(), "Task 2", own),
+            ("another source", entry(source="Task 20"), "Task 2", {}),
+            ("broken list", entry(**{"Counts for": "[broken"}), None, own),
+            ("number", entry(**{"Counts for": "5"}), None, own),
+            ("pair of numbers", entry(**{"Counts for": "[[1, 2]]"}), None, own),
+            ("half a pair", entry(**{"Counts for": '[["T2"]]'}), None, own),
+        ]
+        for name, text, source, expected in rows:
+            with self.subTest(name):
+                self.assertEqual(refused_places("# Findings log: x\n\n" + text, source), expected)
 
 
 if __name__ == "__main__":

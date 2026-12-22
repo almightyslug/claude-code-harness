@@ -28,7 +28,7 @@ from _plan_files import SPEC_LINE, task_files  # noqa: E402
 from _settled import (  # noqa: E402
     action_lines, continue_message, dispatch_items, numbered_items, opened_record, refused_file_lines, sync_records,
 )
-from _state import load_json, replace_json, state_lock  # noqa: E402
+from _state import append_lines, load_json, replace_json, state_lock  # noqa: E402
 from report import fix_block, stopped_classes, workspace_script  # noqa: E402
 from spec_steps import Refusal, Usage, run_tool  # noqa: E402
 from threat_model import NO_MODEL  # noqa: E402
@@ -208,18 +208,8 @@ def finish(ctx: Context, before: dict | None, state: dict) -> None:
 
 
 def append_ledger(ctx: Context) -> None:
-    path = ctx.workspace / "progress.md"
-    text = path.read_text(encoding="utf-8") if path.is_file() else ""
-    last = last_line(text)
-    added = ""
-    for line in ctx.ledger:
-        if line != last:
-            added += line + "\n"
-            last = line
+    append_lines(ctx.workspace / "progress.md", ctx.ledger)
     ctx.ledger.clear()
-    if added:
-        with open(path, "a", encoding="utf-8") as handle:
-            handle.write(("\n" if text and not text.endswith("\n") else "") + added)
 
 
 def ledger_highest(ctx: Context) -> int | None:
