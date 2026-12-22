@@ -772,3 +772,245 @@ test("appendLogLine writes without a held lock after 5 seconds", async () => {
 	assert.ok(elapsed >= 5000 && elapsed < 6000, `elapsed ${elapsed}`);
 	assert.equal(await fs.readFile(ws.logPath, "utf8"), "line\n");
 });
+
+const finding = (n, extra = {}) => ({
+	task: "task-1",
+	id: `F${n}`,
+	title: `title ${n}`,
+	where: `file.py:${n}`,
+	text: `text ${n}`,
+	harm: `harm ${n}`,
+	...extra,
+});
+const findingsUpTo = (n) => Array.from({ length: n }, (_, index) => finding(index + 1));
+const proposal = (index, extra = {}) => ({ finding: index, skip: [], residual: null, ...extra });
+const contentOf = ({ title, text, harm }) => ({ title, text, harm });
+
+async function runFindings(input, { fetchImpl = fakeFetch([]), env = { JEV_API_KEY: "k" } } = {}) {
+	const ws = await workspace();
+	const file = path.join(ws.dir, "findings.json");
+	await fs.writeFile(file, typeof input === "string" ? input : JSON.stringify(input));
+	const stdout = sink();
+	const stderr = sink();
+	const code = await main(["findings", file], {
+		env: { JEV_CHECK_LOG: ws.logPath, JEV_KEY_FILE: ws.keyFile, ...env },
+		fetchImpl,
+		stdout,
+		stderr,
+	});
+	return { ws, file, code, stderr: stderr.text, output: code === 0 ? JSON.parse(stdout.text) : stdout.text };
+}
+
+const timeoutError = () => new DOMException("timed out", "TimeoutError");
+
+test("findings sends the title, the text and the harm only", async () => {
+	const findings = ["spec", "quality", "security"].map((kind, index) =>
+		finding(index + 1, { kind, task: "project-x", where: "src/secret-place.py:1" }),
+	);
+	const fetchImpl = fakeFetch([answer(0), answer(0), answer(0)]);
+	await runFindings({ findings, proposals: [proposal(2, { residual: "a second caller" })] }, { fetchImpl });
+	const later = contentOf(findings[2]);
+	assert.deepEqual(
+		fetchImpl.calls.map((call) => [call.body.state, call.body.questions.q.instructions]),
+		[
+			...[0, 1].map((index) => [
+				{ earlier: contentOf(findings[index]), later },
+				"Statement: state.earlier and state.later are caused by the same underlying mechanism in the code, so that one general fix of this mechanism would remove both defects.",
+			]),
+			[
+				{ finding: later, residual: "a second caller" },
+				"Statement: state.residual describes a case in which the harm of state.finding can still happen after the fix.",
+			],
+		],
+	);
+	assert.doesNotMatch(JSON.stringify(fetchImpl.calls.map((call) => call.body)), /secret-place|project-x/);
+});
+
+const PAIR_ROWS = [
+	{ name: "same task and id", others: [finding(1, { title: "other", where: "other.py:1" })], asked: [] },
+	{ name: "same title and place in another task", others: [finding(1, { task: "task-2", id: "F9" })], asked: [] },
+	{ name: "an index in skip", others: [finding(2)], skip: [1], asked: [] },
+	{ name: "a copy of a skipped finding", others: [finding(2), finding(2, { task: "task-2" })], skip: [1], asked: [] },
+	{
+		name: "two earlier findings with one title and place",
+		others: [finding(2), finding(2, { task: "task-2" })],
+		asked: [2],
+	},
+	{
+		name: "the same id in another task with another title",
+		others: [finding(1, { task: "task-2", title: "other" })],
+		asked: [1],
+	},
+];
+
+for (const row of PAIR_ROWS) {
+	test(`findings leaves out the same finding: ${row.name}`, async () => {
+		const fetchImpl = fakeFetch([answer(0.9)]);
+		const { output } = await runFindings(
+			{ findings: [finding(1), ...row.others], proposals: [proposal(0, { skip: row.skip ?? [] })] },
+			{ fetchImpl },
+		);
+		assert.deepEqual(
+			output.hints.map((hint) => hint.other),
+			row.asked,
+		);
+		assert.equal(fetchImpl.calls.length, row.asked.length);
+		assert.equal(output.skipped, null);
+	});
+}
+
+for (const [p, kept] of [
+	[0.49, false],
+	[0.5, true],
+	[0.9, true],
+]) {
+	test(`findings keeps the answers from 0.5 on: ${p}`, async () => {
+		const { output } = await runFindings(
+			{ findings: findingsUpTo(2), proposals: [proposal(1, { residual: "r" })] },
+			{ fetchImpl: fakeFetch([answer(p), answer(p)]) },
+		);
+		assert.deepEqual(output, {
+			hints: kept
+				? [
+						{ finding: 1, other: 0, p },
+						{ finding: 1, other: null, p },
+					]
+				: [],
+			failed: [],
+			skipped: null,
+		});
+	});
+}
+
+test("a refused text leaves out one comparison", async () => {
+	const { output } = await runFindings(
+		{ findings: findingsUpTo(3), proposals: [proposal(2)] },
+		{ fetchImpl: fakeFetch([httpStatus(413), answer(0.9)]) },
+	);
+	assert.deepEqual(output, {
+		hints: [{ finding: 2, other: 1, p: 0.9 }],
+		failed: [{ finding: 2, other: 0, cause: "HTTP 413" }],
+		skipped: null,
+	});
+});
+
+test("three refused texts in a row do not end the comparison", async () => {
+	// More refused texts than calls in flight, so a later question starts after the third one.
+	const responses = [...Array.from({ length: 12 }, () => httpStatus(413)), answer(0.9)];
+	const { output } = await runFindings(
+		{ findings: findingsUpTo(14), proposals: [proposal(13)] },
+		{ fetchImpl: fakeFetch(responses) },
+	);
+	assert.deepEqual(output.hints, [{ finding: 13, other: 12, p: 0.9 }]);
+	assert.equal(output.failed.length, 12);
+});
+
+test("findings gives the cause when each text is refused", async () => {
+	const { output } = await runFindings(
+		{ findings: findingsUpTo(2), proposals: [proposal(1)] },
+		{ fetchImpl: fakeFetch([httpStatus(413)]) },
+	);
+	assert.equal(output.skipped, "HTTP 413");
+});
+
+test("a timeout is tried once more", async () => {
+	const fetchImpl = fakeFetch([timeoutError(), answer(0.9)]);
+	const { output } = await runFindings({ findings: findingsUpTo(2), proposals: [proposal(1)] }, { fetchImpl });
+	assert.equal(output.hints.length, 1);
+	assert.equal(fetchImpl.calls.length, 2);
+});
+
+test("three failures in a row end the comparison", async () => {
+	let requests = 0;
+	const fetchImpl = async () => {
+		requests += 1;
+		return httpStatus(500);
+	};
+	const { code, output } = await runFindings({ findings: findingsUpTo(13), proposals: [proposal(12)] }, { fetchImpl });
+	assert.equal(code, 0);
+	assert.match(output.skipped, /^3 consecutive Jev calls failed/);
+	assert.equal(output.failed.length, 12);
+	assert.equal(requests, 16);
+});
+
+test("the answers from before the end of the comparison stay", async () => {
+	const fetchImpl = fakeFetch([answer(0.9), ...Array.from({ length: 6 }, () => httpStatus(500))]);
+	const { output } = await runFindings({ findings: findingsUpTo(5), proposals: [proposal(4)] }, { fetchImpl });
+	assert.deepEqual(output.hints, [{ finding: 4, other: 0, p: 0.9 }]);
+	assert.equal(output.failed.length, 3);
+	assert.equal(output.skipped, null);
+});
+
+test("a network error leaves out one comparison", async () => {
+	const { code, output } = await runFindings(
+		{ findings: findingsUpTo(3), proposals: [proposal(2)] },
+		{ fetchImpl: fakeFetch([new TypeError("fetch failed"), answer(0.9)]) },
+	);
+	assert.equal(code, 0);
+	assert.deepEqual(output.failed, [{ finding: 2, other: 0, cause: "network error" }]);
+	assert.equal(output.hints.length, 1);
+});
+
+test("findings without a key sends no request", async () => {
+	const fetchImpl = fakeFetch([]);
+	const { code, output } = await runFindings(
+		{ findings: findingsUpTo(2), proposals: [proposal(1)] },
+		{ fetchImpl, env: { JEV_KEY_FILE: undefined } },
+	);
+	assert.equal(code, 0);
+	assert.equal(output.skipped, "no key; set JEV_API_KEY, or JEV_KEY_FILE to a file with the line JEV_API_KEY=<value>");
+	assert.equal(fetchImpl.calls.length, 0);
+});
+
+test("findings with no question skips nothing", async () => {
+	const { output } = await runFindings({ findings: findingsUpTo(1), proposals: [proposal(0)] });
+	assert.deepEqual(output, { hints: [], failed: [], skipped: null });
+});
+
+const validInput = () => ({ findings: findingsUpTo(2), proposals: [proposal(1)] });
+const WRONG_FILES = [
+	{ name: "text that is not JSON", text: '{"findings": [{"title": "Private words' },
+	{ name: "no object", text: "null" },
+	{ name: "findings not a list", change: (input) => (input.findings = {}) },
+	{ name: "proposals not a list", change: (input) => (input.proposals = {}) },
+	{ name: "a finding that is null", change: (input) => (input.findings[0] = null) },
+	...["task", "id", "title", "where", "text", "harm"].map((field) => ({
+		name: `a finding without ${field}`,
+		change: (input) => delete input.findings[0][field],
+	})),
+	{ name: "a proposal that is null", change: (input) => (input.proposals[0] = null) },
+	{ name: "an unknown finding index", change: (input) => (input.proposals[0].finding = 2) },
+	{ name: "a finding index that is text", change: (input) => (input.proposals[0].finding = "1") },
+	{ name: "skip not a list", change: (input) => (input.proposals[0].skip = 0) },
+	{ name: "an unknown index in skip", change: (input) => (input.proposals[0].skip = [-1]) },
+	{ name: "a residual that is a number", change: (input) => (input.proposals[0].residual = 1) },
+];
+
+for (const row of WRONG_FILES) {
+	test(`a wrong file quotes no text: ${row.name}`, async () => {
+		const input = validInput();
+		row.change?.(input);
+		const { code, file, stderr, output } = await runFindings(row.text ?? input);
+		assert.equal(code, 64);
+		assert.ok(stderr.includes(file));
+		assert.doesNotMatch(stderr, /Private|title 1|text 1/);
+		assert.equal(output, "");
+	});
+}
+
+test("findings writes no log", async () => {
+	const { ws } = await runFindings(validInput(), { fetchImpl: fakeFetch([answer(0.9)]) });
+	assert.equal(await exists(ws.logPath), false);
+});
+
+test("main names both commands in the usage text", async () => {
+	const stderr = sink();
+	assert.equal(await main(["findings"], { env: {}, stdout: sink(), stderr }), 64);
+	assert.match(stderr.text, /node jev-check\.mjs findings <file>/);
+});
+
+test("findings takes one file", async () => {
+	const stderr = sink();
+	assert.equal(await main(["findings", "a.json", "b.json"], { env: {}, stdout: sink(), stderr }), 64);
+	assert.match(stderr.text, /usage:/);
+});

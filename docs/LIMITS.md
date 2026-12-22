@@ -33,6 +33,17 @@ This register lists the numbers that a change added or changed since 2026-12-13.
 - Where: claude/agents/task-reviewer.md:98
 - Review: 2026-12-21-finding-assessment - accepted - the owner chose the limit, and a count of 103 fix commits supports it
 
+### Probability of a hint
+- Was: new
+- Exact answer: only the reading of the code by a reviewer tells whether two defects have one cause; it costs minutes for each pair
+- Caused by: Jev, which answers with a probability and no yes or no
+- Controls: which answers of Jev stand in the package of the reviewer
+- Changed by: nobody
+- Value: 0.5 - at this value the experiment of 2026-12-22 found 11 of 14 repeated defects with 2 false hints in 28 other pairs, and 6 of 9 open residuals with 1 false hint in 11 (source: measurement)
+- Shares: none
+- Where: claude/tools/jev-check.mjs:299
+- Review: 2026-12-22-fix-proposals - accepted - the experiment of 2026-12-22 measured the hits and the false hints at this value
+
 ### Seconds before a sign of progress
 - Was: 3 seconds in cycle-stats.py; threat_model.py uses the same constant
 - Exact answer: the script cannot know how long git takes on a repository, so no exact moment exists; PROGRESS_DELAY_SECONDS of cycle-stats.py has the same purpose and moves to a shared module
