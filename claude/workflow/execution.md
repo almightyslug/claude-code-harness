@@ -506,6 +506,25 @@ has the skip line as the first line after the `close` output.
    set the Status of the entry to `decided by the owner` and add the line
    `- Owner answer: <the answer, verbatim>`. An entry that another entry
    `decided by the owner` already answers gets no question.
+   A class that came back: an entry with the Status "open after cap" and the
+   line `- Earlier ids:` is of a class that the previous fix round already had,
+   so its `- Options:` line has no "Fix it now". Ask it with these labels, the
+   first one recommended:
+   - "Close the class": "The fix closes the class at <point of control>. Cost:
+     <none, one extra owner prompt, a narrower feature or a revert>. What works
+     today and changes: <behaviour, or nothing>. What still gets through:
+     <residual>. It is reviewed, and the merge waits for it."
+     Before you ask, find the smallest point that every case of the class
+     goes through; it can be the point of the earlier fixes. When no point holds every
+     case, or the fix changes behaviour that works today outside the finding,
+     recommend "Accept the gap" and put it first; for a security finding, name a narrower feature
+     or a revert as the point.
+   - "Accept the gap": "Nothing changes. What still gets through: <residual>, and
+     its cost." Its result in the message is "the gap is accepted. What still
+     gets through: <residual>".
+
+   The prompt of the fix names the point of control and each earlier id.
+   A security finding keeps its other options and stays in the batch below.
    Ask the security findings of the task in one batch, after all tasks: each
    entry with the Status `security question` and the line
    `- Asked by: final review`, and each entry with the Status `open after cap`
@@ -542,7 +561,7 @@ has the skip line as the first line after the `close` output.
    python3 ~/.claude/tools/report.py answer --plan <plan> --entry F<n> --option fix|record|accept|reject --owner-answer "<the answer, verbatim>" [--name <name of the limit> --text "<text of the limit>"]
    ```
 
-   - `fix`: "Fix it now". After the re-review of the fix approves, run
+   - `fix`: "Fix it now" and "Close the class". After the re-review of the fix approves, run
      `python3 ~/.claude/tools/report.py fixed --plan <plan> --entry F<n> --base <the HEAD before the fix> --changed "<what the fix changed, in words that need no knowledge of the code>"`.
    - `record`: "Record it in the local list" and "Leave it recorded".
    - `accept`: "It is meant to be so". It needs `--name` and `--text`, and adds

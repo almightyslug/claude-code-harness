@@ -59,19 +59,22 @@ def log_lock(path: Path) -> Iterator[None]:
 
 
 def read_log(path: str) -> tuple[str, int, set[tuple[str, str]]]:
-    """Return the text of the log, its highest entry number and the title and place of each entry."""
+    """Return the text of the log, its highest entry number and the title and place of each entry not ruled closed."""
     text = ""
     if os.path.exists(path):
         with open(path, encoding="utf-8", newline="") as handle:
             text = handle.read()
-    highest, seen, title = 0, set(), None
+    highest, seen, title, key = 0, set(), None, None
     for line in text.splitlines():
         match = ENTRY_HEADING.match(line)
         if match:
             highest, title = max(highest, int(match.group(1))), match.group(2)
         elif title is not None and line.startswith("- Where: "):
-            seen.add((title, line[len("- Where: "):]))
+            key = (title, line[len("- Where: "):])
+            seen.add(key)
             title = None
+        elif line.startswith("- Ruling: close: "):
+            seen.discard(key)
     return text, highest, seen
 
 
