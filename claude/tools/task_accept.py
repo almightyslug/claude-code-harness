@@ -30,6 +30,9 @@ DEFECT = "defect: "
 COMPLETED = ("done", "done_with_concerns")
 AGAIN = "run stage.py task next again"
 OWNER_QUESTIONS = "owner-questions: "
+CODE_PHASE = "proposals belongs to the step before the code: hand back the report of the code"
+NOT_USABLE = "The agent did not deliver a usable description of the fix: "
+NOT_CHECKED = "The reviewer could not check the described fixes: "
 DECISION_NOTE = (
     "note: The findings log holds the questions of this review. They wait for the end of the cycle, as "
     '"Decisions" in ~/.claude/workflow/common.md says. Go on with the printed action.'
@@ -226,6 +229,51 @@ def defect_lines(text: str) -> list[str]:
     return [line[len(DEFECT):] for line in text.splitlines() if line.startswith(DEFECT)]
 
 
+def one_text(defects: list[str]) -> str:
+    """Return the defects as one text that a sentence can hold."""
+    return "; ".join(defect.removesuffix(".") for defect in defects)
+
+
+def check_proposal(ctx: task_driver.Context, task: dict, number: int, message: str,
+                   saved: Path) -> tuple[dict | None, list[str]]:
+    """Return the report of the described fixes and its defects; a report with status done gives the package."""
+    proc = run_report(task_driver.proposal_command(ctx, task, number, "check", str(saved)), ctx.cwd)
+    if proc.returncode == 0:
+        task["files"]["proposals"] = task_driver.output_values(proc.stdout)["package"]
+    return _reports.parse_report(message)[0], defect_lines(proc.stdout)
+
+
+def accept_proposal(ctx: task_driver.Context, state: dict, task: dict, model: str | None, status: str) -> None:
+    """Set the phase after a report of the described fixes that has no defect."""
+    if status == "done":
+        task["phase"] = "proposal-review"
+    else:
+        stop_implementer(ctx, state, task, model, status)
+
+
+def stop_implementer(ctx: task_driver.Context, state: dict, task: dict, model: str | None, status: str) -> None:
+    """Set the phase after an implementer report whose status is not a completed one."""
+    phase = task["phase"]
+    if status == "needs_decision":
+        task.update(phase="decision", return_phase=phase)
+    else:
+        task_driver.block_or_fall_back(ctx, state, task, f"implementer status {status}", phase, "implementer", model)
+
+
+def accept_answers(ctx: task_driver.Context, task: dict, number: int, saved: Path,
+                   verdict: str) -> tuple[str, str | None]:
+    """Save the answers to the described fixes and set the phase; return the outcome of the report and its defect."""
+    proc = run_report(task_driver.proposal_command(ctx, task, number, "answer", str(saved)), ctx.cwd)
+    if proc.returncode == 1:
+        return RETURNED, one_text(defect_lines(proc.stdout))
+    found = task_driver.output_values(proc.stdout)
+    if verdict == "blocked":
+        task.update(phase="blocked", return_phase=task["phase"], cause=NOT_CHECKED + found["blocked"])
+    else:
+        task_driver.after_answers(ctx, task, number, *task_driver.answer_counts(found))
+    return verdict, None
+
+
 def accept_implementer(ctx: task_driver.Context, state: dict, task: dict, number: int, agent_id: str,
                        model: str | None, saved: Path, status: str) -> None:
     phase, rnd = task["phase"], task["round"]
@@ -253,11 +301,8 @@ def accept_implementer(ctx: task_driver.Context, state: dict, task: dict, number
             task["phase"] = "review" if phase == "implement" else "re-review"
         else:
             task["phase"] = "checks"
-    elif status == "needs_decision":
-        task.update(phase="decision", return_phase=phase)
     else:
-        task_driver.block_or_fall_back(ctx, state, task, f"implementer status {status}", phase, "implementer",
-                                       model)
+        stop_implementer(ctx, state, task, model, status)
 
 
 def accept_reviewer(ctx: task_driver.Context, task: dict, number: int, agent: str, agent_id: str, model: str | None,
@@ -275,7 +320,7 @@ def accept_reviewer(ctx: task_driver.Context, task: dict, number: int, agent: st
         task["fallback_to"] = {"agent": agent, "model": model}
         return STALE, None, 0
     if proc.returncode == 1:
-        return RETURNED, "; ".join(defect_lines(proc.stdout)), 0
+        return RETURNED, one_text(defect_lines(proc.stdout)), 0
     if verdict != "blocked":
         for record in task.get("settled", []):
             record["reviewed"] = True
@@ -287,7 +332,7 @@ def accept_reviewer(ctx: task_driver.Context, task: dict, number: int, agent: st
     elif verdict == "approve" or "fix-round: none" in out or rnd == 2:
         task["phase"] = "checks"
     else:
-        task.update(phase="fix", round=rnd + 1, fix_base=None)
+        task.update(phase="propose", round=rnd + 1, fix_base=None)
     questions = next(int(line[len(OWNER_QUESTIONS):]) for line in out if line.startswith(OWNER_QUESTIONS))
     return verdict, None, questions
 
@@ -300,7 +345,8 @@ def return_report(ctx: task_driver.Context, state: dict, task: dict, agent: str,
     """
     task["returned"] += 1
     if task["returned"] >= RETURNED_LIMIT:
-        task_driver.block_or_fall_back(ctx, state, task, defect, task["phase"], agent, model)
+        cause = NOT_USABLE + defect if task["phase"] == "propose" else defect
+        task_driver.block_or_fall_back(ctx, state, task, cause, task["phase"], agent, model)
         return task_driver.next_action(ctx, state)
     plan_text, _ = task_driver.read_plan(ctx)
     head = [f"task {state['task']} of {len(task_driver.task_numbers(plan_text))}: {task['phase']}"]
@@ -308,13 +354,11 @@ def return_report(ctx: task_driver.Context, state: dict, task: dict, agent: str,
     return task_driver.issue(state, head, "resume", agent, None, text, agent_id)
 
 
-def save_report(ctx: task_driver.Context, task: dict, number: int, agent: str, message: str) -> Path:
+def save_report(ctx: task_driver.Context, task: dict, number: int, message: str) -> Path:
     rnd = task["round"]
-    if agent != "implementer":
-        name = f"review-{rnd}.json"
-    else:
-        name = f"fix-{rnd}-report.json" if task["phase"] == "fix" else "report.json"
-    path = task_driver.workspace_file(ctx, number, name)
+    names = {"implement": "report.json", "propose": f"propose-{rnd}-report.json", "fix": f"fix-{rnd}-report.json",
+             "proposal-review": f"proposal-review-{rnd}.json"}
+    path = task_driver.workspace_file(ctx, number, names.get(task["phase"], f"review-{rnd}.json"))
     with open(path, "w", encoding="utf-8", newline="") as handle:
         handle.write(message)
     task["files"]["report"] = str(path)
@@ -337,12 +381,19 @@ def log_outcome(ctx: task_driver.Context, row: dict) -> list[str]:
 def route_report(ctx: task_driver.Context, state: dict, task: dict, agent: str, agent_id: str,
                  model: str | None, saved: Path, message: str) -> tuple[list[str], str]:
     """Route the report and change the state; return the lines of the next action and the outcome of the report."""
-    number = state["task"]
+    number, phase = state["task"], task["phase"]
     task.pop("offered_file", None)
-    report, defects = form_check(message, agent)
+    if phase == "fix" and task_driver.block_unaccepted(ctx, task, number):
+        return task_driver.next_action(ctx, state), STALE
+    if phase == "propose":
+        report, defects = check_proposal(ctx, task, number, message, saved)
+    else:
+        report, defects = form_check(message, agent)
+        if agent == "implementer" and report is not None and "proposals" in report:
+            defects.append(CODE_PHASE)
     if defects:
         _reports.keep_refused(agent_id, "accept", message)
-        return return_report(ctx, state, task, agent, agent_id, model, "; ".join(defects)), RETURNED
+        return return_report(ctx, state, task, agent, agent_id, model, one_text(defects)), RETURNED
     questions = 0
     if agent == "implementer":
         root = project_root(str(ctx.cwd))
@@ -356,10 +407,16 @@ def route_report(ctx: task_driver.Context, state: dict, task: dict, agent: str, 
                 task["offered_file"] = refused["path"]
             return return_report(ctx, state, task, agent, agent_id, model, defect), RETURNED
         outcome = report["status"]
-        accept_implementer(ctx, state, task, number, agent_id, model, saved, outcome)
+        if phase == "propose":
+            accept_proposal(ctx, state, task, model, outcome)
+        else:
+            accept_implementer(ctx, state, task, number, agent_id, model, saved, outcome)
     else:
-        outcome, defect, questions = accept_reviewer(ctx, task, number, agent, agent_id, model, saved,
-                                                     report["verdict"])
+        if phase == "proposal-review":
+            outcome, defect = accept_answers(ctx, task, number, saved, report["verdict"])
+        else:
+            outcome, defect, questions = accept_reviewer(ctx, task, number, agent, agent_id, model, saved,
+                                                         report["verdict"])
         if defect is not None:
             return return_report(ctx, state, task, agent, agent_id, model, defect), outcome
     task.update(returned=0)
@@ -386,7 +443,7 @@ def accept(ctx: task_driver.Context, state: dict, running: dict, agent_id: str, 
         task["reviewers"].append(agent_id)
     if task.get("fallback_to", {}).get("agent") == agent:
         del task["fallback_to"]
-    saved = save_report(ctx, task, number, agent, message)
+    saved = save_report(ctx, task, number, message)
     if agent_id not in state["accepted"]:
         state["accepted"].append(agent_id)
     state.update(issued=None, running=None)

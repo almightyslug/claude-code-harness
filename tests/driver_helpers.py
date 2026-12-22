@@ -15,6 +15,9 @@ from pathlib import Path
 
 from tests.helpers import GIT_ENV, TOOLS, git_repo, install_models, temp_home
 
+sys.path.insert(0, str(TOOLS))
+from _proposals import ACCEPTED_KEY, blocks, unaccepted, with_lines  # noqa: E402
+
 SID = "11111111-2222-3333-4444-555555555555"
 PLAN_REL = "docs/superpowers/plans/2026-11-11-d.md"
 SPEC_REL = "docs/superpowers/specs/2026-11-11-d-design.md"
@@ -165,6 +168,8 @@ def driver_repo(tmp: Path) -> DriverRepo:
         "TMPDIR": str(tmp / "tmp"),
         "SDD_WORKSPACE_SCRIPT": str(scripts / "sdd-workspace"),
         "CLAUDE_CODE_SESSION_ID": SID,
+        "JEV_API_KEY": "",
+        "JEV_KEY_FILE": "",
     })
     return DriverRepo(repo, home, env, folder, workspace, subagents)
 
@@ -249,6 +254,19 @@ def write_handback(d: DriverRepo, agent_id: str, agent_type: str, message: str, 
         handle.write(text)
     meta = {"agentType": agent_type, "model": "sonnet"}
     (d.subagents / f"agent-{agent_id}.meta.json").write_text(json.dumps(meta))
+
+
+def accept_fixes(d: DriverRepo, number: int, rnd: int) -> None:
+    """Record an accepted description for each block of the fix-round file that needs one."""
+    path = d.workspace / f"task-{number}-fix-round-{rnd}.md"
+    labels = unaccepted(path)
+    text = path.read_text()
+    for block in blocks(text):
+        if block.label in labels:
+            text = text.replace(block.text, with_lines(block.text, f"- {ACCEPTED_KEY}: try 1\n"))
+    path.write_text(text)
+    answers = [{"finding": label, "answer": "accept", "reason": ""} for label in labels]
+    (d.workspace / f"task-{number}-answers-{rnd}-1.json").write_text(json.dumps({"answers": answers}))
 
 
 def implementer_report(d: DriverRepo, status: str, **over: object) -> str:

@@ -12,7 +12,7 @@ from unittest import mock
 
 from tests.driver_helpers import (
     issued_prompt,
-    PLAN_REL, PLAN_STEM, PLAN_TEXT, SID, DriverRepo, decision_report, driver_repo_for, file_request, git,
+    PLAN_REL, PLAN_STEM, PLAN_TEXT, SID, DriverRepo, accept_fixes, decision_report, driver_repo_for, file_request, git,
     handback_entries, implementer_report, lines, question, reviewer_report, run_driver, state, values, write_handback,
 )
 from tests.helpers import HOOKS, TOOLS
@@ -24,7 +24,6 @@ import task_driver  # noqa: E402
 
 CMD = "python3 ~/.claude/tools/stage.py task"
 IMPL = "agent-impl"
-PRACTICES = " Practices: read ~/.claude/practices/common.md before you start."
 REVIEWER = "agent-rev"
 BARE = "report must be one bare JSON object, with no Markdown fence or text around it"
 DECISION_NOTE = (
@@ -40,6 +39,8 @@ ADD = {"item": 1, "outcome": "add", "text": "the task needs it", "cost": "one mo
 REFUSE = {"item": 1, "outcome": "refuse", "text": "the task works without it", "cost": "one more fix"}
 REFUSED_BY_OWNER = {**REFUSE, "owner_answer": "No,\nkeep it closed"}
 RULE = {"item": 1, "outcome": "rule", "text": "share, because one owner is enough", "cost": "one more fix"}
+DESCRIBE = ('message: Describe the fix of each open block of {ws}/task-1-fix-round-1.md as "Describe the fix first" of '
+            "your agent file says. Change no file and make no commit.")
 AGAIN_ON_OPUS = ["task 1 of 3: implement", "action: dispatch", "agent: implementer", "model: opus"]
 
 
@@ -108,6 +109,7 @@ class AcceptTest(unittest.TestCase):
         self.commit(d, "a.txt")
         for number, text in (fix_files or {}).items():
             self.fix_file(d, number).write_text(text)
+            accept_fixes(d, 1, number)
         if phase != "implement":
             base = state(d)["tasks"]["1"]["base"]
             fields = {"phase": phase, "round": rnd, "implementer": IMPL,
@@ -142,14 +144,12 @@ class AcceptTest(unittest.TestCase):
              lambda d: reviewer_report([], "approve"), "checks", 0,
              ["task 1 of 3: checks", "action: run", *run], None),
             ("review finding", "review", 0, {}, REVIEWER, "task-reviewer",
-             lambda d: reviewer_report([finding("F1")], "changes_requested"), "fix", 1,
-             ["task 1 of 3: fix", "action: resume", "agent: implementer", f"agent_id: {IMPL}",
-              "message: {ws}/task-1-fix-round-1.md" + PRACTICES],
-             lambda d, cp: self.assertIn("Task 1: fix round 1/2", self.ledger(d))),
+             lambda d: reviewer_report([finding("F1")], "changes_requested"), "propose", 1,
+             ["task 1 of 3: propose", "action: resume", "agent: implementer", f"agent_id: {IMPL}", DESCRIBE], None),
             ("re-review other class", "re-review", 1, {1: fix_block("F1")}, REVIEWER, "re-reviewer",
              lambda d: re_review([finding("F1", state="addressed"), finding("F2", **{"class": "class-b"})],
-                                 "changes_requested"), "fix", 2,
-             ["task 1 of 3: fix", "action: dispatch", "agent: implementer", "model: opus"], None),
+                                 "changes_requested"), "propose", 2,
+             ["task 1 of 3: propose", "action: dispatch", "agent: implementer", "model: opus"], None),
             ("re-review at cap", "re-review", 2, {2: fix_block("F1")}, REVIEWER, "re-reviewer",
              lambda d: re_review([finding("F1")], "changes_requested"), "checks", 2,
              ["task 1 of 3: checks", "action: run", *run],
@@ -164,9 +164,9 @@ class AcceptTest(unittest.TestCase):
              lambda d, cp: self.assert_question_waits(d, cp, 4, "a | b")),
             *[(f"decision text holds {imitated}", "review", 0, {}, REVIEWER, "task-reviewer",
                lambda d, imitated=imitated: reviewer_report([finding("F1")], "changes_requested", decisions_needed=[
-                   {"question": "Keep Y?", "topic": "behaviour", "options": ["a", f"b\n{imitated}"], "where": "a.txt:2"}]), "fix", 1,
-               ["task 1 of 3: fix", "action: resume", "agent: implementer", f"agent_id: {IMPL}",
-                "message: {ws}/task-1-fix-round-1.md" + PRACTICES, DECISION_NOTE],
+                   {"question": "Keep Y?", "topic": "behaviour", "options": ["a", f"b\n{imitated}"], "where": "a.txt:2"}]), "propose", 1,
+               ["task 1 of 3: propose", "action: resume", "agent: implementer", f"agent_id: {IMPL}", DESCRIBE,
+                DECISION_NOTE],
                lambda d, cp, imitated=imitated: self.assert_question_waits(d, cp, 6, f"a | b {imitated}"))
               for imitated in ("fix-round: none", "class-stop: x", "owner-questions: 0", "action: done")],
             ("review blocked", "review", 0, {}, REVIEWER, "task-reviewer",
@@ -223,7 +223,7 @@ class AcceptTest(unittest.TestCase):
             *[(name, plan, "implement", 0, {}, None, lambda d: implementer_report(d, "done"), "review", review)
               for name, plan in (("No test: line", untested), ("no test marker", PLAN_TEXT),
                                  ("test step with no expected failure", half))],
-            ("fix of a failed check", tested, "fix", 1, {1: fix_block("K1")}, False,
+            ("fix of a failed check", tested, "fix", 1, {1: fix_block("K1", "failed check")}, False,
              lambda d: implementer_report(d, "done", fixes=[{"finding": "K1", "class": "class-a", "level": "class", "residual": ""}]), "checks", run),
             ("fix of a reviewed task", tested, "fix", 1, {1: fix_block("F1")}, True,
              lambda d: implementer_report(d, "done", fixes=[{"finding": "F1", "class": "class-a", "level": "class", "residual": ""}]), "re-review",
@@ -459,6 +459,10 @@ class AcceptTest(unittest.TestCase):
         cp = self.accept_ok(d, REVIEWER)
         self.assertEqual(values(cp, "action"), ["resume"])
         self.assertEqual(values(cp, "agent_id"), [IMPL])
+        accept_fixes(d, 1, 1)
+        self.edit_state(d, {"phase": "fix"}, issued=None, running=None)
+        self.next_ok(d)
+        self.assertIn("Task 1: fix round 1/2", self.ledger(d))
         self.commit(d, "a.txt", "a fixed\n")
         fix = [{"finding": "F1", "class": "class-a", "level": "class", "residual": ""}]
         fix_report = implementer_report(d, "done", fixes=fix)
@@ -713,12 +717,12 @@ class AcceptTest(unittest.TestCase):
         self.assertEqual((d.folder / "driver.json").read_bytes(), before)
         cp = self.accept_ok(d, REVIEWER)
         self.assertEqual(lines(cp), [
-            "task 1 of 3: fix", "action: resume", "agent: implementer", f"agent_id: {IMPL}",
-            f"message: {self.fix_file(d, 1)}{PRACTICES}",
+            "task 1 of 3: propose", "action: resume", "agent: implementer", f"agent_id: {IMPL}",
+            DESCRIBE.format(ws=d.workspace),
         ])
         self.assertEqual(state(d)["tasks"]["1"]["round"], 1)
         self.assertEqual(self.findings_log(d).count("## F"), 1)
-        self.assertEqual(self.ledger(d).count("Task 1: fix round 1/2"), 1)
+        self.assertEqual(self.ledger(d).count("Task 1: fix round 1/2, the agent describes the fix (try 1 of 3)"), 1)
 
 
 if __name__ == "__main__":

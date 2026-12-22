@@ -38,7 +38,8 @@ it technical debt. leave keeps its Status and orders no fix. accept closes it an
 the text --text to the profile.
 record-debt writes the technical debt of the findings log into docs/superpowers/tech-debt.md of the main checkout,
 which git ignores. --unanswered also writes each security finding that waits for an answer of the owner.
-check --fix-round demands one fixes item per block of the fix-round file.
+check --fix-round demands one fixes item and one accepted proposal per block of the fix-round file; the block of a
+failed check needs no proposal.
 check --widened adds a path to the task file list.
 check --red runs each Run: command before an Expected: FAIL line of the task at the base, with the test files of
 HEAD, and prints a "red:" line when it fails or a defect when it passes or cannot run.
@@ -91,7 +92,7 @@ from _plan_files import SPEC_LINE  # noqa: E402
 from _proposals import (  # noqa: E402
     MAX_PROPOSALS, Outcome, Refused as RefusedFix, Round, answer_defects, answers_file, has_answers, is_current,
     next_try, proposal_defects, refused_line, repository_changes, reviewed_findings, round_of, round_outcome,
-    save_answers, settle_round, start_file, start_round, step_line, with_lines, write_package,
+    save_answers, settle_round, start_file, start_round, step_line, unaccepted, with_lines, write_package,
 )
 from _state import append_lines, load_json, replace_json  # noqa: E402
 from profile_check import HARNESS_SCHEMA, SCHEMA_NAME, check_profile, load_schema, parse_profile  # noqa: E402
@@ -122,6 +123,8 @@ ACCEPT_GAP = "Accept the gap"
 SAME_REFUSAL = ("Title", "Where", "What is wrong", "Class", "Status", "Assessment")
 NO_WORKSPACE = "no workspace for the plan (sdd-workspace failed)"
 CONCERNS = "hand back done with the proposals, or needs_decision"
+DESCRIBE_STEP = "the agent describes the fix"
+CHECK_STEP = "the reviewer checks the described fix"
 NO_PROPOSALS = "proposals is missing: describe the fix of each open block of the fix-round file"
 
 
@@ -398,6 +401,7 @@ def cmd_check(args: argparse.Namespace) -> int:
             defects += git_defects
             if args.fix_round:
                 defects += fix_round_defects(report, args.fix_round)
+                defects += [f"{label} has no accepted proposal" for label in unaccepted(Path(args.fix_round))]
             decisions = decision_lines(report)
     red: list[str] = []
     if args.red and report is not None and not defects and report.get("status") in COMPLETED:
@@ -1211,7 +1215,7 @@ def last_step(args: argparse.Namespace, rnd: Round, root: Path) -> Outcome:
     """Write the result of a round with no open block, first into the log; it can run again after a stop."""
     outcome = round_outcome(rnd)
     if outcome.open:
-        final_step(args, rnd, "the agent describes the fix")
+        final_step(args, rnd, DESCRIBE_STEP)
         return outcome
     log_refusals(args, rnd, root, outcome.unsettled)
     settle_round(rnd)
@@ -1268,7 +1272,7 @@ def proposal_check(args: argparse.Namespace) -> int:
         print("\n".join(["package: none", *decision_lines(report)]))
         return 0
     package = write_package(rnd, report, new_files, proposal_brief(rnd, args))
-    final_step(args, rnd, "the reviewer checks the described fix")
+    final_step(args, rnd, CHECK_STEP)
     print(f"package: {package}")
     return 0
 

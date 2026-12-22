@@ -268,9 +268,32 @@ class ReportCheckTest(unittest.TestCase):
         res = self.check(self.report())
         self.assertEqual(self.defects(res), [])
 
+    def accepted_round(self, **blocks: str) -> Path:
+        """Write a fix-round file whose blocks all have an accepted proposal, and return its path."""
+        answers = [{"finding": label, "answer": "accept", "reason": ""} for label in blocks]
+        (self.work / "task-2-answers-1-1.json").write_text(json.dumps({"answers": answers}))
+        path = self.work / "task-2-fix-round-1.md"
+        path.write_text("\n".join(f"## {label}. {text}\n- Accepted proposal: try 1\n" for label, text in blocks.items()))
+        return path
+
+    def test_fix_round_needs_accepted_proposals(self) -> None:
+        fix_round = self.accepted_round(F1="One\n\n- Class: x-y")
+        accepted = fix_round.read_text()
+        rows = [
+            ("accepted", accepted, []),
+            ("no line", accepted.replace("- Accepted proposal: try 1\n", ""),
+             ["defect: F1 has no accepted proposal"]),
+            ("failed check", "## F1. One\n\n- Class: failed check\n", []),
+        ]
+        fix = {"finding": "F1", "class": "x-y", "level": "class", "residual": ""}
+        for name, text, defects in rows:
+            with self.subTest(name):
+                fix_round.write_text(text)
+                res = self.check(self.report(fixes=[fix]), "--fix-round", str(fix_round))
+                self.assertEqual((res.returncode, self.defects(res)), (len(defects), defects), res.stdout)
+
     def test_fix_round_needs_fixes_item(self) -> None:
-        fix_round = self.work / "fix-round.md"
-        fix_round.write_text("## F1. One\n\n- Class: x-y\n\n## a-b. Class a-b\n\n- Ruling: close: r\n")
+        fix_round = self.accepted_round(**{"F1": "One\n\n- Class: x-y", "a-b": "Class a-b\n\n- Ruling: close: r"})
         item = {"finding": "F1", "class": "x-y", "level": "class", "residual": ""}
         res = self.check(self.report(fixes=[item]), "--fix-round", str(fix_round))
         self.assertEqual(res.returncode, 1, res.stdout)

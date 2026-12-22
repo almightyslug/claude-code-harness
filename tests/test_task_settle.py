@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from tests.driver_helpers import (
-    PLAN_REL, PLAN_STEM, PLAN_TEXT, SID, DriverRepo, decision_report, driver_repo_for, file_request, git,
+    PLAN_REL, PLAN_STEM, PLAN_TEXT, SID, DriverRepo, accept_fixes, decision_report, driver_repo_for, file_request, git,
     implementer_report, issued_prompt, lines, question, reviewer_report, run_driver, state, values, write_handback,
 )
 from tests.helpers import HOOKS, TOOLS
@@ -362,6 +362,12 @@ class SettleTest(unittest.TestCase):
         self.assertEqual(values(cp, "action"), ["resume"])
         self.assertEqual(self.reviewed(d), [True] * 4)
 
+        accept_fixes(d, 1, 1)
+        data = state(d)
+        data["tasks"]["1"]["phase"] = "fix"
+        data.update(issued=None, running=None)
+        (d.folder / "driver.json").write_text(json.dumps(data))
+        self.driver_ok(d, "next", "--plan", PLAN_REL)
         self.hand_back(d, decision_report(d, file_request("src/y.py")))
         self.settle_ok(d, [{**ADD, "item": 1}], number=5)
         self.commit_files(d, "src/y.py")
@@ -405,7 +411,7 @@ class SettleTest(unittest.TestCase):
         d = self.running(TESTED_PLAN)
         self.commit_files(d, "a.txt", "tests/t.txt")
         (d.workspace / "task-1-fix-round-1.md").write_text(
-            "## K1. Failed check of the task\n\n- Class: failed-check\n")
+            "## K1. Failed check of the task\n\n- Class: failed check\n")
         data = state(d)
         data["tasks"]["1"].update(phase="fix", round=1, implementer=IMPL, reviewed=False)
         data.update(running=None, issued=None)
@@ -433,6 +439,7 @@ class SettleTest(unittest.TestCase):
                 d = self.running(TESTED_PLAN)
                 self.commit_files(d, "a.txt", "tests/t.txt")
                 (d.workspace / "task-1-fix-round-1.md").write_text("## F1. T\n\n- Class: class-a\n")
+                accept_fixes(d, 1, 1)
                 data = state(d)
                 data["tasks"]["1"].update(phase="fix", round=1, implementer=IMPL, reviewed=True, models={IMPL: "sonnet"})
                 data.update(running=None, issued=None)

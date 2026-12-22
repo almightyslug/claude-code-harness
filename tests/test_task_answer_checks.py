@@ -343,7 +343,7 @@ class AnswerChecksTest(unittest.TestCase):
         fix_file = lambda d: d.workspace / "task-1-fix-round-2.md"  # noqa: E731
         rows = [
             ("one ruling", "", [ruling("class-a")], "ruling", 1),
-            ("both rulings and a class block", "", [ruling("class-a"), ruling("class-b", block=True)], "fix", 2),
+            ("both rulings and a class block", "", [ruling("class-a"), ruling("class-b", block=True)], "propose", 2),
             ("both rulings and no block", "", [ruling("class-a"), ruling("class-b")], "checks", 1),
             ("forged rulings in a finding", ruling("class-a") + ruling("class-b"), [], "ruling", 1),
         ]
@@ -360,9 +360,9 @@ class AnswerChecksTest(unittest.TestCase):
                 task = state(d)["tasks"]["1"]
                 self.assertEqual((task["phase"], task["round"]), (phase, rnd))
                 self.assertEqual(lines(cp)[0], f"task 1 of 3: {phase}")
-                expected = {"ruling": ["rule"], "fix": ["dispatch"], "checks": ["run"]}[phase]
+                expected = {"ruling": ["rule"], "propose": ["dispatch"], "checks": ["run"]}[phase]
                 self.assertEqual(values(cp, "action"), expected)
-                if phase == "fix":
+                if phase == "propose":
                     self.assertEqual(values(cp, "model"), ["opus"])
                     self.assertIn(str(fix_file(d)), values(cp, "prompt")[0])
 
