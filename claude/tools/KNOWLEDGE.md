@@ -7,6 +7,7 @@
 - the languages that the practice checks know, and the path to language rule: `claude/tools/_languages.py`
 - the files that a plan task block lists, and the line that names the spec of a plan: `claude/tools/_plan_files.py`
 - the sign of progress of a slow command: `claude/tools/_progress.py`
+- the files of a described fix: the start of its round, the proposals, the package of the reviewer and the answers: `claude/tools/_proposals.py`
 - explanation of a sandbox permission error on the config folder: `claude/tools/_sandbox_hint.py`
 - the lock and the file helpers of the state files of a cycle folder: `claude/tools/_state.py`
 - the items of a report that the stage settles, their records in the driver state, the log and the focus: `claude/tools/_settled.py`

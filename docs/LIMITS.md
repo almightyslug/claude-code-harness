@@ -54,3 +54,14 @@ This register lists the numbers that a change added or changed since 2026-12-13.
 - Shares: none
 - Where: claude/tools/_progress.py:9
 - Review: 2026-12-21-finding-assessment - accepted - the value of cycle-stats.py stays, and both commands now share one constant
+
+### Tries after a refused proposal
+- Was: new
+- Exact answer: no exact measure was found; the harness has no record of refused proposals yet
+- Caused by: an implementer that does not find the class of the defect
+- Controls: how often an implementer describes a fix again before the owner gets the question
+- Changed by: nobody
+- Value: 2 tries - with the first one a finding has at most 3 proposals in a fix round; the owner chose it on 2026-12-22 (source: judgement)
+- Shares: none
+- Where: claude/tools/_proposals.py:23
+- Review: 2026-12-22-fix-proposals - owner decision - the owner chose two tries in place of the proposed one

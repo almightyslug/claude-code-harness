@@ -8,6 +8,8 @@ Usage:
   report.py fixed --plan <plan> --entry F<n> --base <commit> --changed <text>
   report.py answer --plan <plan> --entry F<n> --option fix|record|accept|reject --owner-answer <text> [--name <name> --text <text>]
   report.py record-debt --plan <plan> [--unanswered]
+  report.py proposal start --plan <plan> --round <r> [--task <N>]
+  report.py proposal check <report> --plan <plan> --round <r> [--task <N>]
 
 check prints one "defect:" or "warning:" line per finding, then the decisions the report asks for.
 route writes reviewer findings to the findings log and to a fix-round file.
@@ -38,8 +40,12 @@ check --fix-round demands one fixes item per block of the fix-round file.
 check --widened adds a path to the task file list.
 check --red runs each Run: command before an Expected: FAIL line of the task at the base, with the test files of
 HEAD, and prints a "red:" line when it fails or a defect when it passes or cannot run.
-Exit 0: no defect. Exit 1: at least one defect, or a change that was refused. Exit 2: usage error, or for route a
-file or a package that cannot be read or written. Exit 3, for route: HEAD is not the commit of --head, and nothing is
+proposal start records the state of the repository before the agent describes its fixes, and prints the round, the try
+and the number of open blocks. The later commands of the round take the printed round.
+proposal check compares the proposals with the open blocks and the repository with the record, and writes the package
+of the reviewer. For a report that asks for something it prints "package: none" and the decisions.
+Exit 0: no defect. Exit 1: at least one defect, or a change that was refused. Exit 2: usage error, or for route and
+proposal a file or a package that cannot be read or written. Exit 3, for route: HEAD is not the commit of --head, and nothing is
 written.
 """
 from __future__ import annotations
@@ -75,11 +81,17 @@ from _findings_log import (  # noqa: E402
     stopped_assessments, title_and_place, with_entries, write_log,
 )
 from _paths import entry_matches, marker_root  # noqa: E402
-from _state import load_json, replace_json  # noqa: E402
+from _plan_files import SPEC_LINE  # noqa: E402
+from _proposals import (  # noqa: E402
+    Round, next_try, open_blocks, proposal_defects, repository_changes, round_of, start_file, start_round, step_line,
+    write_package,
+)
+from _state import append_lines, load_json, replace_json  # noqa: E402
 from profile_check import HARNESS_SCHEMA, SCHEMA_NAME, check_profile, load_schema, parse_profile  # noqa: E402
 from threat_model import PROFILE_NAME, Model, NoModel, load_model  # noqa: E402
 
 COMPLETED = ("done", "done_with_concerns")
+ASKING = ("needs_decision", "blocked", "needs_context")
 RED_TIMEOUT = 600
 STALE_EXIT = 3
 TASK_HEADING = re.compile(r"^#+[ \t]+Task[ \t]+([0-9]+)")
@@ -98,6 +110,9 @@ REFUSED_REASON = "the agents described a fix three times and the reviewer refuse
 NO_CODE = "No code was written for it."
 EARLIER_FIX = "An earlier fix is in the branch and does not close the defect."
 CLOSE_CLASS = "Close the class"
+NO_WORKSPACE = "no workspace for the plan (sdd-workspace failed)"
+CONCERNS = "hand back done with the proposals, or needs_decision"
+NO_PROPOSALS = "proposals is missing: describe the fix of each open block of the fix-round file"
 
 
 def git(*args: str) -> subprocess.CompletedProcess:
@@ -349,14 +364,19 @@ def fix_round_defects(report: dict, fix_round: str) -> list[str]:
     return [f"fixes lacks finding {fid} of the fix round" for fid in wanted if fid not in named]
 
 
+def read_report(path: str) -> tuple[str, dict | None, list[str]]:
+    """Return the text of a report, its object and the defects of its form."""
+    with open(path, encoding="utf-8") as handle:
+        message = handle.read()
+    report, defects = _reports.parse_report(message)
+    return message, report, defects + [f"injection marker: {label}" for label in _reports.markers(message, report)]
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     if args.fix_round and not os.path.isfile(args.fix_round):
         print(f"report.py: fix-round file {args.fix_round} does not exist", file=sys.stderr)
         return 2
-    with open(args.report, encoding="utf-8") as handle:
-        message = handle.read()
-    report, defects = _reports.parse_report(message)
-    defects += [f"injection marker: {label}" for label in _reports.markers(message, report)]
+    _, report, defects = read_report(args.report)
     warnings: list[str] = []
     decisions: list[str] = []
     if report is not None:
@@ -774,12 +794,17 @@ def is_permitted(refused: dict) -> bool:
     return isinstance(assessment, dict) and assessment.get("result") == "permitted"
 
 
-def cmd_route(args: argparse.Namespace) -> int:
+def run_on_files(run: Callable[[argparse.Namespace], int], args: argparse.Namespace) -> int:
+    """Run a command; for a file that cannot be read or written print the cause and return 2."""
     try:
-        return route_report(args)
+        return run(args)
     except (OSError, UnicodeError) as error:
-        print(f"report.py: {one_line(str(error))}; correct this, then run the command again", file=sys.stderr)
+        print(f"report.py: {one_line(str(error))}; {RUN_AGAIN}", file=sys.stderr)
         return 2
+
+
+def cmd_route(args: argparse.Namespace) -> int:
+    return run_on_files(route_report, args)
 
 
 def route_report(args: argparse.Namespace) -> int:
@@ -792,16 +817,13 @@ def route_report(args: argparse.Namespace) -> int:
     if args.fix_base is not None and fix_base is None:
         print(f"report.py: {NO_BASE.format(args.fix_base)}", file=sys.stderr)
         return 2
-    with open(args.report, encoding="utf-8") as handle:
-        message = handle.read()
-    report, defects = _reports.parse_report(message)
-    defects += [f"injection marker: {label}" for label in _reports.markers(message, report)]
+    message, report, defects = read_report(args.report)
     if report is not None:
         defects += _reports.validate(report, args.agent_type)
         defects += gate_defects(args.agent)
     workspace = workspace_dir(args.plan) if not defects else None
     if not defects and workspace is None:
-        print("report.py: no workspace for the plan (sdd-workspace failed)", file=sys.stderr)
+        print(f"report.py: {NO_WORKSPACE}", file=sys.stderr)
         return 2
     if not defects:
         root = git("rev-parse", "--show-toplevel").stdout.strip()
@@ -1090,6 +1112,78 @@ def cmd_record_debt(args: argparse.Namespace) -> int:
     return 1
 
 
+def cmd_proposal(args: argparse.Namespace) -> int:
+    return run_on_files(args.step, args)
+
+
+def proposal_folders(plan: str) -> tuple[Path, Path]:
+    """Return the workspace of the plan and the root of the checkout."""
+    workspace = workspace_dir(plan)
+    if workspace is None:
+        raise FileNotFoundError(NO_WORKSPACE)
+    return Path(workspace), Path(git("rev-parse", "--show-toplevel").stdout.strip())
+
+
+def final_step(args: argparse.Namespace, rnd: Round, step: str) -> None:
+    """Write the step of a final round into the ledger; the driver writes the ledger of a task."""
+    if not args.task:
+        append_lines(rnd.workspace / "progress.md",
+                     [step_line(FINAL_REVIEW.capitalize(), rnd.number, step, next_try(rnd))])
+
+
+def proposal_start(args: argparse.Namespace) -> int:
+    workspace, root = proposal_folders(args.plan)
+    rnd = start_round(workspace, args.task, args.round, root)
+    count = len(open_blocks(rnd))
+    if count:
+        final_step(args, rnd, "the agent describes the fix")
+    print(f"round: {rnd.number}\ntry: {next_try(rnd)}\nopen: {count}")
+    return 0
+
+
+def proposal_report_defects(rnd: Round, report: dict) -> list[str]:
+    status = report.get("status")
+    if status == "done_with_concerns":
+        return [CONCERNS]
+    if status == "done" and "proposals" not in report:
+        return [NO_PROPOSALS]
+    return _reports.validate(report, "implementer") or (
+        proposal_defects(rnd, report["proposals"]) if status == "done" else [])
+
+
+def proposal_brief(rnd: Round, args: argparse.Namespace) -> str:
+    """Return the text of the task brief, or the paths of the plan and of its spec for the final review."""
+    if args.task:
+        return (rnd.workspace / f"task-{args.task}-brief.md").read_text(encoding="utf-8")
+    spec = SPEC_LINE.search(Path(args.plan).read_text(encoding="utf-8")).group(1)
+    return f"Plan: `{args.plan}`\nSpec: `{spec}`"
+
+
+def proposal_check(args: argparse.Namespace) -> int:
+    """Check the proposals of a report and write the package of the reviewer; return the exit code."""
+    workspace, root = proposal_folders(args.plan)
+    rnd = round_of(workspace, args.task, args.round)
+    if not start_file(rnd).is_file():
+        print(f"report.py: round {args.round} has no start; run report.py proposal start first", file=sys.stderr)
+        return 2
+    _, report, defects = read_report(args.report)
+    if report is not None:
+        defects += proposal_report_defects(rnd, report)
+    asks = report is not None and report.get("status") in ASKING
+    changes, new_files = ([], []) if asks else repository_changes(rnd, root)
+    defects += changes
+    if defects:
+        print("\n".join(f"defect: {defect}" for defect in defects))
+        return 1
+    if asks:
+        print("\n".join(["package: none", *decision_lines(report)]))
+        return 0
+    package = write_package(rnd, report, new_files, proposal_brief(rnd, args))
+    final_step(args, rnd, "the reviewer checks the described fix")
+    print(f"package: {package}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="report.py")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1142,6 +1236,17 @@ def build_parser() -> argparse.ArgumentParser:
     record_debt.add_argument("--plan", required=True)
     record_debt.add_argument("--unanswered", action="store_true")
     record_debt.set_defaults(run=cmd_record_debt)
+    steps = commands.add_parser("proposal").add_subparsers(dest="step_name", required=True)
+    start = steps.add_parser("start")
+    start.set_defaults(step=proposal_start)
+    checked = steps.add_parser("check")
+    checked.add_argument("report")
+    checked.set_defaults(step=proposal_check)
+    for step in (start, checked):
+        step.add_argument("--plan", required=True)
+        step.add_argument("--round", type=int, required=True)
+        step.add_argument("--task")
+        step.set_defaults(run=cmd_proposal)
     return parser
 
 
