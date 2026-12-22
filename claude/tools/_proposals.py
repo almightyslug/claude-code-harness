@@ -24,6 +24,8 @@ TRIES_AFTER_REFUSAL = 2
 MAX_PROPOSALS = 1 + TRIES_AFTER_REFUSAL
 FAILED_CHECK = "failed check"
 FINAL_PREFIX = "final"
+NOT_KEPT = "not kept"  # the recorded state of a path that is there and is no file or link, such as a submodule
+SUBMODULE_MODE = "160000"
 BLOCK_HEADING = re.compile(r"## (\S+)\. (.*)")
 FINDINGS_FILE = re.compile(rf"(task-\d+|{FINAL_PREFIX})-findings-(\d+)\.json")
 STOPPED_FINDING = re.compile(
@@ -89,7 +91,7 @@ def start_round(workspace: Path, task: str | None, number: int, root: Path) -> R
     files = {path: _file_state(root / path) for path in _uncommitted(root)}
     shutil.rmtree(_kept_folder(rnd), ignore_errors=True)
     for path, state in files.items():
-        if state is not None:
+        if state not in (None, NOT_KEPT):
             kept = _kept_folder(rnd) / path
             kept.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(root / path, kept, follow_symlinks=False)
@@ -132,26 +134,31 @@ def repository_changes(rnd: Round, root: Path) -> tuple[list[str], list[str]]:
     committed = set(_names(root, "diff", "--name-only", "--no-renames", start["tree"], "HEAD"))
     commits = _git(root, "rev-list", f"{start['head']}..HEAD").split() if committed else []
     staged = set(_names(root, "diff", "--cached", "--name-only", "--no-renames"))
-    tracked = set(_names(root, "ls-tree", "-r", "--name-only", start["tree"]))
+    modes = {path: entry.split()[0] for entry, _, path in
+             (line.partition("\t") for line in _names(root, "ls-tree", "-r", start["tree"]))}
+    before = {path: NOT_KEPT for path, mode in modes.items() if mode == SUBMODULE_MODE} | known
     changed = committed | (set(_uncommitted(root)) - set(known))
     changed |= {path for path, state in known.items() if _file_state(root / path) != state}
     defects = [f"{shown_path(path)} changed since the start. Take your change out: "
-               f"{_undo(rnd, known, path, commits if path in committed else [], path in staged, path in tracked)}."
+               f"{_undo(rnd, before, path, commits if path in committed else [], path in staged, path in modes)}."
                for path in sorted(changed)]
     return defects, sorted(set(_untracked(rnd, root)) - set(start["untracked"]))
 
 
-def _undo(rnd: Round, known: dict[str, str | None], path: str, commits: list[str], staged: bool, tracked: bool) -> str:
+def _undo(rnd: Round, before: dict[str, str | None], path: str, commits: list[str], staged: bool, tracked: bool) -> str:
     """Return the steps that give the path its state of the start; commits has the commits that changed it.
 
-    known has the files with a recorded state, and tracked tells that the tree of the start holds the path.
+    before has the recorded states and the submodules, and tracked tells that the tree of the start holds the path.
+    Only a path that was absent at the start gets a deletion.
     """
     name = shlex.quote(path) if path.isprintable() else shown_path(path)
     revert = f"git revert --no-edit {' '.join(commits)}"
     first = f"{revert}, then " if commits else ""
-    if path in known:
-        if known[path] is None:
+    if path in before:
+        if before[path] is None:
             return f"{first}delete {name} again"
+        if before[path] == NOT_KEPT:
+            return revert if commits else f"git restore --staged {name}"
         return f"{first}copy {shlex.quote(str(_kept_folder(rnd) / path))} back to {name}"
     if not tracked:  # the start has no copy of this file, and a revert or a restore of the worktree would delete it
         return f"{first}git restore --source={commits[0]} {name}" if commits else f"git restore --staged {name}"
@@ -324,11 +331,11 @@ def _untracked(rnd: Round, root: Path) -> list[str]:
 
 
 def _file_state(path: Path) -> str | None:
-    """Return a hash of the content with the mode that git knows, or None when no file is there."""
+    """Return a hash of the content with the mode that git knows, NOT_KEPT for no file or link, or None for no path."""
     if path.is_symlink():
         kind, content = "link", os.fsencode(os.readlink(path))
     elif path.is_file():
         kind, content = "executable" if path.stat().st_mode & 0o100 else "file", path.read_bytes()
     else:
-        return None
+        return NOT_KEPT if path.exists() else None
     return f"{kind} {hashlib.sha256(content).hexdigest()}"

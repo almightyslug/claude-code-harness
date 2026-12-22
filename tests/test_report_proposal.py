@@ -107,6 +107,46 @@ def replace(name: str) -> Change:
     return change
 
 
+def folder(name: str) -> Change:
+    """Put a folder with a file that git does not track in the place of the file."""
+    def change(repo: Path) -> None:
+        (repo / name).unlink()
+        write(repo, f"{name}/local.txt", "local\n")
+    return change
+
+
+def both(first: Change, second: Change) -> Change:
+    def change(repo: Path) -> None:
+        first(repo)
+        second(repo)
+    return change
+
+
+def nested(repo: Path) -> None:
+    """Make a repository in the folder sub, with a file that no repository tracks."""
+    (repo / "sub").mkdir()
+    git_repo(repo / "sub")
+    write(repo, "sub/local.txt", "local\n")
+
+
+def submodule(repo: Path) -> None:
+    nested(repo)
+    commit_submodule(repo)
+
+
+def move_submodule(repo: Path) -> None:
+    git(repo / "sub", "commit", "-q", "--allow-empty", "-m", "inner")
+
+
+def stage_submodule(repo: Path) -> None:
+    git(repo, "add", "--", "sub")
+
+
+def commit_submodule(repo: Path) -> None:
+    stage_submodule(repo)
+    git(repo, "commit", "-q", "-m", "change")
+
+
 FIRST, SECOND = proposal("F1"), proposal("F2")
 BOTH = [FIRST, SECOND]
 CHANGED = "a.txt changed since the start"
@@ -135,6 +175,9 @@ ROWS = [
     ("a link before, changed", link("a.txt"), replace("a.txt"), BOTH, 1, KEPT),
     ("dirty before, then committed", edit("a.txt"), commit("a.txt"), BOTH, 1, CHANGED),
     ("deleted before, back again", delete("a.txt"), new("a.txt"), BOTH, 1, "delete a.txt again"),
+    ("deleted before, back and staged", delete("a.txt"), stage("a.txt"), BOTH, 1, "delete a.txt again"),
+    ("deleted before, back and committed", delete("a.txt"), commit("a.txt"), BOTH, 1, "then delete a.txt again"),
+    ("dirty before, changed and staged", edit("a.txt"), stage("a.txt"), BOTH, 1, KEPT),
     ("new file", None, new("new.txt"), BOTH, 0, ""),
     ("a file with the name of a revision", new("HEAD"), None, BOTH, 0, ""),
     ("new before, then staged", new("old.txt"), stage("old.txt"), BOTH, 1, "git restore --staged old.txt"),
@@ -282,6 +325,52 @@ class CheckTest(ProposalCase):
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
                 if kept is not None:
                     self.assertTrue(old.read_text().startswith(kept))
+
+    def test_the_undo_text_keeps_what_has_no_copy(self) -> None:
+        dirty, revert, unstage = both(submodule, move_submodule), "git revert --no-edit {}", "git restore --staged sub"
+        rows = [
+            # name, change before the start, change after it, undo text or None for no defect, passes after the undo
+            ("dirty submodule, moved", dirty, move_submodule, None, True),
+            ("dirty submodule, staged", dirty, stage_submodule, None, True),
+            ("dirty submodule, committed", dirty, commit_submodule, revert, True),
+            ("dirty submodule, moved and committed", dirty, both(move_submodule, commit_submodule), revert, True),
+            ("clean submodule, moved", submodule, move_submodule, unstage, False),
+            ("clean submodule, staged", submodule, both(move_submodule, stage_submodule), unstage, False),
+            ("clean submodule, committed", submodule, both(move_submodule, commit_submodule), revert, False),
+            ("new submodule, committed", both(nested, stage_submodule), commit_submodule, revert, True),
+            ("untracked repository, staged", nested, stage_submodule, unstage, True),
+            ("untracked repository, committed", nested, commit_submodule,
+             f"{revert}, then git restore --source={{}} sub", True),
+        ]
+        for name, before, after, text, passes in rows:
+            with self.subTest(name):
+                self.prepare()
+                before(self.repo)
+                self.start()
+                after(self.repo)
+                res = self.check(implementer(BOTH))
+                if text is None:
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                    continue
+                head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+                undo = text.replace("{}", head)
+                self.assertEqual(res.stdout, f"defect: sub changed since the start. Take your change out: {undo}.\n")
+                self.follow(res.stdout.rstrip("\n"))
+                self.assertEqual((self.repo / "sub" / "local.txt").read_text(), "local\n")
+                self.assertEqual(self.check(implementer(BOTH)).returncode, 0 if passes else 1)
+
+    def test_a_folder_in_the_place_of_a_file(self) -> None:
+        folder("a.txt")(self.repo)
+        self.start()
+        self.assertEqual(self.check(implementer(BOTH)).returncode, 0)
+        git(self.repo, "add", "--", "a.txt")
+        git(self.repo, "commit", "-q", "-m", "change")
+        lines = self.check(implementer(BOTH)).stdout.splitlines()
+        self.assertEqual(len(lines), 2, lines)
+        self.assertNotIn("delete", "".join(lines))
+        self.follow(lines[0])
+        self.follow(f"Take your change out: {lines[1].rpartition(', then ')[2]}")
+        self.assertEqual((self.repo / "a.txt" / "local.txt").read_text(), "local\n")
 
     def test_two_commits_are_reverted_the_newest_first(self) -> None:
         self.start()
