@@ -39,6 +39,11 @@ END_SESSION_NOTE = ("note: End your turn now and write no output file. "
                     "stage.py starts a new session for the next plan task.")
 ACCEPT_LOCK = "accept.lock"
 CMD = "python3 ~/.claude/tools/stage.py task"
+NO_COMMIT_NOTE = (
+    " This fix round made no commit, so the package holds the whole task. A finding is addressed only when a settled "
+    "question rejects it: for an item decided by the stage, the code must prove its reason; for an item decided by the "
+    "owner, the code must stay inside the owner_answer. Every other finding is not_addressed."
+)
 RISKY_NOTE = (
     ' Before the review, read in ~/.claude/skills/security-audit/ the sections "Core discipline" and '
     '"Validation rules" of the file that matches the diff: AI-AND-LLM.md for hooks, agent files, sub-agent prompts, '
@@ -432,6 +437,11 @@ def empty_range(ctx: Context, state: dict, task: dict, plan_text: str, models: d
     return phase_action(ctx, state, task, plan_text, models)
 
 
+def has_new_ruling(task: dict) -> bool:
+    """Tell whether a question was settled that no reviewer has checked."""
+    return any(record["kind"] == "question" and not record["reviewed"] for record in task.get("settled", []))
+
+
 def practices_sentence(block: str, root: Path) -> str:
     """Return the sentence that names the practice files of the languages of the task files."""
     found = {language_of(root / path) for kind, path in task_files(block) if kind != "Delete"}
@@ -493,11 +503,14 @@ def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: 
             ctx.ledger.append(f"Task {number}: fix round {rnd} made no commit; the checks run again")
             task["phase"] = "checks"
             return phase_action(ctx, state, task, plan_text, models)
+        ruled = package is None and has_new_ruling(task)
+        if ruled:
+            package = review_package(ctx, task, number, task["base"], extra)
         if package is None:
             return empty_range(ctx, state, task, plan_text, models, task["fix_base"], "fix")
         prompt = (
             f"Re-review fix round {rnd} of task {number} with the fix-round file {fix_file} "
-            f"and the review package {package}."
+            f"and the review package {package}.{NO_COMMIT_NOTE if ruled else ''}"
         )
         return issue(state, head, "dispatch", "re-reviewer", _models.role_model(models, "re-reviewer"), prompt)
     if phase == "decision":

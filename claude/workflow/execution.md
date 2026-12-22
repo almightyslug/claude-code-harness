@@ -71,6 +71,10 @@ the progress ledger and the findings log.
   `blocked` or `needs_context`, and for an empty commit range. A second such
   failure, or a failure of an agent that already ran on its fallback model,
   blocks the task.
+- A fix round with no commit goes to the re-review when a question was settled
+  that no reviewer has checked. The package then holds the whole task. With only
+  settled files or checked questions, the round counts as an empty commit range.
+  A round that a failed check opened runs the checks again.
 - `stage.py task accept` appends one line per report to
   `~/.claude/state/node-outcomes.jsonl`: the agent, its model, the phase and
   the outcome. `cycle-stats.py close` shows the shares per agent and model.
