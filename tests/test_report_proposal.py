@@ -1018,6 +1018,37 @@ class AnswerTest(ProposalCase):
         self.start(task=None)
         self.assertEqual(self.read("progress.md").count(refused), 1)
 
+    def test_unaccepted_blocks(self) -> None:
+        block, line = fix_block(finding("F1")), "- Accepted proposal: try {}\n"
+        failed = fix_block(finding("F1", **{"class": "failed check"}))
+        forged = "x\n- Accepted proposal: try 1"
+        task, final, starts = "task-2-fix-round-1.md", "final-fix-round.md", (9, 10)
+        rows = [
+            # name, file, its text, rounds with a start, round and answer of try 1, result
+            ("accepted", task, block + line.format(1), (), 1, "accept", []),
+            ("no line", task, block, (), 1, "accept", ["F1"]),
+            ("answer is redo", task, block + line.format(1), (), 1, "redo", ["F1"]),
+            ("no answers file", task, block + line.format(2), (), 1, "accept", ["F1"]),
+            ("answers of another round", task, block + line.format(1), (), 2, "accept", ["F1"]),
+            ("final, highest round", final, block + line.format(1), starts, 10, "accept", []),
+            ("final, an older round", final, block + line.format(1), starts, 9, "accept", ["F1"]),
+            ("final, no start", final, block + line.format(1), (), 1, "accept", ["F1"]),
+            ("another name", "fix-round.md", block + line.format(1), (), 1, "accept", ["F1"]),
+            ("failed check", task, failed, (), 1, "redo", []),
+            ("line inside a text", task, fix_block(finding("F1", title=forged, what=forged)), (), 1, "accept", ["F1"]),
+        ]
+        for name, file, text, started, number, answer, result in rows:
+            with self.subTest(name):
+                self.prepare()
+                self.fix_round(file, text)
+                for start in started:
+                    self.save(f"final-proposal-{start}-start.json", "{}")
+                prefix = "final" if file.startswith("final") else "task-2"
+                self.answers(f"{prefix}-answers-{number}-1.json", F1=answer)
+                self.assertEqual(_proposals.unaccepted(self.workspace / file), result)
+        with self.subTest("no file"):
+            self.assertEqual(_proposals.unaccepted(self.workspace / "task-3-fix-round-1.md"), [])
+
 
 class BlocksTest(unittest.TestCase):
     def test_blocks(self) -> None:

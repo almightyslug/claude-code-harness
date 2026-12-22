@@ -29,6 +29,7 @@ ACCEPTED_KEY = "Accepted proposal"
 FINAL_PREFIX = "final"
 NOT_KEPT = "not kept"  # the recorded state of a path that is there and is no file or link, such as a submodule
 SUBMODULE_MODE = "160000"
+TASK_FIX_FILE = re.compile(r"(task-\d+)-fix-round-(\d+)\.md")
 BLOCK_HEADING = re.compile(r"## (\S+)\. (.*)")
 FINDINGS_FILE = re.compile(rf"(task-\d+|{FINAL_PREFIX})-findings-(\d+)\.json")
 STOPPED_FINDING = re.compile(
@@ -137,6 +138,27 @@ def is_current(rnd: Round) -> bool:
 
 def _newest_review(rnd: Round) -> int | None:
     return max((number for prefix, number, _ in _findings_files(rnd.workspace) if prefix == rnd.prefix), default=None)
+
+
+def unaccepted(fix_file: Path) -> list[str]:
+    """Return the label of each block of the file that is no failed check and has no accepted proposal."""
+    if not fix_file.is_file():
+        return []
+    rnd = _round_of_file(fix_file)
+    accepted = {(label, f"try {number}") for label, number in _accepted_tries(rnd).items()} if rnd else set()
+    return [block.label for block in blocks(fix_file.read_text(encoding="utf-8"))
+            if entry_value(block.text, "Class") != FAILED_CHECK
+            and (block.label, entry_value(block.text, ACCEPTED_KEY)) not in accepted]
+
+
+def _round_of_file(path: Path) -> Round | None:
+    """Return the round of a fix-round file; the final file belongs to the final round with the highest number."""
+    if match := TASK_FIX_FILE.fullmatch(path.name):
+        return Round(path.parent, match[1], int(match[2]))
+    if path.name != f"{FINAL_PREFIX}-fix-round.md":
+        return None
+    starts = path.parent.glob(f"{FINAL_PREFIX}-proposal-*-start.json")
+    return Round(path.parent, FINAL_PREFIX, max((int(start.name.split("-")[2]) for start in starts), default=0))
 
 
 def next_try(rnd: Round) -> int:
