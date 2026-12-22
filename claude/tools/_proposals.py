@@ -132,24 +132,28 @@ def repository_changes(rnd: Round, root: Path) -> tuple[list[str], list[str]]:
     committed = set(_names(root, "diff", "--name-only", "--no-renames", start["tree"], "HEAD"))
     commits = _git(root, "rev-list", f"{start['head']}..HEAD").split() if committed else []
     staged = set(_names(root, "diff", "--cached", "--name-only", "--no-renames"))
+    tracked = set(_names(root, "ls-tree", "-r", "--name-only", start["tree"]))
     changed = committed | (set(_uncommitted(root)) - set(known))
     changed |= {path for path, state in known.items() if _file_state(root / path) != state}
     defects = [f"{shown_path(path)} changed since the start. Take your change out: "
-               f"{_undo(rnd, start, path, commits if path in committed else [], path in staged)}."
+               f"{_undo(rnd, known, path, commits if path in committed else [], path in staged, path in tracked)}."
                for path in sorted(changed)]
     return defects, sorted(set(_untracked(rnd, root)) - set(start["untracked"]))
 
 
-def _undo(rnd: Round, start: dict, path: str, commits: list[str], staged: bool) -> str:
-    """Return the steps that give the path its state of the start; commits has the commits that changed it."""
+def _undo(rnd: Round, known: dict[str, str | None], path: str, commits: list[str], staged: bool, tracked: bool) -> str:
+    """Return the steps that give the path its state of the start; commits has the commits that changed it.
+
+    known has the files with a recorded state, and tracked tells that the tree of the start holds the path.
+    """
     name = shlex.quote(path) if path.isprintable() else shown_path(path)
     revert = f"git revert --no-edit {' '.join(commits)}"
     first = f"{revert}, then " if commits else ""
-    if path in start["files"]:
-        if start["files"][path] is None:
+    if path in known:
+        if known[path] is None:
             return f"{first}delete {name} again"
         return f"{first}copy {shlex.quote(str(_kept_folder(rnd) / path))} back to {name}"
-    if path in start["untracked"]:  # a revert, or a restore of the worktree, would delete this file
+    if not tracked:  # the start has no copy of this file, and a revert or a restore of the worktree would delete it
         return f"{first}git restore --source={commits[0]} {name}" if commits else f"git restore --staged {name}"
     flags = "--staged --worktree " if staged else ""
     return f"git restore {flags}{name}, or {revert if commits else 'git revert --no-edit <commit>'} for a commit"

@@ -59,7 +59,7 @@ def delete(name: str) -> Change:
 def stage(name: str) -> Change:
     def change(repo: Path) -> None:
         edit(name)(repo)
-        git(repo, "add", "--", name)
+        git(repo, "add", "--force", "--", name)
     return change
 
 
@@ -88,6 +88,18 @@ def link(name: str) -> Change:
     return change
 
 
+def ignored(name: str) -> Change:
+    def change(repo: Path) -> None:
+        with open(repo / ".git" / "info" / "exclude", "a") as handle:
+            handle.write(f"{name}\n")
+        new(name)(repo)
+    return change
+
+
+def intend(name: str) -> Change:
+    return lambda repo: git(repo, "add", "--force", "--intent-to-add", "--", name)
+
+
 def replace(name: str) -> Change:
     def change(repo: Path) -> None:
         (repo / name).unlink()
@@ -113,7 +125,8 @@ ROWS = [
     ("changed after the start", None, edit("b c.txt"), BOTH, 1, UNDO.format(file="'b c.txt'")),
     ("non-ASCII name", None, edit("ü.txt"), BOTH, 1, "ü.txt changed since the start"),
     ("staged after the start", None, stage("a.txt"), BOTH, 1, "git restore --staged --worktree a.txt"),
-    ("new file staged", None, stage("new.txt"), BOTH, 1, "git restore --staged --worktree new.txt"),
+    ("new file staged", None, stage("new.txt"), BOTH, 1, "git restore --staged new.txt"),
+    ("new file committed", None, commit("new.txt"), BOTH, 1, "new.txt changed since the start"),
     ("deleted after the start", None, delete("a.txt"), BOTH, 1, UNDO.format(file="a.txt")),
     ("mode changed", None, make_executable("a.txt"), BOTH, 1, UNDO.format(file="a.txt")),
     ("dirty before, changed again", edit("a.txt"), edit("a.txt"), BOTH, 1, KEPT),
@@ -126,6 +139,11 @@ ROWS = [
     ("a file with the name of a revision", new("HEAD"), None, BOTH, 0, ""),
     ("new before, then staged", new("old.txt"), stage("old.txt"), BOTH, 1, "git restore --staged old.txt"),
     ("new before, then committed", new("old.txt"), commit("old.txt"), BOTH, 1, "old.txt changed since the start"),
+    ("new before, then intended", new("old.txt"), intend("old.txt"), BOTH, 1, "git restore --staged old.txt"),
+    ("ignored before, then staged", ignored("old.txt"), stage("old.txt"), BOTH, 1, "git restore --staged old.txt"),
+    ("ignored before, then committed", ignored("old.txt"), commit("old.txt"), BOTH, 1,
+     "old.txt changed since the start"),
+    ("ignored before, then intended", ignored("old.txt"), intend("old.txt"), BOTH, 1, "git restore --staged old.txt"),
 ]
 
 
