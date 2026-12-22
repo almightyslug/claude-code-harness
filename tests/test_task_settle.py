@@ -419,6 +419,39 @@ class SettleTest(unittest.TestCase):
         cp = self.hand_back(d, implementer_report(d, "done", files_changed=["src/x.py"], fixes=[fix]))
         self.assertEqual(values(cp, "agent"), ["re-reviewer"])
 
+    def test_a_fix_round_without_a_commit_goes_to_the_re_review_only_with_a_new_ruling(self):
+        ruled, refused = {**RULE, "item": 1}, {**ADD, "item": 1, "outcome": "refuse"}
+        rows = [
+            ("a ruling of the stage", SHARE, ruled, False, "re-reviewer"),
+            ("a ruling of the owner", STATUS_CODE, {**RULE_OWNER, "item": 1}, False, "re-reviewer"),
+            ("a ruling that a reviewer checked", SHARE, ruled, True, "implementer"),
+            ("a refused file", HELPER, refused, False, "implementer"),
+            ("nothing settled", None, None, False, "implementer"),
+        ]
+        for name, item, outcome, is_reviewed, agent in rows:
+            with self.subTest(name):
+                d = self.running(TESTED_PLAN)
+                self.commit_files(d, "a.txt", "tests/t.txt")
+                (d.workspace / "task-1-fix-round-1.md").write_text("## F1. T\n\n- Class: class-a\n")
+                data = state(d)
+                data["tasks"]["1"].update(phase="fix", round=1, implementer=IMPL, reviewed=True, models={IMPL: "sonnet"})
+                data.update(running=None, issued=None)
+                (d.folder / "driver.json").write_text(json.dumps(data))
+                self.driver_ok(d, "next", "--plan", PLAN_REL)
+                if item:
+                    self.hand_back(d, decision_report(d, item))
+                    self.settle_ok(d, [outcome])
+                    data = state(d)
+                    data["tasks"]["1"]["settled"][0]["reviewed"] = is_reviewed
+                    (d.folder / "driver.json").write_text(json.dumps(data))
+                fix = {"finding": "F1", "class": "class-a", "level": "class", "residual": "no change"}
+                cp = self.hand_back(d, implementer_report(d, "done", files_changed=["a.txt", "tests/t.txt"], fixes=[fix]))
+                self.assertEqual(values(cp, "agent"), [agent], cp.stdout)
+                if agent == "re-reviewer":
+                    self.assertIn("This fix round made no commit", issued_prompt(d))
+                    self.assertIn("decided by the owner, the code must stay inside the owner_answer", issued_prompt(d))
+                    self.assertIn("+a.txt", (d.workspace / "task-1-package-1.diff").read_text())
+
     def test_refused_outcomes_write_nothing(self):
         def changed(number: int, **fields: object) -> list[dict]:
             return [{**outcome, **fields} if outcome["item"] == number else outcome for outcome in OUTCOMES]
