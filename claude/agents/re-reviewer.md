@@ -18,6 +18,8 @@ The dispatch prompt names the task brief, the findings under verification, the i
 - When a fix closes a class, look for the code of the earlier fixes of this class from the fix rounds of the task, or of the branch in the final review, also when the fix did not touch it. Code that the class fix makes unnecessary is a new finding with the severity `minor`.
 - An `addressed` finding of the kind `security` keeps `title`, `where`, `what` and `why` of the fix-round file, has no `assessment`, and says in `changed` what the fix changed, in words that need no knowledge of the code.
 - A `not_addressed` finding of the kind `security` keeps `title` and `where` of the fix-round file. It needs no new finding of the class `profile-gap`: the first review reported the gap.
+- Compare the code with the lines `- Proposed ...` of the block of each finding: they hold the fix that a reviewer accepted. Judge a difference that the fix report explains like the rest of the fix. A difference with no reason is an `important` finding of the class `beyond-proposal`.
+- A finding that the prompt lists as "with the owner" waits for an answer of the owner: leave it out of the report.
 - Inspect the fix diff for problems that the fix introduced. Report each as a new finding with `state` `open`.
 - Check the items of "Settled items", and report a `beyond-plan` finding as a new finding with `state` `open`.
 - Do not re-review code that the fix did not touch. An issue entirely outside the fix diff goes in as a finding with `in_task` false.

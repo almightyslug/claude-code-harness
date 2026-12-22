@@ -24,6 +24,18 @@ def implementer() -> dict:
     }
 
 
+DECISION_AGENTS = [agent for agent in _reports.SCHEMA_AGENTS if agent != "proposal-reviewer"]
+PROPOSAL = {"finding": "F1", "class": "class-a", "cause": "a.py:1 reads twice", "place": "a.py:1",
+            "closes": ["two readers"], "residual": "none: one reader is left", "changes": "none", "removes": []}
+ACCEPT = {"finding": "F1", "answer": "accept", "reason": ""}
+REDO = {"finding": "F1", "answer": "redo", "reason": "b.py:4 has the same cause"}
+
+
+def answers(**over) -> dict:
+    return {"role": "reviewer", "scope": "proposal", "package": "1-1-abc", "verdict": "approve",
+            "answers": [ACCEPT], "notes": "", **over}
+
+
 def finding(**over) -> dict:
     base = {
         "id": "F1", "title": "t", "severity": "critical", "kind": "quality",
@@ -159,7 +171,7 @@ class ValidatorTests(unittest.TestCase):
             item = {"question": "q", "options": ["a"], "where": "x:1"}
             if topic is not None:
                 item["topic"] = topic
-            for agent in _reports.SCHEMA_AGENTS:
+            for agent in DECISION_AGENTS:
                 want = implementer_want if agent == "implementer" else reviewer_want
                 with self.subTest(topic=topic, agent=agent):
                     self.assertEqual(check(self.decision_report(agent, [item]), agent), want)
@@ -175,7 +187,7 @@ class ValidatorTests(unittest.TestCase):
                 self.assertEqual(check(report), [])
 
     def test_empty_options_is_a_defect(self):
-        for agent in _reports.SCHEMA_AGENTS:
+        for agent in DECISION_AGENTS:
             item = {"question": "q", "topic": "behaviour", "options": [], "where": "x:1"}
             with self.subTest(agent=agent):
                 self.assertEqual(check(self.decision_report(agent, [item]), agent),
@@ -186,6 +198,77 @@ class ValidatorTests(unittest.TestCase):
             report = implementer()
             report[key] = []
             self.assertTrue(any(key in d for d in check(report)), key)
+
+    def test_proposals(self):
+        rows = [
+            ("complete", [PROPOSAL], []),
+            ("empty list", [],
+             ["proposals is empty: describe the fix of each open block of the fix-round file"]),
+            *((f"no {key}", [without(PROPOSAL, key)], [f"proposals[0] lacks {key}"]) for key in PROPOSAL),
+            *((f"empty {key}", [{**PROPOSAL, key: " "}], [f"proposals[0] {key} must not be empty"])
+              for key in ("finding", "class", "cause", "place", "residual", "changes")),
+            ("no case", [{**PROPOSAL, "closes": []}], ["proposals[0] closes must not be empty"]),
+            ("removes is text", [{**PROPOSAL, "removes": "x"}], ["proposals[0] removes must be a list"]),
+            ("a case is a number", [{**PROPOSAL, "closes": [1]}], ["proposals[0] closes[0] must be a string"]),
+            ("no list", {}, ["proposals must be a list"]),
+            ("item is text", ["x"], ["proposals[0] must be an object"]),
+        ]
+        for name, proposals, want in rows:
+            report = {**implementer(), "commits": [], "files_changed": [], "proposals": proposals}
+            with self.subTest(name):
+                self.assertEqual(check(report), want)
+
+    def test_done_without_a_commit_needs_proposals(self):
+        nothing = {"commits": [], "files_changed": []}
+        question = {"question": "q", "topic": "behaviour", "options": ["a"], "where": "x:1"}
+
+        def missing(status):
+            return [f"status {status} requires at least one commit in commits",
+                    f"status {status} requires at least one entry in files_changed"]
+        rows = [
+            ("no key proposals", nothing, missing("done")),
+            ("empty proposals with a commit", {"proposals": []}, []),
+            ("a question", {**nothing, "status": "needs_decision", "decisions_needed": [question]}, []),
+            ("proposals with concerns", {**nothing, "status": "done_with_concerns", "proposals": [PROPOSAL]},
+             missing("done_with_concerns")),
+        ]
+        for name, over, want in rows:
+            with self.subTest(name):
+                self.assertEqual(check({**implementer(), **over}), want)
+
+    def test_proposal_answers(self):
+        valid = [
+            answers(),
+            answers(verdict="changes_requested", answers=[ACCEPT, {**REDO, "finding": "F2"}]),
+            answers(verdict="blocked", answers=[], notes="the package is empty"),
+        ]
+        for report in valid:
+            with self.subTest(valid=report["verdict"]):
+                self.assertEqual(check(report, "proposal-reviewer"), [])
+        rows = [
+            ({"role": "implementer"}, "role must be reviewer"),
+            ({"scope": "task"}, "scope must be proposal for this agent"),
+            ({"package": ""}, "package must not be empty"),
+            ({"package": 1}, "package must be a string"),
+            ({"notes": None}, "notes must be a string"),
+            ({"answers": {}}, "answers must be a list"),
+            ({"answers": []}, "answers must not be empty"),
+            ({"answers": ["F1"]}, "answers[0] must be an object"),
+            ({"answers": [without(ACCEPT, "reason")]}, "answers[0] lacks reason"),
+            ({"answers": [{**ACCEPT, "answer": "maybe"}]}, "answers[0] answer must be one of accept, redo"),
+            ({"verdict": "changes_requested", "answers": [{**REDO, "reason": " "}]},
+             "answers[0]: a redo needs a reason"),
+            ({"answers": [ACCEPT, ACCEPT]}, "answers[1] repeats a finding"),
+            ({"answers": [REDO]}, "verdict approve permits no redo"),
+            ({"verdict": "changes_requested"}, "verdict changes_requested requires a redo"),
+            ({"verdict": "maybe"}, "verdict must be one of approve, changes_requested, blocked"),
+            ({"verdict": "blocked", "notes": "n"}, "verdict blocked permits no answers"),
+            ({"verdict": "blocked", "answers": [], "notes": ""}, "verdict blocked requires the reason in notes"),
+        ]
+        for over, want in rows:
+            with self.subTest(want):
+                self.assertEqual(check(answers(**over), "proposal-reviewer"), [want])
+        self.assertEqual(check(without(answers(), "package"), "proposal-reviewer"), ["missing key package"])
 
     def test_finding_needs_class(self):
         bad = finding()

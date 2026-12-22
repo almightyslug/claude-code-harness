@@ -55,6 +55,12 @@
       "use": "Scoped re-review"
     },
     {
+      "role": "proposal-reviewer",
+      "agent": "proposal-reviewer",
+      "model": "opus",
+      "use": "Check of a described fix before its code"
+    },
+    {
       "role": "spec-logic-reviewer",
       "agent": "spec-logic-reviewer",
       "model": "opus",

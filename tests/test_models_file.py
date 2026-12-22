@@ -22,6 +22,7 @@ ROLES = {
     "task-reviewer-default": ("task-reviewer", "sonnet"),
     "task-reviewer-risky": ("task-reviewer", "opus"),
     "re-reviewer": ("re-reviewer", "sonnet"),
+    "proposal-reviewer": ("proposal-reviewer", "opus"),
     "spec-logic-reviewer": ("spec-logic-reviewer", "opus"),
     "spec-ux-reviewer": ("spec-ux-reviewer", "opus"),
     "plan-reviewer": ("plan-reviewer", "opus"),
