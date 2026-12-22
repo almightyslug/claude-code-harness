@@ -405,13 +405,13 @@ has the skip line as the first line after the `close` output.
       the same prompt and the file that `reasons:` names.
    6. With `accepted: 0` the round has no code and no re-review. Else dispatch
       `subagent_type: implementer` for the code of the accepted fixes, with
-      `final-fix-round.md`. Its prompt names the base: the `HEAD` that the final
-      review saw. Run `report.py check` on its report with that `--base`,
+      `final-fix-round.md`. Its prompt names the plan and the base: the `HEAD`
+      that the final review saw. Run `report.py check` on its report with that `--base`,
       `--fix-round <fix-round file>` (`final-fix-round.md`) and without `--task`.
 
    A fix that the owner orders at the end of the cycle has no proposal, because
-   the owner has judged it: dispatch the implementer for the code, and run
-   `check` without `--fix-round`. Its re-review stays. A new fix round that this
+   the owner has judged it: dispatch the implementer for the code, with a
+   prompt that names the plan, and run `check` without `--fix-round`. Its re-review stays. A new fix round that this
    re-review opens starts with a description, as each other one.
 
    After the code comes a scoped re-review: `subagent_type: re-reviewer`, whose

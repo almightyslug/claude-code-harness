@@ -13,8 +13,15 @@ A repo's own CLAUDE.md wins on conflict.
    driver runs that command at the base of the task with the new test files
    before the task skips the task review. A task that fixes a class tests it
    with input variants. The plan head, before the first task, carries one
-   line `Checks: <command>`: the full local test command of the repo. The
-   driver runs it after each task but the last. The plan head also carries one
+   line `Checks: <command>`: the short check of the repo, that is, the
+   analyzers and the fast tests, which wait for no resource that another run
+   on the machine holds. When the one test command of the repo is such a
+   check, it is the `Checks:` command. The driver runs it after each task and
+   each fix round. When `Checks:` leaves out a test of the repo (an end-to-end
+   run, a slow test, a test that waits for a shared resource), the last task
+   that changes code has one step that runs every such test before the commit.
+   An earlier task has such a step only when a defect of this task shows in no
+   shorter check, and the step says so. The plan head also carries one
    line `Pull request title: <title>`, for example
    `Pull request title: feat(server): show the build times`: the title starts
    with a Conventional Commits type, and the driver opens the pull request
