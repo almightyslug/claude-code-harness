@@ -21,19 +21,23 @@ sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS.parent / "hooks"))
 import _models  # noqa: E402
 import _reports  # noqa: E402
-from _findings_log import decision_counts, log_entry, log_path, put_entry, read_log  # noqa: E402
+from _findings_log import decision_counts, log_entry, log_path, put_entry, read_log, refused_places  # noqa: E402
 from _languages import LANGUAGES, language_of  # noqa: E402
 from _paths import STAGE_SESSION_VAR, main_repo_root, project_root  # noqa: E402
 from _plan_files import SPEC_LINE, task_files  # noqa: E402
+from _proposals import (  # noqa: E402
+    Round, answers_file, fix_file, has_answers, next_try, refused_line, round_of, step_line, unaccepted,
+)
 from _settled import (  # noqa: E402
     action_lines, continue_message, dispatch_items, numbered_items, opened_record, refused_file_lines, sync_records,
 )
-from _state import load_json, replace_json, state_lock  # noqa: E402
-from report import fix_block, stopped_classes, workspace_script  # noqa: E402
+from _state import append_lines, load_json, replace_json, state_lock  # noqa: E402
+from report import CHECK_STEP, DESCRIBE_STEP, fix_block, stopped_classes, workspace_script  # noqa: E402
 from spec_steps import Refusal, Usage, run_tool  # noqa: E402
 from threat_model import NO_MODEL  # noqa: E402
 
-PHASES = ("implement", "review", "fix", "re-review", "decision", "blocked", "ruling", "checks", "complete")
+PHASES = ("implement", "review", "propose", "proposal-review", "fix", "re-review", "decision", "blocked", "ruling",
+          "checks", "complete")
 DRIVER_FILE = "driver.json"
 END_SESSION_NOTE = ("note: End your turn now and write no output file. "
                     "stage.py starts a new session for the next plan task.")
@@ -68,8 +72,17 @@ SENTENCE_END = re.compile(r"\.(?=\s|$)")
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 RULING_LINE = re.compile(r"^Class (\S+)\. ")
 NO_STATE = "the plan has no driver state; run stage.py task next"
-RETURN_AGENTS = {"implement": "implementer", "fix": "implementer", "review": "task-reviewer",
-                 "re-review": "re-reviewer"}
+RETURN_AGENTS = {"implement": "implementer", "review": "task-reviewer", "propose": "implementer",
+                 "proposal-review": "proposal-reviewer", "fix": "implementer", "re-review": "re-reviewer"}
+DESCRIBE_FIXES = (
+    'Describe the fix of each open block of {} as "Describe the fix first" of your agent file says. '
+    "Change no file and make no commit."
+)
+REFUSED_FIXES = " The reviewer refused {} of the described fixes. The reasons are in {}. Describe these fixes again."
+NOT_STARTED = (
+    "The fix of {} defects has not started, because no described fix is recorded as accepted. Nothing is lost: when "
+    "you go on, the agents describe these fixes again."
+)
 
 
 @dataclass
@@ -208,18 +221,8 @@ def finish(ctx: Context, before: dict | None, state: dict) -> None:
 
 
 def append_ledger(ctx: Context) -> None:
-    path = ctx.workspace / "progress.md"
-    text = path.read_text(encoding="utf-8") if path.is_file() else ""
-    last = last_line(text)
-    added = ""
-    for line in ctx.ledger:
-        if line != last:
-            added += line + "\n"
-            last = line
+    append_lines(ctx.workspace / "progress.md", ctx.ledger)
     ctx.ledger.clear()
-    if added:
-        with open(path, "a", encoding="utf-8") as handle:
-            handle.write(("\n" if text and not text.endswith("\n") else "") + added)
 
 
 def ledger_highest(ctx: Context) -> int | None:
@@ -450,6 +453,99 @@ def practices_sentence(block: str, root: Path) -> str:
     return f" Practices: read {paths} before you start."
 
 
+def proposal_round(ctx: Context, task: dict, number: int) -> Round:
+    return round_of(ctx.workspace, str(number), task["round"])
+
+
+def proposal_command(ctx: Context, task: dict, number: int, *step: str) -> list[str]:
+    """Return the arguments of report.py for a step of the proposals of the fix round."""
+    return ["proposal", *step, "--plan", str(ctx.plan), "--round", str(task["round"]), "--task", str(number)]
+
+
+def output_values(output: str) -> dict[str, str]:
+    """Return the values of the `<key>: <value>` lines of report.py proposal."""
+    return {key: value for key, _, value in (line.partition(": ") for line in output.splitlines())}
+
+
+def run_proposal(ctx: Context, task: dict, number: int, *step: str) -> dict[str, str]:
+    command = proposal_command(ctx, task, number, *step)
+    return output_values(run_script("report.py", [sys.executable, str(TOOLS / "report.py"), *command], ctx.cwd))
+
+
+def answer_counts(found: dict[str, str]) -> tuple[int, int, int]:
+    """Return the numbers open, accepted and refused of report.py proposal."""
+    return int(found["open"]), int(found["accepted"]), int(found["refused"])
+
+
+def after_answers(ctx: Context, task: dict, number: int, open_: int, accepted: int, refused: int) -> None:
+    """Set the phase that follows the answers to the described fixes."""
+    if open_:
+        task["phase"] = "propose"
+        return
+    if refused:
+        ctx.ledger.append(refused_line(f"Task {number}", refused))
+    task["phase"] = "fix" if accepted else "checks"
+
+
+def start_proposals(ctx: Context, task: dict, number: int) -> str | None:
+    """Return the prompt that asks for the description of each open block.
+
+    With no open block it sets the next phase and returns None.
+    """
+    found = run_proposal(ctx, task, number, "start")
+    if found["open"] == "0":
+        after_answers(ctx, task, number, *answer_counts(found))
+        return None
+    rnd, current = proposal_round(ctx, task, number), int(found["try"])
+    ctx.ledger.append(step_line(f"Task {number}", rnd.number, DESCRIBE_STEP, current))
+    text = DESCRIBE_FIXES.format(fix_file(rnd))
+    return text if current == 1 else text + REFUSED_FIXES.format(found["open"], answers_file(rnd, current - 1))
+
+
+def propose_action(ctx: Context, state: dict, task: dict, plan_text: str, models: dict, reset: bool) -> list[str]:
+    """Return the action that asks the implementer to describe its fixes, or the action of the phase after it."""
+    number, rnd = state["task"], task["round"]
+    text = start_proposals(ctx, task, number)
+    if text is None:
+        task["reset"] = reset
+        return phase_action(ctx, state, task, plan_text, models)
+    head = [f"task {number} of {len(task_numbers(plan_text))}: propose"]
+    if not reset and (rnd == 1 or next_try(proposal_round(ctx, task, number)) > 1):
+        return issue(state, head, "resume", "implementer", None, text, task["implementer"])
+    model = (model_word(ctx, models, task_block(plan_text, number), number) if rnd == 1
+             else _models.role_model(models, "implementer-integration"))
+    prompt = (f"{text} The task is in {task['files']['brief']}. The base is {task['base']}; "
+              f"the first report is {workspace_file(ctx, number, 'report.json')}.")
+    return issue(state, head, "dispatch", "implementer", model, prompt)
+
+
+def proposal_review_action(ctx: Context, state: dict, task: dict, plan_text: str, models: dict) -> list[str]:
+    """Return the dispatch of the proposal reviewer, or the action that follows its saved answers."""
+    number, rnd = state["task"], proposal_round(ctx, task, state["task"])
+    if has_answers(rnd):
+        after_answers(ctx, task, number, *answer_counts(run_proposal(ctx, task, number, "answer", "--saved")))
+        return phase_action(ctx, state, task, plan_text, models)
+    ctx.ledger.append(step_line(f"Task {number}", rnd.number, CHECK_STEP, next_try(rnd)))
+    head = [f"task {number} of {len(task_numbers(plan_text))}: proposal-review"]
+    prompt = f"Check the described fixes of task {number} in the package {task['files']['proposals']}."
+    return issue(state, head, "dispatch", "proposal-reviewer", _models.role_model(models, "proposal-reviewer"), prompt)
+
+
+def block_unaccepted(ctx: Context, task: dict, number: int) -> bool:
+    """Block the task when a block of its fix round has no accepted proposal; tell whether it did."""
+    missing = unaccepted(fix_file(proposal_round(ctx, task, number)))
+    if missing:
+        task.update(phase="blocked", return_phase="propose", cause=NOT_STARTED.format(len(missing)))
+    return bool(missing)
+
+
+def with_owner_sentence(ctx: Context, number: int) -> str:
+    """Return the sentence that names the refused findings of the task, or an empty text when it has none."""
+    places = refused_places(read_log(str(findings_log(ctx)))[0], f"Task {number}")
+    named = "; ".join(f'"{title}" at {where}' for title, where in places)
+    return f" With the owner, do not report again: {named}." if named else ""
+
+
 def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: dict) -> list[str]:
     """Return the action of the phase of the current task and do its mechanical steps."""
     number, phase, rnd = state["task"], task["phase"], task["round"]
@@ -480,7 +576,13 @@ def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: 
         model = _models.role_model(models, "task-reviewer-risky" if risky else "task-reviewer-default")
         prompt = f"Review task {number} with the brief {brief} and the review package {package}."
         return issue(state, head, "dispatch", "task-reviewer", model, prompt + practices + (RISKY_NOTE if risky else ""))
+    if phase == "propose":
+        return propose_action(ctx, state, task, plan_text, models, reset)
+    if phase == "proposal-review":
+        return proposal_review_action(ctx, state, task, plan_text, models)
     if phase == "fix":
+        if block_unaccepted(ctx, task, number):
+            return phase_action(ctx, state, task, plan_text, models)
         if task["fix_base"] is None:
             task["fix_base"] = git_head(ctx)
             ctx.ledger.append(f"Task {number}: fix round {rnd}/2")
@@ -510,7 +612,7 @@ def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: 
             return empty_range(ctx, state, task, plan_text, models, task["fix_base"], "fix")
         prompt = (
             f"Re-review fix round {rnd} of task {number} with the fix-round file {fix_file} "
-            f"and the review package {package}.{NO_COMMIT_NOTE if ruled else ''}"
+            f"and the review package {package}.{NO_COMMIT_NOTE if ruled else ''}{with_owner_sentence(ctx, number)}"
         )
         return issue(state, head, "dispatch", "re-reviewer", _models.role_model(models, "re-reviewer"), prompt)
     if phase == "decision":
@@ -639,7 +741,7 @@ def leave_ruling(ctx: Context, task: dict, number: int) -> None:
     if not classes or not set(classes) <= ruled_classes(text[start:]):
         return
     if any(line.startswith("## ") for line in text.splitlines()):
-        task.update(phase="fix", round=task["round"] + 1, fix_base=None, ruling_start=None)
+        task.update(phase="propose", round=task["round"] + 1, fix_base=None, ruling_start=None)
     else:
         task.update(phase="checks", ruling_start=None)
 
@@ -763,6 +865,16 @@ def resume_agent(ctx: Context, state: dict, task: dict, agent: str, text: str) -
     return issue(state, head, "resume", agent, None, text, agent_id)
 
 
+def resume_text(ctx: Context, task: dict, number: int) -> str | None:
+    """Return the message that resumes the agent of the phase, or None when the files of the round hold its work."""
+    if task["phase"] == "propose":
+        text = start_proposals(ctx, task, number)
+        return None if text is None else f"{text} Continue with the answers that follow."
+    if task["phase"] == "proposal-review" and has_answers(proposal_round(ctx, task, number)):
+        return None
+    return f"Continue task {number} with the answers that follow."
+
+
 def return_task(ctx: Context, state: dict, task: dict, resume: bool, alias: str | None) -> list[str]:
     """Return the task to its return phase and return the resume or dispatch action."""
     phase, back = task["phase"], task["return_phase"]
@@ -774,7 +886,8 @@ def return_task(ctx: Context, state: dict, task: dict, resume: bool, alias: str 
         raise Refusal(f"unknown return phase {back!r} in driver.json")
     task.update(phase=back, returned=0)
     if resume:
-        return resume_agent(ctx, state, task, agent, f"Continue task {state['task']} with the answers that follow.")
+        text = resume_text(ctx, task, state["task"])
+        return next_action(ctx, state) if text is None else resume_agent(ctx, state, task, agent, text)
     allowed = _models.allowed_models(load_models(), agent) or []
     if alias not in allowed:
         raise Refusal(f"{alias} is not an allowed model of {agent}; allowed: {', '.join(allowed)}")

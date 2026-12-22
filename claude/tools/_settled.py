@@ -221,12 +221,13 @@ def continue_message(number: int, records: list[dict]) -> str:
 
 
 def dispatch_items(agent: str, records: list[dict]) -> str:
-    """Return the end of a dispatch prompt: all records for an implementer, the ones with no review for a reviewer."""
-    if agent != "implementer":
+    """Return the end of a dispatch prompt: the records with no review for a reviewer of code, else all records."""
+    takes_all = agent in ("implementer", "proposal-reviewer")
+    if not takes_all:
         records = [record for record in records if not record["reviewed"]]
     if not records:
         return ""
-    template = f" {IMPLEMENTER_ITEMS}" if agent == "implementer" else REVIEWER_ITEMS
+    template = f" {IMPLEMENTER_ITEMS}" if takes_all else REVIEWER_ITEMS
     return template.format(json=prompt_text(records))
 
 

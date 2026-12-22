@@ -12,7 +12,7 @@ from pathlib import Path
 
 from tests.driver_helpers import (
     issued_prompt,
-    PLAN_REL, SID, DriverRepo, driver_repo_for, git, implementer_report, lines, run_driver, state, values,
+    PLAN_REL, SID, DriverRepo, accept_fixes, driver_repo_for, git, implementer_report, lines, run_driver, state, values,
 )
 from tests.helpers import HOOKS, TOOLS
 
@@ -189,6 +189,7 @@ class TaskNextTest(DriverTest):
                 )
                 for r in (1, 2):
                     Path(fix_file(d, r)).write_text("# Class stop\n\n## C1. Class c\n")
+                    accept_fixes(d, 1, r)
                 (d.workspace / "task-1-fix-1-report.json").write_text('{"status": "done"}\n')
                 update = {key: (base if value == "BASE" else value) for key, value in fields.items()}
                 self.set_task(d, n, phase=phase, files=self.save_report(d, n), **update)
@@ -314,6 +315,7 @@ class TaskNextTest(DriverTest):
         base = state(d)["tasks"]["1"]["base"]
         fix_file = d.workspace / "task-1-fix-round-1.md"
         fix_file.write_text("## F1. x\n")
+        accept_fixes(d, 1, 1)
         self.set_task(d, 1, phase="fix", round=1, implementer="agent-impl")
         self.assertEqual(values(self.next_ok(d), "action"), ["resume"])
         self.assertEqual(run_driver(d, "reset", "--plan", PLAN_REL).returncode, 0)

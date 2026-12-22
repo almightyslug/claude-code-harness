@@ -33,7 +33,7 @@ from report import workspace_dir  # noqa: E402
 GAP_LIMIT_SECONDS = 15 * 60
 REVIEWER_TYPES = {
     "task-reviewer", "re-reviewer", "branch-reviewer",
-    "plan-reviewer", "spec-logic-reviewer", "spec-ux-reviewer",
+    "plan-reviewer", "proposal-reviewer", "spec-logic-reviewer", "spec-ux-reviewer",
 }
 DISPATCH_TOOLS = ("Agent", "Task")
 HOOK_REFUSAL = "PreToolUse:"

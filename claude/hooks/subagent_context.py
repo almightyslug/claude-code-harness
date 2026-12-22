@@ -40,6 +40,7 @@ REVIEW SEVERITY: when you review a diff, a comment that breaks the CODE COMMENTS
 SCHEMA_REPORT_RULES = {
     "implementer": """REPORT: your hand-back is the JSON report of your agent file. The `Approach:` line goes into `notes`. Every item that SCOPE sends under Parked goes into `parked`; with none, `parked` is an empty list.""",
     "reviewer": """REPORT: your hand-back is the JSON report of your agent file. The `Approach:` line goes into `notes`. Every item that SCOPE sends under Parked goes into `findings` with `in_task` false; with none, add no such finding.""",
+    "proposal-reviewer": """REPORT: your hand-back is the JSON report of your agent file. The `Approach:` line goes into `notes`. Every item that SCOPE sends under Parked goes into `notes`; with none, `notes` names none.""",
 }
 OWN_FORMAT_AGENTS = ("spec-logic-reviewer", "spec-ux-reviewer")
 OWN_FORMAT_REPORT = """REPORT: your hand-back follows the output format of your agent file. Every item that SCOPE sends under Parked goes at its end, one line each under "Parked:"."""
@@ -50,8 +51,8 @@ def rules_for(agent_type):
     if agent_type in OWN_FORMAT_AGENTS:
         return [OWN_FORMAT_REPORT, FOCUS_RULES, APPROACH_RULES, WORK_RULES, WRITING_RULES]
     if agent_type in SCHEMA_AGENTS:
-        role = SCHEMA_AGENTS[agent_type][0]
-        return [SCHEMA_REPORT_RULES[role], FOCUS_RULES, APPROACH_RULES, WORK_RULES, WRITING_RULES]
+        schema = SCHEMA_AGENTS[agent_type][0]
+        return [SCHEMA_REPORT_RULES[schema], FOCUS_RULES, APPROACH_RULES, WORK_RULES, WRITING_RULES]
     return [REPORT_STYLE, FOCUS_RULES, APPROACH_RULES, WORK_RULES, WRITING_RULES]
 
 
@@ -86,4 +87,5 @@ def main():
     }))
 
 
-main()
+if __name__ == "__main__":
+    main()

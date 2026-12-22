@@ -25,6 +25,12 @@ SECURITY = (
     '"- Asked by: final review"', '"open after cap"', "chore(profile): add an accepted limit",
     '--option record for "Record it in the local list" and "Leave it recorded"',
 )
+REFUSED = (
+    'an "- Earlier ids:" line or a "- Refused proposals:" line',
+    'An entry with a "- Refused proposals:" line is the second case there, also when it has both lines.',
+    '--option fix for "Close the class" and --option leave for "Defer to TODO.md" and "Accept the gap"',
+    'Leave each class-stop entry with a "- Refused proposals:" line out of "Decided without you".',
+)
 MODEL = "threat_model.py --out"
 ACCEPTED = "stop accepted by the owner, the cause is still open: check it before the merge"
 
@@ -130,6 +136,12 @@ class SmallPlanTest(unittest.TestCase):
     def test_security_findings_in_the_prompt(self):
         for name, text in self.both_prompts():
             for needle in SECURITY:
+                with self.subTest(name, needle=needle):
+                    self.assertIn(needle, text)
+
+    def test_refused_fixes_in_the_prompt(self):
+        for name, text in self.both_prompts():
+            for needle in REFUSED:
                 with self.subTest(name, needle=needle):
                     self.assertIn(needle, text)
 

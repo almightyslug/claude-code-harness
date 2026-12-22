@@ -52,6 +52,42 @@ MERGE_PLAN_TEXTS = (
     '"proposed in this branch, no effect"',
 )
 
+REFUSED_FIX_TEXTS = (
+    "<What the defect does today, in one sentence.> The agents described a fix for it three times, and the reviewer "
+    "refused each one, the last time because <reason in one sentence, in words that need no knowledge of the code>. "
+    "<No code was written for it. | An earlier fix is in the branch and does not close the defect: <what it does>.> What "
+    "should happen with the defect?",
+    "Your answer also counts for <n> more defects with the same cause: <what each one does, a few words each>.",
+    'You chose "<option label>" for this defect. It was not carried out.',
+    "You ordered a fix for this defect. It was made and did not close the defect.",
+    "The next work builds on this defect, so the stage waits for your answer.",
+    "One more fix, for this defect and every defect with the same cause, at <place in plain words>. It differs from the "
+    "refused ones: <how>. Cost: <cost>. What works today and changes: <behaviour, or nothing>. What still gets through: "
+    "<residual>. It is reviewed, and the merge waits for it.",
+    "The branch can merge with the defect. It is written into TODO.md with the reason of the last refusal, so that a "
+    "later fix can start from there.",
+    "No more fixes: the defect stays in the product<, and so does the earlier fix>. What can happen: <harm in one "
+    "sentence>.",
+    '"Close the class" is not the recommended option when the stage finds no fix that differs from the refused ones, or '
+    "when a fix that the owner ordered has already failed.",
+    'A typed answer that names a fix counts as "Close the class", and the prompt of the fix holds the text verbatim.',
+    'Your answer "<owner text>" does not say what should happen with the defect, so nothing changed yet. Pick one option.',
+)
+REFUSED_MESSAGE_TEXTS = (
+    '"deferred to TODO.md"',
+    'Your choice "<option label>" was not carried out: the reviewer refused three descriptions of the fix. Your later '
+    'answer: "<label>". Result: <result>.',
+    '"The agents described a fix three times and the reviewer refused each one, the last time because <reason in one '
+    'sentence>."',
+    "Jev gave no hints in this cycle: <cause in plain words>. The reviewer checked each described fix without them.",
+)
+STOP_CAUSES = (
+    "The fix of <n> defects has not started, because no described fix is recorded as accepted. Nothing is lost: when you "
+    "go on, the agents describe these fixes again.",
+    "The agent did not deliver a usable description of the fix: <what is missing>.",
+    "The reviewer could not check the described fixes: <its reason in plain words>.",
+)
+
 
 def text(name: str) -> str:
     return (CLAUDE / name).read_text()
@@ -59,6 +95,11 @@ def text(name: str) -> str:
 
 def joined(body: str) -> str:
     return " ".join(body.split())
+
+
+def execution_part(start: str, end: str) -> str:
+    """Return the part of execution.md between two texts, with each run of white space as one space."""
+    return joined(text("workflow/execution.md").split(start)[1].split(end)[0])
 
 
 def workflow_text() -> str:
@@ -215,6 +256,44 @@ class DocsTest(unittest.TestCase):
             self.assertIn(needle, execution.split("A class that came back: ")[1])
         self.assertIn("keep the tests of that fix", joined(text("agents/implementer.md")))
         self.assertIn("the code of the earlier fixes of this class", joined(text("agents/re-reviewer.md")))
+
+    def test_question_for_a_refused_finding(self):
+        part = execution_part("A class that came back: ", "Second part:")
+        for needle in (*REFUSED_FIX_TEXTS, "two cases", "`- Earlier ids:`", "`- Refused proposals:`",
+                       "An entry with both lines is the second case.", "--option leave"):
+            with self.subTest(needle):
+                self.assertIn(needle, part)
+
+    def test_final_message_about_refused_fixes(self):
+        end = execution_part("### 7. End of cycle", "4. First part, in the final review stage session")
+        for needle in REFUSED_MESSAGE_TEXTS:
+            with self.subTest(needle):
+                self.assertIn(needle, end)
+
+    def test_order_of_the_final_fix_wave(self):
+        step = execution_part("2. Fix Critical and Important findings", "3. Before the message to the owner")
+        places = [step.index(needle) for needle in
+                  ("proposal start", "proposal check", "proposal-reviewer", "proposal answer", "report.py check")]
+        self.assertEqual(places, sorted(places))
+        for needle in ("--fix-round <fix-round file>", "without `--fix-round`", "no code and no re-review"):
+            with self.subTest(needle):
+                self.assertIn(needle, step)
+
+    def test_fix_rounds_start_with_a_description(self):
+        rounds = execution_part("### 1. Two fix rounds per task", "\n### ")
+        for needle in ("the phase `propose`", "at most three proposals for each finding", "The tries are no fix rounds"):
+            with self.subTest(needle):
+                self.assertIn(needle, rounds)
+        log = execution_part("### 2. Findings log", "\n### ")
+        for needle in ("`- Refused proposals:", "`- Refused because:", "`- Counts for:"):
+            with self.subTest(needle):
+                self.assertIn(needle, log)
+
+    def test_causes_of_the_new_stops(self):
+        rounds = execution_part("### 1. Two fix rounds per task", "\n### ")
+        for needle in (*STOP_CAUSES, '"Go on" is the first option and the recommended one'):
+            with self.subTest(needle):
+                self.assertIn(needle, rounds)
 
     def test_questions_after_the_final_message(self):
         end = joined(text("workflow/stages.md").split("## End of cycle")[1])

@@ -8,6 +8,7 @@ import unittest
 from tests.helpers import HOOKS, REPO
 
 sys.path.insert(0, str(HOOKS))
+import subagent_context  # noqa: E402
 from _reports import (  # noqa: E402
     CLOSES, DAMAGES, EASES, OWNER_TOPICS, PROFILE_GAP, RESULTS, SCHEMA_AGENTS, SCHEMA_TEXT, STRIDE,
 )
@@ -57,6 +58,8 @@ class AgentFilesTest(unittest.TestCase):
 
     def test_agents_explain_the_topics_of_their_schema(self):
         for name, (role, _scope) in SCHEMA_AGENTS.items():
+            if name == "proposal-reviewer":
+                continue
             body = read_agent(name)[1]
             with self.subTest(agent=name):
                 for topic in OWNER_TOPICS:
@@ -66,7 +69,7 @@ class AgentFilesTest(unittest.TestCase):
 
     def test_reviewer_bodies_name_their_scope(self):
         for name, (role, scope) in SCHEMA_AGENTS.items():
-            if role == "reviewer":
+            if role != "implementer":
                 self.assertIn('"scope": "%s"' % scope, read_agent(name)[1])
 
     def test_reviewers_judge_the_settled_items(self):
@@ -126,6 +129,49 @@ class AgentFilesTest(unittest.TestCase):
         for text in ("worktree", "code blocks", "plan-review-<N>.md"):
             self.assertNotIn(text, body)
         self.assertIn("plan-fix-round.md", body)
+
+    def test_proposal_reviewer(self):
+        fields, body = read_agent("proposal-reviewer")
+        self.assertEqual(fields["tools"], "Read, Bash, Glob, Grep")
+        for needle in (
+            SCHEMA_TEXT["proposal-reviewer"],
+            "- the fix closes a single case and the class stays open;",
+            "- the residual still permits the harm of the finding, and neither the owner nor\n"
+            "  a ruling accepted this residual;",
+            "- the fix changes behaviour that works today and the finding does not need it;",
+            "- a hint of one cause is true in the code, and the proposal does not close the\n"
+            "  mechanism that both findings share;",
+            "- `removes` lacks an earlier fix that becomes unnecessary, or names code that is\n"
+            "  still needed.",
+            "`accept` is a valid and useful answer, and a wish for another style is no reason for redo",
+            "The verdict is `approve` only when each answer is `accept`",
+            "When a proposal needs a decision, the answer is `redo` with this reason",
+        ):
+            with self.subTest(needle):
+                self.assertIn(needle, body)
+
+    def test_implementer_describes_a_fix_first(self):
+        section = read_agent("implementer")[1].split("## Describe the fix first\n")[1].split("\n## ")[0]
+        for field in ("finding", "class", "cause", "place", "closes", "residual", "changes", "removes"):
+            with self.subTest(field):
+                self.assertIn("| `" + field + "` |", section)
+        for needle in ("change no file", "make no commit", "`needs_decision`"):
+            with self.subTest(needle):
+                self.assertIn(needle, section)
+
+    def test_re_reviewer_compares_the_code_with_the_proposal(self):
+        body = read_agent("re-reviewer")[1]
+        self.assertIn("is an `important` finding of the class `beyond-proposal`", body)
+        self.assertIn('"with the owner"', body)
+
+    def test_branch_reviewer_leaves_refused_proposals_with_the_owner(self):
+        rules = [line for line in read_agent("branch-reviewer")[1].splitlines() if "- Refused proposals:" in line]
+        self.assertEqual(len(rules), 1)
+        self.assertIn("`gone`", rules[0])
+
+    def test_proposal_reviewer_sends_parked_items_into_the_notes(self):
+        self.assertIn("Every item that SCOPE sends under Parked goes into `notes`",
+                      subagent_context.rules_for("proposal-reviewer")[0])
 
     def test_implementer_test_evidence_line(self):
         self.assertNotIn("Reviewers do not re-run tests", read_agent("implementer")[1])

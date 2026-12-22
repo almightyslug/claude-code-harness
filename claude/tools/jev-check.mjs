@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Check a spec against its contract with Jev (TypeSafe System One). Advisory.
+// Check a spec against its contract, or compare review findings, with Jev (TypeSafe System One). Advisory.
 //
 // Usage:
 //   node ~/.claude/tools/jev-check.mjs spec <spec.md> --contract <contract.json>
-// Exit 0 after a run or a skip, 64 on a usage error or an invalid contract.
+//   node ~/.claude/tools/jev-check.mjs findings <file>
+// Exit 0 after a run or a skip, 64 on a usage error or an invalid input file.
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -60,8 +61,13 @@ export const DEFAULT_MODEL = "jev-1.13.0";
 const TIMEOUT_MS = 10_000;
 const WAIT_NOTICE_MS = 3000;
 
-/** A Jev call that failed after its retry. */
-export class JevError extends Error {}
+/** A Jev call that failed after its retry. `refused` is true for HTTP 4xx. */
+export class JevError extends Error {
+	constructor(message, { refused = false } = {}) {
+		super(message);
+		this.refused = refused;
+	}
+}
 
 /** Too many consecutive Jev failures: the whole check is skipped. */
 export class SkipError extends Error {}
@@ -100,20 +106,23 @@ export function createJevClient({
 			clearTimeout(timer);
 		}
 		if (response.status >= 500) return { retry: true, error: `HTTP ${response.status}` };
-		if (!response.ok) return { error: `HTTP ${response.status}` };
+		if (!response.ok) return { error: `HTTP ${response.status}`, refused: response.status >= 400 };
 		const p = readNoul(await response.json().catch(() => null));
 		return p === null ? { retry: true, error: "invalid answer" } : { p };
 	}
 	return async function ask(state, instructions) {
 		let result = await post(state, instructions);
 		if (result.retry) result = await post(state, instructions);
-		if (result.error) throw new JevError(result.error);
+		if (result.error) throw new JevError(result.error, { refused: result.refused });
 		return result.p;
 	};
 }
 
-/** Wrap ask so that the limit-th consecutive failure and every later call reject with SkipError. */
-export function withFailureLimit(ask, limit = 3) {
+/**
+ * Wrap ask so that the limit-th consecutive failure and every later call reject with SkipError.
+ * With countRefused false, a refused text leaves the count as it is.
+ */
+export function withFailureLimit(ask, limit = 3, { countRefused = true } = {}) {
 	let failures = 0;
 	return async (state, instructions) => {
 		if (failures >= limit) throw new SkipError(`${limit} consecutive Jev calls failed`);
@@ -122,6 +131,7 @@ export function withFailureLimit(ask, limit = 3) {
 			failures = 0;
 			return p;
 		} catch (error) {
+			if (!countRefused && error.refused) throw error;
 			failures += 1;
 			if (failures >= limit) throw new SkipError(`${limit} consecutive Jev calls failed: ${error.message}`);
 			throw error;
@@ -285,7 +295,87 @@ export async function checkSpec({ specText, contract, ask, maxTokens = MAX_TOKEN
 	};
 }
 
-const USAGE = "usage: node jev-check.mjs spec <spec.md> --contract <contract.json>";
+/** The probability from which an answer about two findings or a residual is a hint. */
+export const HINT_THRESHOLD = 0.5;
+const SAME_CAUSE_INSTRUCTIONS =
+	"Statement: state.earlier and state.later are caused by the same underlying mechanism in the code, so that one general fix of this mechanism would remove both defects.";
+const RESIDUAL_INSTRUCTIONS =
+	"Statement: state.residual describes a case in which the harm of state.finding can still happen after the fix.";
+
+// Findings that share one of these are one finding.
+const identities = ({ task, id, title, where }) => [JSON.stringify([task, id]), JSON.stringify(["at", title, where])];
+
+function otherFindings(findings, own) {
+	const seen = new Set(own.flatMap((index) => identities(findings[index])));
+	const others = [];
+	for (let index = findings.length - 1; index >= 0; index -= 1) {
+		const keys = identities(findings[index]);
+		if (!keys.some((key) => seen.has(key))) others.unshift(index);
+		for (const key of keys) seen.add(key);
+	}
+	return others;
+}
+
+const causeOf = (error) => (error instanceof JevError || error instanceof SkipError ? error.message : "network error");
+
+/** Ask Jev which findings share a cause with a proposed one, and whether its residual keeps the harm. */
+export async function compareFindings({ findings, proposals, ask }) {
+	const content = (index) => {
+		const { title, text, harm } = findings[index];
+		return { title, text, harm };
+	};
+	const questions = proposals.flatMap(({ finding, skip, residual }) => [
+		...otherFindings(findings, [finding, ...skip]).map((other) => ({
+			finding,
+			other,
+			state: { earlier: content(other), later: content(finding) },
+			instructions: SAME_CAUSE_INSTRUCTIONS,
+		})),
+		...(residual === null
+			? []
+			: [{ finding, other: null, state: { finding: content(finding), residual }, instructions: RESIDUAL_INSTRUCTIONS }]),
+	]);
+	const answers = await mapLimit(questions, CONCURRENCY, async ({ finding, other, state, instructions }) => {
+		try {
+			return { finding, other, p: await ask(state, instructions) };
+		} catch (error) {
+			return { finding, other, error };
+		}
+	});
+	const failures = answers.filter((row) => row.error);
+	const unanswered = failures.length > 0 && failures.length === answers.length;
+	const last = failures.find((row) => row.error instanceof SkipError) ?? failures[0];
+	return {
+		hints: answers.filter((row) => row.p >= HINT_THRESHOLD),
+		failed: failures.map(({ finding, other, error }) => ({ finding, other, cause: causeOf(error) })),
+		skipped: unanswered ? causeOf(last.error) : null,
+	};
+}
+
+/** Parse and validate a findings file. The error names the file and quotes none of its text. */
+function parseFindings(text, file) {
+	const wrong = () => new UsageError(`not a findings file: ${file}`);
+	let input;
+	try {
+		input = JSON.parse(text);
+	} catch {
+		throw wrong();
+	}
+	const { findings, proposals } = input ?? {};
+	if (!Array.isArray(findings) || !Array.isArray(proposals)) throw wrong();
+	const isFinding = (row) => ["task", "id", "title", "where", "text", "harm"].every((key) => typeof row?.[key] === "string");
+	const isIndex = (value) => Number.isInteger(value) && findings[value] !== undefined;
+	const isProposal = (row) =>
+		isIndex(row?.finding) &&
+		Array.isArray(row.skip) &&
+		row.skip.every(isIndex) &&
+		(row.residual === null || typeof row.residual === "string");
+	if (!findings.every(isFinding) || !proposals.every(isProposal)) throw wrong();
+	return { findings, proposals };
+}
+
+const USAGE = `usage: node jev-check.mjs spec <spec.md> --contract <contract.json>
+       node jev-check.mjs findings <file>`;
 
 const cell = (text) => String(text).replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ");
 const formatP = (p) => (p === null ? "-" : p.toFixed(2));
@@ -308,11 +398,12 @@ export function renderReport({ coverage, additions }) {
 }
 
 function parseArgs(argv) {
-	const [command, specPath, flag, contractPath, ...rest] = argv;
-	if (command !== "spec" || !specPath || flag !== "--contract" || !contractPath || rest.length > 0) {
+	const [command, inputPath, flag, contractPath, ...rest] = argv;
+	if (command === "findings" && inputPath && flag === undefined) return { command, inputPath };
+	if (command !== "spec" || !inputPath || flag !== "--contract" || !contractPath || rest.length > 0) {
 		throw new UsageError(USAGE);
 	}
-	return { specPath, contractPath };
+	return { command, specPath: inputPath, contractPath };
 }
 
 const readText = (file) =>
@@ -436,6 +527,22 @@ export async function appendLogLine(logPath, line) {
 	}
 }
 
+const findKey = async (env) => {
+	if (env.JEV_API_KEY) return { key: env.JEV_API_KEY };
+	return env.JEV_KEY_FILE ? readKeyFile(env.JEV_KEY_FILE) : { skip: NO_KEY };
+};
+
+function jevAsk({ key, env, fetchImpl, stderr }, limitOptions) {
+	let noticeWritten = false;
+	const onSlow = () => {
+		if (noticeWritten) return;
+		noticeWritten = true;
+		stderr.write("jev-check: waiting for Jev\n");
+	};
+	const ask = createJevClient({ apiKey: key, model: env.JEV_MODEL || DEFAULT_MODEL, fetchImpl, onSlow });
+	return withFailureLimit(ask, undefined, limitOptions);
+}
+
 /** Run the CLI and resolve to its exit code. */
 export async function main(
 	argv,
@@ -449,7 +556,16 @@ export async function main(
 			.catch((error) => stderr.write(`jev-check: log not written: ${error.message}\n`));
 
 	try {
-		const { specPath, contractPath } = parseArgs(argv);
+		const { command, inputPath, specPath, contractPath } = parseArgs(argv);
+		if (command === "findings") {
+			const input = parseFindings(await readText(inputPath), inputPath);
+			const { key, skip } = await findKey(env);
+			const ask = key
+				? jevAsk({ key, env, fetchImpl, stderr }, { countRefused: false })
+				: () => Promise.reject(new SkipError(skip));
+			stdout.write(`${JSON.stringify(await compareFindings({ ...input, ask }))}\n`);
+			return 0;
+		}
 		const contractText = await readText(contractPath);
 		const contract = parseContract(contractText);
 		await checkQuestions(contract, contractPath);
@@ -465,21 +581,9 @@ export async function main(
 			await appendLog({ ...logBase, skipped: reason });
 			return 0;
 		};
-			const { key, skip: skipReason } = env.JEV_API_KEY
-				? { key: env.JEV_API_KEY }
-				: env.JEV_KEY_FILE
-					? await readKeyFile(env.JEV_KEY_FILE)
-					: { skip: NO_KEY };
-			if (!key) return await skip(skipReason);
-			let noticeWritten = false;
-			const onSlow = () => {
-				if (noticeWritten) return;
-				noticeWritten = true;
-				stderr.write("jev-check: waiting for Jev\n");
-			};
-			const ask = withFailureLimit(
-				createJevClient({ apiKey: key, model: env.JEV_MODEL || DEFAULT_MODEL, fetchImpl, onSlow }),
-			);
+		const { key, skip: skipReason } = await findKey(env);
+		if (!key) return await skip(skipReason);
+		const ask = jevAsk({ key, env, fetchImpl, stderr });
 		let result;
 		try {
 			result = await checkSpec({ specText, contract, ask });

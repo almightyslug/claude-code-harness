@@ -74,8 +74,8 @@ class AnswerCase(DebtCase):
 
 
 class OwnerAnswerTest(AnswerCase):
-    def test_fix_and_reject(self):
-        for option in ("fix", "reject"):
+    def test_answers_that_keep_the_status(self):
+        for option in ("fix", "reject", "leave"):
             for status, item in ((QUESTION, None), (CAP, None), (CAP, finding("Q1"))):
                 with self.subTest(option, status=status, item=item):
                     text = self.write_log(logged(1, status, item), logged(2, QUESTION), "A note by hand.\n")
@@ -85,6 +85,14 @@ class OwnerAnswerTest(AnswerCase):
                                      text.replace(line, f"{line}- Owner answer: Yes, - Status: fixed\n", 1))
                     self.assertEqual(self.status(), "")
                     self.assertFalse(self.list.exists())
+
+    def test_an_answered_finding_gets_no_second_entry(self):
+        item = security(in_task=False, severity="important", fields={"damage": "high"})
+        self.route(item)
+        self.assertEqual(self.answer("reject"), (0, "", ""))
+        before = self.log.read_text()
+        self.route(item)
+        self.assertEqual(self.log.read_text(), before)
 
     def test_record(self):
         self.route(security(in_task=False, severity="important", fields={"damage": "high"}))

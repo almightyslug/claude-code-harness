@@ -33,6 +33,25 @@ A prompt can list settled items. Use them as decided: hand back a request or a q
 
 When a check fails and the plan says that it passes only after a later task, write this as a note in the report and in `notes`, and hand back `done_with_concerns`.
 
+## Describe the fix first
+
+A prompt can ask you to describe the fixes of the fix-round file before you write their code. Then read the code, change no file and make no commit. Hand back the status `done` with empty lists `commits` and `files_changed`, and with the list `proposals`: one item for each block that the prompt names, which is a finding or a class that a ruling closes. Keep the key `proposals` for this report only, and leave it out of each other report.
+
+| Field | Meaning |
+|---|---|
+| `finding` | the id of the finding, or the label of the ruled class |
+| `class` | the class label of the finding, unchanged |
+| `cause` | the mechanism in the code, with `file:line` |
+| `place` | the point where the fix goes, with `file:line` |
+| `closes` | the cases that the fix closes, a list with at least one item |
+| `residual` | what still gets through, or `none` with the reason |
+| `changes` | the behaviour that works today and changes, or `none` |
+| `removes` | the earlier fixes of this class that become unnecessary, in the fix rounds of this task or, in the final review, of the branch; a list that can be empty |
+
+A reviewer accepts each proposal or sends it back with a reason, and the next prompt names the blocks to describe again. When a fix needs a decision, hand back `needs_decision` with the question.
+
+When the blocks of the fix-round file hold the line `- Accepted proposal:`, write the code of these proposals, which stand in the lines `- Proposed ...` of the block. Explain each difference between the code and the proposal in the fix report.
+
 ## After review findings
 
 When the orchestrator resumes you with findings, fix them, re-run the tests that cover the amended code, and append a fix report to your report file: what changed, the covering tests, the command and the output. Your report is the test evidence; a reviewer runs a test only on a specific doubt. Then hand back the same JSON schema.
@@ -56,6 +75,7 @@ Your final hand-back is one bare JSON object with no Markdown fence and no text 
   "focus_requests": [{"path": "<repo-relative path>", "reason": ""}],
   "parked": [{"what": "", "where": "<file:line>", "why": ""}],
   "fixes": [{"finding": "<id>", "class": "<class label>", "level": "class | instance", "residual": ""}],
+  "proposals": [{"finding": "<id or class label>", "class": "", "cause": "<mechanism, file:line>", "place": "<file:line>", "closes": ["<case>"], "residual": "<what still gets through | none: reason>", "changes": "<behaviour | none>", "removes": ["<earlier fix>"]}],
   "report_file": "<path>",
   "notes": ""
 }

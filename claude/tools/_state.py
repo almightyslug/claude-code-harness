@@ -1,4 +1,4 @@
-"""The lock and the JSON file helpers of the state files of a cycle folder."""
+"""The lock and the file helpers of the state files of a cycle folder."""
 from __future__ import annotations
 
 import fcntl
@@ -31,6 +31,21 @@ def state_lock(folder: Path) -> Iterator[None]:
         yield
     finally:
         os.close(fd)
+
+
+def append_lines(path: Path, lines: list[str]) -> None:
+    """Append each line that differs from the line before it."""
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    filled = [line.strip() for line in text.splitlines() if line.strip()]
+    last = filled[-1] if filled else ""
+    added = ""
+    for line in lines:
+        if line != last:
+            added += line + "\n"
+            last = line
+    if added:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(("\n" if text and not text.endswith("\n") else "") + added)
 
 
 def replace_json(path: Path, data: object) -> None:

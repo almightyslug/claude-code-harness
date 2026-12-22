@@ -46,6 +46,31 @@ the progress ledger and the findings log.
   entries. Continue with the next task. If a later task builds on the open
   finding, stop and ask the user, except for a finding of the kind `security`:
   its question waits for the one batch at the end of the cycle.
+- A fix round with findings starts with the phase `propose`: the implementer
+  describes the fix of each open block of the fix-round file and changes no
+  file. In the phase `proposal-review` the `proposal-reviewer` answers `accept`
+  or `redo` for each description. The implementer describes only the refused
+  fixes again, with the reasons of the reviewer. There are at most three
+  proposals for each finding in a fix round. The tries are no fix rounds: they
+  leave the count of two as it is. A round that a failed check opened starts
+  with the phase `fix`.
+- After the third `redo` the block of the finding leaves the fix-round file, and
+  the finding goes to the findings log: as `open after cap`, or as
+  `technical debt` for a security finding of the level medium or low. The task
+  goes on with the phase `fix` for the accepted fixes, or with its checks when no
+  fix was accepted. When a later task builds on the refused finding, the stage
+  asks the owner at once with the question of "A class that came back" in "End
+  of cycle"; a security finding waits for the batch at the end of the cycle.
+- Three stops belong to these phases. The question to the owner says the cause
+  and what each affected defect does today. "Go on" is the first option and the
+  recommended one; for it, run the printed `--resume` command. The causes:
+  - No accepted proposal: "The fix of <n> defects has not started, because no
+    described fix is recorded as accepted. Nothing is lost: when you go on, the
+    agents describe these fixes again."
+  - A second unusable report with descriptions after the fallback: "The agent
+    did not deliver a usable description of the fix: <what is missing>."
+  - A reviewer that hands back `blocked`: "The reviewer could not check the
+    described fixes: <its reason in plain words>."
 - A task that is blocked on a deferred operation (the destructive-operation
   guard denied a command and recorded it) takes the same `open after cap` path:
   `python3 ~/.claude/tools/stage.py task answer --plan <plan> --cap <deferred id>`
@@ -293,6 +318,18 @@ orchestrator to make are still recorded and reported; a ruling never decides
 records a decision already made at a class stop: by the owner when the entry has an `- Owner answer:` line, else by the orchestrator. It needs no
 owner decision before its fix.
 
+A finding whose fix the reviewer refused three times has these lines:
+
+- `- Refused proposals: 3`: the number of refused descriptions.
+- `- Refused because:`: the reason of the last refusal.
+- `- Counts for:`: only for a ruled class, the title and the place of each other
+  stopped finding that the entry stands for. The class-stop entries of this
+  class get the line `- Refused proposals:` too: their ruling was not carried
+  out, and the answer to the entry of the class counts for them.
+
+`report.py route` holds such a finding back from each fix round until its entry
+has an `- Owner answer:` line.
+
 ### 3. One plan branch, one draft pull request
 
 - One branch per plan. `stage.py task checks` pushes it and opens one draft
@@ -328,13 +365,59 @@ has the skip line as the first line after the `close` output.
    When `route` exits 3, here or in step 2, `HEAD` is another commit than the end
    of the package, and nothing was written: make a new package and dispatch the
    reviewer again in the same round. The stale run does not count as a round.
-2. Fix Critical and Important findings: one fix sub-agent
-   (`subagent_type: implementer`) with `final-fix-round.md`. Its dispatch
-   prompt names the base: the `HEAD` that the final review saw. Run
-   `report.py check` on its report with that `--base`,
-   `--fix-round <fix-round file>` (`final-fix-round.md`) and without `--task`.
-   Then a scoped re-review: `subagent_type: re-reviewer`, whose dispatch prompt
-   says it reviews the final fix wave and names `threat-model.md`, and
+2. Fix Critical and Important findings. Each fix of `final-fix-round.md` is
+   described and accepted before its code is written. Save each report as a JSON
+   file in the workspace.
+   1. Start the round, with `<R>` 1 or 2:
+
+      ```bash
+      python3 ~/.claude/tools/report.py proposal start --plan <plan> --round <R>
+      ```
+
+      It prints `round: <r>`. Use this `<r>` in the two later `proposal`
+      commands of the round: it is above `<R>` when an earlier fix wave has used
+      the number. When it prints `open: 0`, go on with step 6.
+   2. Dispatch `subagent_type: implementer` with the prompt "Describe the fix of
+      each open block of <workspace>/final-fix-round.md as "Describe the fix
+      first" of your agent file says. Change no file and make no commit."
+   3. Check its report:
+
+      ```bash
+      python3 ~/.claude/tools/report.py proposal check <report> --plan <plan> --round <r>
+      ```
+
+      Hand each `defect:` line back to the agent, and check its next report.
+      `package: none` stands above the decisions that the agent needs: get them
+      as "Decisions" in `common.md` says, resume the agent with the answers, and
+      check its next report.
+   4. Dispatch `subagent_type: proposal-reviewer` with the prompt "Check the
+      described fixes of the final review in the package <package>." and the
+      path that `package:` prints.
+   5. Save its answers:
+
+      ```bash
+      python3 ~/.claude/tools/report.py proposal answer <report> --plan <plan> --round <r>
+      ```
+
+      Hand a `defect:` line back to the reviewer. For a `blocked:` line, ask the
+      owner with the cause of a blocked reviewer from "Two fix rounds per task".
+      While `open:` is above 0, repeat from step 2: resume the implementer with
+      the same prompt and the file that `reasons:` names.
+   6. With `accepted: 0` the round has no code and no re-review. Else dispatch
+      `subagent_type: implementer` for the code of the accepted fixes, with
+      `final-fix-round.md`. Its prompt names the base: the `HEAD` that the final
+      review saw. Run `report.py check` on its report with that `--base`,
+      `--fix-round <fix-round file>` (`final-fix-round.md`) and without `--task`.
+
+   A fix that the owner orders at the end of the cycle has no proposal, because
+   the owner has judged it: dispatch the implementer for the code, and run
+   `check` without `--fix-round`. Its re-review stays. A new fix round that this
+   re-review opens starts with a description, as each other one.
+
+   After the code comes a scoped re-review: `subagent_type: re-reviewer`, whose
+   dispatch prompt says it reviews the final fix wave, names `threat-model.md`
+   and lists each refused finding with no owner answer: "With the owner, do not
+   report again: "<title>" at <where>." Then run
    `report.py route` with `--head <the commit that the package ends with>`,
    `--fix-base <the HEAD that the final review saw>` (in round 2 the `HEAD`
    before that round), `--round 1` or `--round 2` and without `--task`.
@@ -361,7 +444,10 @@ has the skip line as the first line after the `close` output.
    holds, in this order:
 
    1. The output of `close` without its last line, and for a small plan the
-      skip line.
+      skip line. When the workspace has at least one file
+      `*-proposal-package-*.md` and each of them holds "The comparison was not
+      done:", this line stands below: "Jev gave no hints in this cycle: <cause
+      in plain words>. The reviewer checked each described fix without them."
    2. The sections "Decided without you", "Fixed without a question", "Decided
       by you" and "Recorded, not fixed", in this order, as "The list for the
       owner" below says.
@@ -395,6 +481,13 @@ has the skip line as the first line after the `close` output.
       <label>, task <N>: your choice "<option label>". Result: <the check is
       removed / the class is closed at <point> / the gap is accepted>. What
       still gets through: <residual>."
+
+      Such an entry that also has the line `- Refused proposals:` has this item
+      in its place: "Your choice "<option label>" was not carried out: the
+      reviewer refused three descriptions of the fix. Your later answer:
+      "<label>". Result: <result>." The later answer stands in the entry of the
+      refused class. That entry and this item are one item of the message, and a
+      class-stop entry that the stage ruled alone is part of it too.
    5. When the findings log holds at least one entry whose `- Source:` line ends
       with `(minor)` and does not start with `- Source: plan review`, and whose
       Status is neither `technical debt` nor starts with `closed`, the line
@@ -423,8 +516,8 @@ has the skip line as the first line after the `close` output.
         "<n>. The agent asked: <question>. The stage chose: <choice>, because
         <why>. If this is wrong: <cost>."
      3. Rulings that the stage made alone after a repeated finding, the entries
-        with a `- Ruling:` line and no `- Owner answer:` line, in the form of
-        group 2.
+        with a `- Ruling:` line and neither an `- Owner answer:` line nor a
+        `- Refused proposals:` line, in the form of group 2.
    - Each entry whose decision led to a change ends with its final state: "The
      change is in the branch.", "The review took the change out." or "The review
      still objects: see the open finding <title>." Read the state from the diff
@@ -452,7 +545,10 @@ has the skip line as the first line after the `close` output.
      `technical debt` and no `- Owner answer:` line: "<n>. <Title>. <Who> can
      <what they get> by <what they do>. Why it does not block: <reason>. Fix:
      <easy, medium or hard>." An entry with a `- Recorded before:` line starts
-     with "You recorded this on <date>, in the cycle <name>."
+     with "You recorded this on <date>, in the cycle <name>." An entry with the
+     line `- Refused proposals:` has this sentence in place of "Fix: <easy,
+     medium or hard>.": "The agents described a fix three times and the reviewer
+     refused each one, the last time because <reason in one sentence>."
      - Use words that need no knowledge of the code. Names of flows, fields and
        functions, and `file:line`, stand only in the local list. The title is
        the same as there.
@@ -495,7 +591,8 @@ has the skip line as the first line after the `close` output.
    entry with the Status "accepted by the owner", "decided by the stage",
    "decided by the owner", "fixed" or "technical debt", with a Status that starts
    with "closed", with a `- Ruling:` line or with the line
-   `- Asked by: main session` gets no question. After `resume`, dispatch the
+   `- Asked by: main session` gets no question. An entry that has an
+   `- Owner answer:` line already gets no question either. After `resume`, dispatch the
    approved fixes with their re-review.
    An entry with the Status "question for the owner" is a question of a
    reviewer. Ask it with the options of its `- Options:` line, the first one
@@ -506,10 +603,13 @@ has the skip line as the first line after the `close` output.
    set the Status of the entry to `decided by the owner` and add the line
    `- Owner answer: <the answer, verbatim>`. An entry that another entry
    `decided by the owner` already answers gets no question.
-   A class that came back: an entry with the Status "open after cap" and the
-   line `- Earlier ids:` is of a class that the previous fix round already had,
-   so its `- Options:` line has no "Fix it now". Ask it with these labels, the
-   first one recommended:
+   A class that came back: an entry with the Status "open after cap" has no "Fix
+   it now" in its `- Options:` line in two cases. With the line
+   `- Earlier ids:` its class is one that the previous fix round already had.
+   With the line `- Refused proposals:` the reviewer refused three descriptions
+   of its fix. An entry with both lines is the second case.
+
+   In the first case, ask it with these labels, the first one recommended:
    - "Close the class": "The fix closes the class at <point of control>. Cost:
      <none, one extra owner prompt, a narrower feature or a revert>. What works
      today and changes: <behaviour, or nothing>. What still gets through:
@@ -523,8 +623,53 @@ has the skip line as the first line after the `close` output.
      its cost." Its result in the message is "the gap is accepted. What still
      gets through: <residual>".
 
-   The prompt of the fix names the point of control and each earlier id.
-   A security finding keeps its other options and stays in the batch below.
+   In the second case, the question is: "<What the defect does today, in one
+   sentence.> The agents described a fix for it three times, and the reviewer
+   refused each one, the last time because <reason in one sentence, in words that
+   need no knowledge of the code>. <No code was written for it. | An earlier fix
+   is in the branch and does not close the defect: <what it does>.> What should
+   happen with the defect?" The line `- Refused because:` has the reason. Special
+   cases add a sentence:
+   - The entry has the line `- Counts for:`, before the last sentence: "Your
+     answer also counts for <n> more defects with the same cause: <what each one
+     does, a few words each>."
+   - The owner chose the ruling of the class, at the start: "You chose "<option
+     label>" for this defect. It was not carried out."
+   - The owner already ordered a fix for this defect, at the start: "You ordered a
+     fix for this defect. It was made and did not close the defect."
+   - A later task needs the finding, so the question comes during the execution,
+     at the start: "The next work builds on this defect, so the stage waits for
+     your answer."
+
+   Its options, in this order, the first one recommended:
+   - "Close the class": "One more fix, for this defect and every defect with the
+     same cause, at <place in plain words>. It differs from the refused ones:
+     <how>. Cost: <cost>. What works today and changes: <behaviour, or nothing>.
+     What still gets through: <residual>. It is reviewed, and the merge waits for
+     it."
+   - "Defer to TODO.md": "The branch can merge with the defect. It is written into
+     TODO.md with the reason of the last refusal, so that a later fix can start
+     from there." After this answer, write the defect into `TODO.md` like each
+     other deferred finding, with the line `- Refused because:`.
+   - "Accept the gap": "No more fixes: the defect stays in the product<, and so
+     does the earlier fix>. What can happen: <harm in one sentence>."
+
+   "Close the class" is not the recommended option when the stage finds no fix
+   that differs from the refused ones, or when a fix that the owner ordered has
+   already failed. Then recommend one of the other two and put it first.
+   A typed answer that names a fix counts as "Close the class", and the prompt of
+   the fix holds the text verbatim. For a typed answer that picks no option, ask
+   again and start with: "Your answer "<owner text>" does not say what should
+   happen with the defect, so nothing changed yet. Pick one option."
+   Write each answer of the second case into the log with the `report.py answer`
+   command below: `--option fix` for "Close the class", `--option leave` for the
+   other two.
+
+   In both cases the prompt of the fix names the point of control and each
+   earlier id. A security finding keeps its other options and stays in the batch
+   below. With the line `- Refused proposals:` its option "Close the class" has
+   the description of the second case, and when an earlier fix is in the branch,
+   its question says what this fix does.
    Ask the security findings of the task in one batch, after all tasks: each
    entry with the Status `security question` and the line
    `- Asked by: final review`, and each entry with the Status `open after cap`
@@ -535,6 +680,8 @@ has the skip line as the first line after the `close` output.
    - the fix contradicts this text that you approved: "<the quoted sentence>"
    - the defect is older than this work and outside its task
    - two fix rounds did not close it
+   - the agents described a fix three times and the reviewer refused each one, the
+     last time because <reason in one sentence>
 
    With a line `- Missing facts:` the question goes on: "The project description
    does not say <missing fact>, so this is rated at its full damage." With a line
@@ -558,7 +705,7 @@ has the skip line as the first line after the `close` output.
    Write each answer into the log:
 
    ```bash
-   python3 ~/.claude/tools/report.py answer --plan <plan> --entry F<n> --option fix|record|accept|reject --owner-answer "<the answer, verbatim>" [--name <name of the limit> --text "<text of the limit>"]
+   python3 ~/.claude/tools/report.py answer --plan <plan> --entry F<n> --option fix|record|accept|reject|leave --owner-answer "<the answer, verbatim>" [--name <name of the limit> --text "<text of the limit>"]
    ```
 
    - `fix`: "Fix it now" and "Close the class". After the re-review of the fix approves, run
@@ -569,6 +716,8 @@ has the skip line as the first line after the `close` output.
      `project-profile.yaml` by name with the subject
      `chore(profile): add an accepted limit`.
    - `reject`: "Reject it".
+   - `leave`: "Defer to TODO.md" and "Accept the gap" for an entry with the line
+     `- Refused proposals:`.
 
    Second part: The main session runs the deferred operations, the pull
    request state and the merge. After the message it asks each question with the

@@ -149,6 +149,7 @@ SCHEMA_AGENTS = {
     "re-reviewer": ("reviewer", "re-review"),
     "branch-reviewer": ("reviewer", "branch"),
     "plan-reviewer": ("reviewer", "plan"),
+    "proposal-reviewer": ("proposal-reviewer", "proposal"),
 }
 
 SCHEMA_TEXT = {
@@ -163,6 +164,7 @@ SCHEMA_TEXT = {
   "focus_requests": [{"path": "<repo-relative path>", "reason": ""}],
   "parked": [{"what": "", "where": "<file:line>", "why": ""}],
   "fixes": [{"finding": "<id>", "class": "<class label>", "level": "class | instance", "residual": ""}],
+  "proposals": [{"finding": "<id or class label>", "class": "", "cause": "<mechanism, file:line>", "place": "<file:line>", "closes": ["<case>"], "residual": "<what still gets through | none: reason>", "changes": "<behaviour | none>", "removes": ["<earlier fix>"]}],
   "report_file": "<path>",
   "notes": ""
 }""",
@@ -192,12 +194,21 @@ SCHEMA_TEXT = {
   "decisions_needed": [{"question": "", "topic": "behaviour | access | data | dependency | safeguard", "options": [""], "where": ""}],
   "notes": ""
 }""",
+    "proposal-reviewer": """{
+  "role": "reviewer",
+  "scope": "proposal",
+  "package": "<the package key>",
+  "verdict": "approve | changes_requested | blocked",
+  "answers": [{"finding": "<id>", "answer": "accept | redo", "reason": ""}],
+  "notes": ""
+}""",
 }
 
 BARE_OBJECT_DEFECT = "report must be one bare JSON object, with no Markdown fence or text around it"
 MAX_REPORT_CHARS = 65536
 LONG_REPORT_DEFECT = "report is longer than " + str(MAX_REPORT_CHARS) + " characters"
 MAX_DEPTH = 64
+EMPTY_PROPOSALS_DEFECT = "proposals is empty: describe the fix of each open block of the fix-round file"
 
 IMPLEMENTER_KEYS = ("role", "status", "base", "commits", "files_changed", "tests",
                     "decisions_needed", "parked", "fixes", "report_file", "notes")
@@ -230,6 +241,12 @@ TOPICS = (*OWNER_TOPICS, "other")
 DECISION_KEYS = ("question", "topic", "options", "where")
 FOCUS_REQUEST_KEYS = ("path", "reason")
 FIX_KEYS = ("finding", "class", "level", "residual")
+PROPOSAL_TEXT_KEYS = ("finding", "class", "cause", "place", "residual", "changes")
+PROPOSAL_KEYS = (*PROPOSAL_TEXT_KEYS, "closes", "removes")
+ANSWERS_REPORT_KEYS = ("role", "scope", "package", "verdict", "answers", "notes")
+ANSWER_KEYS = ("finding", "answer", "reason")
+ANSWERS = ("accept", "redo")
+ITEM_LIST_KEYS = ("options", "closes", "removes")
 
 AGENT_ID = re.compile(r"[A-Za-z0-9_-]+")
 FILE_LINE = re.compile(r":\d+(?:-\d+)?\s*$")
@@ -414,13 +431,13 @@ def _items(report, key, required, label):
             defects.append(name + " must be an object")
             continue
         defects += [name + " lacks " + k for k in required if k not in item]
-        defects += [d for k in required if k != "options" and k in item
-                    for d in _string_defects(item[k], name + " " + k)]
-        if "options" in item:
-            if isinstance(item["options"], list):
-                defects += _string_items(item["options"], name + " options")
-            else:
-                defects.append(name + " options must be a list")
+        for k in required:
+            if k in item and k not in ITEM_LIST_KEYS:
+                defects += _string_defects(item[k], name + " " + k)
+            elif k in item and isinstance(item[k], list):
+                defects += _string_items(item[k], name + " " + k)
+            elif k in item:
+                defects.append(name + " " + k + " must be a list")
     return defects
 
 
@@ -468,9 +485,32 @@ def _focus_request_defects(report):
     return defects
 
 
+def _proposal_defects(report):
+    if "proposals" not in report:
+        return []
+    defects = _items(report, "proposals", PROPOSAL_KEYS, "proposals")
+    for i, item in enumerate(report["proposals"]):
+        if not isinstance(item, dict):
+            continue
+        name = "proposals[" + str(i) + "]"
+        defects += [name + " " + k + " must not be empty" for k in PROPOSAL_TEXT_KEYS
+                    if isinstance(item.get(k), str) and not item[k].strip()]
+        if item.get("closes") == []:
+            defects.append(name + " closes must not be empty")
+    return defects
+
+
+def _done_defects(report):
+    if report["status"] == "done" and not report["commits"] and "proposals" in report:
+        return [] if report["proposals"] else [EMPTY_PROPOSALS_DEFECT]
+    return ["status " + report["status"] + " requires at least one " + what
+            for key, what in (("commits", "commit in commits"), ("files_changed", "entry in files_changed"))
+            if not report[key]]
+
+
 def _validate_implementer(report):
     defects = _list_keys(report, IMPLEMENTER_KEYS)
-    defects += _non_lists(report, [k for k in (*IMPLEMENTER_LISTS, "focus_requests") if k in report])
+    defects += _non_lists(report, [k for k in (*IMPLEMENTER_LISTS, "focus_requests", "proposals") if k in report])
     if defects:
         return defects
     defects += _enum(report["status"], STATUSES, "status")
@@ -482,6 +522,7 @@ def _validate_implementer(report):
     defects += _decision_defects(report, TOPICS)
     defects += _focus_request_defects(report)
     defects += _fix_defects(report)
+    defects += _proposal_defects(report)
     status, decisions, requests = report["status"], report["decisions_needed"], report.get("focus_requests")
     if status == "needs_decision" and not decisions and not requests:
         defects.append("status needs_decision requires at least one item in decisions_needed or focus_requests")
@@ -490,10 +531,7 @@ def _validate_implementer(report):
     if status != "needs_decision" and requests:
         defects.append("focus_requests items need status needs_decision")
     if status in ("done", "done_with_concerns"):
-        if not report["commits"]:
-            defects.append("status " + status + " requires at least one commit in commits")
-        if not report["files_changed"]:
-            defects.append("status " + status + " requires at least one entry in files_changed")
+        defects += _done_defects(report)
     return defects
 
 
@@ -660,13 +698,61 @@ def _validate_reviewer(report, scope):
     return defects
 
 
+def _answer_defects(answers):
+    seen = set()
+    defects = []
+    for i, item in enumerate(answers):
+        name = "answers[" + str(i) + "]"
+        defects += _enum(item["answer"], ANSWERS, name + " answer")
+        if item["answer"] == "redo" and not item["reason"].strip():
+            defects.append(name + ": a redo needs a reason")
+        if item["finding"] in seen:
+            defects.append(name + " repeats a finding")
+        seen.add(item["finding"])
+    return defects
+
+
+def _validate_answers(report) -> list[str]:
+    defects = _list_keys(report, ANSWERS_REPORT_KEYS) or _non_lists(report, ["answers"])
+    if defects:
+        return defects
+    answers, verdict = report["answers"], report["verdict"]
+    defects += _string_defects(report["package"], "package") + _string_defects(report["notes"], "notes")
+    defects += _enum(verdict, VERDICTS, "verdict")
+    defects += _items(report, "answers", ANSWER_KEYS, "answers")
+    if defects:
+        return defects
+    if report["scope"] != "proposal":
+        defects.append("scope must be proposal for this agent")
+    if not report["package"].strip():
+        defects.append("package must not be empty")
+    defects += _answer_defects(answers)
+    if verdict == "blocked":
+        if answers:
+            defects.append("verdict blocked permits no answers")
+        if not report["notes"].strip():
+            defects.append("verdict blocked requires the reason in notes")
+        return defects
+    redo = any(item["answer"] == "redo" for item in answers)
+    if not answers:
+        defects.append("answers must not be empty")
+    elif verdict == "approve" and redo:
+        defects.append("verdict approve permits no redo")
+    elif verdict == "changes_requested" and not redo:
+        defects.append("verdict changes_requested requires a redo")
+    return defects
+
+
 def validate(report, agent_type):
     """Return the schema defects of a report for the named agent, one line each."""
     if agent_type not in SCHEMA_AGENTS:
         return ["no schema for agent type " + agent_type]
-    role, scope = SCHEMA_AGENTS[agent_type]
+    schema, scope = SCHEMA_AGENTS[agent_type]
+    role = "implementer" if schema == "implementer" else "reviewer"
     if report.get("role") != role:
         return ["role must be " + role]
-    if role == "implementer":
+    if schema == "implementer":
         return _validate_implementer(report)
+    if schema == "proposal-reviewer":
+        return _validate_answers(report)
     return _validate_reviewer(report, scope)
