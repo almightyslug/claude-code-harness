@@ -61,7 +61,7 @@ sys.path.insert(0, os.path.join(TOOLS_DIR, "..", "hooks"))
 import _reports  # noqa: E402
 from _accepted_limits import add_limit  # noqa: E402
 from _assessment import (  # noqa: E402
-    ACCEPT, LAST_ROUND, NO_COMPONENT, Place, approved_texts, assessment_line, code_defects, finding_level,
+    ACCEPT, FIX, LAST_ROUND, NO_COMPONENT, Place, approved_texts, assessment_line, code_defects, finding_level,
     is_dangerous_path, known_assessment, no_model_reason, options, place, readable_lines,
 )
 from _debt_list import NotIgnored, debt_path, find_recorded, keep_out_of_git, record  # noqa: E402
@@ -449,6 +449,7 @@ def previous_round(fix_text: str) -> tuple[list[str], dict[str, list[str]], list
         match = re.match(r"^## (\S+)\. ", line)
         if match and line == f"## {match.group(1)}. Class {match.group(1)}":
             class_blocks.append(match.group(1))
+            labels.setdefault(match.group(1), []).append(match.group(1))
             current = None
         elif match:
             current = match.group(1)
@@ -501,7 +502,10 @@ class LogRow(NamedTuple):
     only_replaces: bool = False
 
     def entry(self, number: int, source: str) -> str:
-        return log_entry(number, self.item, source, self.status, self.earlier, self.options, self.extra)
+        answers = self.options
+        if self.earlier and self.status == OPEN_AFTER_CAP:
+            answers = ["Close the class" if answer == FIX else answer for answer in answers or [FIX, "Accept the gap"]]
+        return log_entry(number, self.item, source, self.status, self.earlier, answers, self.extra)
 
 
 class Facts(NamedTuple):

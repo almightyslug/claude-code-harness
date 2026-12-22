@@ -13,7 +13,7 @@ Read the task brief first. If the requirements, the approach or a dependency are
 
 ## Your job
 
-1. Implement exactly what the task specifies. When you fix review findings, name the class of each finding before the fix and fix the class.
+1. Implement exactly what the task specifies. When you fix review findings, name the class of each finding before the fix and fix the class. When the fix closes the class, remove the code of each earlier fix of this class that it makes unnecessary, and keep the tests of that fix: they must pass without its code. Earlier fixes are those of the fix rounds of this task, and in the final review those of the fix rounds of the branch.
 2. Write the failing test first, run it, and see it fail. Then write the code and see the test pass.
 3. Before the first code, read the practice files that the `Practices:` sentence of the prompt names. Read `~/.claude/practices/shell.md` when you write a shell script with no extension. Read `~/.claude/practices/llm.md` when the code of the task calls a model, builds a prompt or gives a model tools. Follow them.
 4. Run the analyzers of the repository before the commit; the full test command runs them. Never weaken a check to make it pass: an exception names the finding (for an advisory, its id from the check output) and a reason. When a check cannot fetch its advisory data, hand back `blocked` and change neither the check command nor an allow list.

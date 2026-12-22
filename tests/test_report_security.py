@@ -433,6 +433,11 @@ class ReportSecurityTest(SecurityCase):
         self.assertEqual(json.loads(shown.removeprefix("- Assessment: ")),
                          {**PATH, "class": "class-s1", "level": "critical"})
 
+    def test_a_class_repeated_in_round_two_offers_to_close_the_class(self):
+        self.route(security(), rnd=1)
+        self.route(security(state="not_addressed"), rnd=2)
+        self.assertIn(ALL_OPTIONS.replace("Fix it now", "Close the class"), self.entry())
+
     def test_open_after_a_class_stop(self):
         self.route(security())
         self.route(security(state="not_addressed"), rnd=1)

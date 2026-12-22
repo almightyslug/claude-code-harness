@@ -208,6 +208,14 @@ class DocsTest(unittest.TestCase):
         self.assertIn("A class with a security path of the level critical or high has only the option `close`",
                       class_stop)
 
+    def test_a_class_that_came_back(self):
+        execution = joined(text("workflow/execution.md"))
+        for needle in ("the line `- Earlier ids:`", '"Close the class"', '"Accept the gap"',
+                       "What works today and changes: <behaviour, or nothing>."):
+            self.assertIn(needle, execution.split("A class that came back: ")[1])
+        self.assertIn("keep the tests of that fix", joined(text("agents/implementer.md")))
+        self.assertIn("the code of the earlier fixes of this class", joined(text("agents/re-reviewer.md")))
+
     def test_questions_after_the_final_message(self):
         end = joined(text("workflow/stages.md").split("## End of cycle")[1])
         for needle in ("`- Asked by: main session`", "the merge does not wait", "report.py answer",

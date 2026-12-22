@@ -424,6 +424,41 @@ class ReportRouteTest(unittest.TestCase):
         self.assertIn("- Class: c-d\n", log)
         self.assertIn("- Earlier ids: F2\n", log)
 
+    def test_a_class_open_after_its_ruling_asks_the_owner(self) -> None:
+        rows = [("the stopped finding", finding("F2", state="not_addressed", **{"class": "a-b"})),
+                ("a third finding of the class", finding("F7", **{"class": "a-b"}))]
+        for name, item in rows:
+            with self.subTest(name):
+                self.log.unlink(missing_ok=True)
+                self.seed_class()
+                self.re_review([finding("F1", state="addressed", **{"class": "a-b"}), finding("F2", **{"class": "a-b"})])
+                res = self.rule("task-2-fix-round-2.md", "a-b", "close", "--task", "2")
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.re_review([item], rnd=2)
+                self.assertTrue(self.re_review([item], rnd=2).stdout.startswith("logged: 0\n"))
+                last = self.log.read_text().split("\n## ")[-1]
+                self.assertIn(f"Title {item['id']}\n", last)
+                self.assertIn("- Status: open after cap\n", last)
+                self.assertIn("- Options: Close the class | Accept the gap\n", last)
+
+    def test_a_class_repeated_in_round_two_offers_no_fix_of_the_case_alone(self) -> None:
+        carried = finding("F2", state="addressed", **{"class": "c-d"})
+        rows = [
+            ("the same finding", [finding("F2", state="not_addressed", **{"class": "c-d"})], True),
+            ("a new finding of the class", [carried, finding("F7", **{"class": "c-d"})], True),
+            ("a new class", [carried, finding("F7", **{"class": "e-f"})], False),
+        ]
+        for name, findings, is_repeated in rows:
+            with self.subTest(name):
+                self.log.unlink(missing_ok=True)
+                self.seed_class()
+                self.re_review([finding("F1", state="addressed", **{"class": "a-b"}),
+                                finding("F2", **{"class": "c-d"})])
+                self.re_review(findings, rnd=2)
+                log = self.log.read_text()
+                self.assertIn("- Status: open after cap\n", log)
+                self.assertEqual("- Options: Close the class | Accept the gap\n" in log, is_repeated, log)
+
     def test_next_re_review_not_refused_for_stopped_ids(self) -> None:
         self.seed_class()
         self.re_review([finding("F1", state="not_addressed", **{"class": "a-b"}),

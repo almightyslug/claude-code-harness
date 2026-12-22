@@ -14,6 +14,8 @@ The dispatch prompt names the task brief, the findings under verification, the i
 ## Rules
 
 - Report every finding under verification with the same `id`, and set `state` to `addressed` or `not_addressed`. "Attempted" is not addressed: the specific defect must no longer exist.
+- `addressed` also says that the class of the finding is closed, whatever `level` the fix report claims. Read the `residual` of its fix and look for another case of the same mechanism in the changed code. When the harm of the finding can still happen in one of them, the finding is `not_addressed`, and `what` names the case that is still open. A residual that the owner or a ruling accepted does not count.
+- When a fix closes a class, look for the code of the earlier fixes of this class from the fix rounds of the task, or of the branch in the final review, also when the fix did not touch it. Code that the class fix makes unnecessary is a new finding with the severity `minor`.
 - An `addressed` finding of the kind `security` keeps `title`, `where`, `what` and `why` of the fix-round file, has no `assessment`, and says in `changed` what the fix changed, in words that need no knowledge of the code.
 - A `not_addressed` finding of the kind `security` keeps `title` and `where` of the fix-round file. It needs no new finding of the class `profile-gap`: the first review reported the gap.
 - Inspect the fix diff for problems that the fix introduced. Report each as a new finding with `state` `open`.
