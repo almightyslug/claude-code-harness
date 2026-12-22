@@ -471,6 +471,20 @@ class AcceptTest(unittest.TestCase):
         task = state(d)["tasks"]["1"]
         self.assertEqual((task["phase"], task["round"]), ("re-review", 1))
 
+    def test_re_review_records_a_fixed_dangerous_finding(self):
+        d = self.make()
+        assessment = {"result": "path", "component": "none", "level": "high"}
+        self.at_phase(d, "re-review", 1, {1: fix_block("F1") + f"- Assessment: {json.dumps(assessment)}\n"})
+        base = git(d, "rev-parse", "HEAD")
+        self.commit(d, "a.txt", "one\ntwo\n")
+        self.edit_state(d, {"fix_base": base, "package_head": git(d, "rev-parse", "HEAD")})
+        fixed = finding("F1", kind="security", state="addressed", changed="The import checks the sender.")
+        write_handback(d, REVIEWER, "re-reviewer", re_review([fixed], "approve"))
+        self.assertEqual(lines(self.accept_ok(d, REVIEWER))[0], "task 1 of 3: checks")
+        log = self.findings_log(d)
+        self.assertIn("- Status: fixed\n", log)
+        self.assertIn("- Changed: The import checks the sender.\n- Lines: 3\n- Fix round: 1\n", log)
+
     def test_refusals(self):
         def plan_changed(d):
             plan = d.repo / PLAN_REL
@@ -626,6 +640,47 @@ class AcceptTest(unittest.TestCase):
             {"agent": "implementer", "model": "sonnet", "phase": "implement", "round": 0, "outcome": "blocked"},
         ])
         self.assertEqual({(r["repo"], r["cycle"], r["task"]) for r in rows}, {(str(d.repo), PLAN_STEM, 1)})
+
+    def test_a_commit_after_the_package_starts_the_reviewer_again(self):
+        def no_package_head(d: DriverRepo) -> None:
+            data = state(d)
+            del data["tasks"]["1"]["package_head"]
+            (d.folder / "driver.json").write_text(json.dumps(data))
+
+        def commit(d: DriverRepo) -> None:
+            self.commit(d, "a.txt", "late\n")
+
+        def commit_on_opus(d: DriverRepo) -> None:
+            commit(d)
+            data = state(d)
+            data["running"]["model"] = "opus"
+            (d.folder / "driver.json").write_text(json.dumps(data))
+
+        rows = [
+            ("review", 0, "task-reviewer", "task", commit, "sonnet"),
+            ("re-review", 1, "re-reviewer", "re-review", commit, "sonnet"),
+            ("review", 0, "task-reviewer", "task", no_package_head, "sonnet"),
+            ("review", 0, "task-reviewer", "task", commit_on_opus, "opus"),
+        ]
+        for phase, rnd, agent, scope, change, model in rows:
+            with self.subTest(phase, change=change.__name__):
+                d = self.make()
+                self.at_phase(d, phase, rnd, {1: fix_block("F1")} if rnd else None)
+                change(d)
+                report = reviewer_report([finding("F1", severity="minor")], "approve", scope=scope)
+                write_handback(d, REVIEWER, agent, report)
+                cp = self.accept_ok(d, REVIEWER)
+                self.assertEqual(lines(cp)[:4], [f"task 1 of 3: {phase}", "action: dispatch", f"agent: {agent}",
+                                                 f"model: {model}"])
+                task = state(d)["tasks"]["1"]
+                self.assertEqual((task["phase"], task["round"], task["returned"]), (phase, rnd, 0))
+                self.assertEqual(task["package_head"], git(d, "rev-parse", "HEAD"))
+                self.assertEqual("late" in self.package(d, rnd), change is not no_package_head)
+                self.assertEqual([row["outcome"] for row in self.outcomes(d)], ["stale"])
+                self.assertEqual(self.findings_log(d), "")
+                self.assertIsNone(task_driver.claim(d.folder, agent, model, issued_prompt(d)))
+                write_handback(d, "agent-rev-2", agent, report)
+                self.assertEqual(lines(self.accept_ok(d, "agent-rev-2"))[0], "task 1 of 3: checks")
 
     def test_file_option(self):
         d = self.make()

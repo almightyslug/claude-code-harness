@@ -44,7 +44,8 @@ the progress ledger and the findings log.
 - A Critical or Important finding that is still open after round 2 goes to the
   findings log as `open after cap`; `report.py route --round 2` writes these
   entries. Continue with the next task. If a later task builds on the open
-  finding, stop and ask the user.
+  finding, stop and ask the user, except for a finding of the kind `security`:
+  its question waits for the one batch at the end of the cycle.
 - A task that is blocked on a deferred operation (the destructive-operation
   guard denied a command and recorded it) takes the same `open after cap` path:
   `python3 ~/.claude/tools/stage.py task answer --plan <plan> --cap <deferred id>`
@@ -171,6 +172,9 @@ orchestrator rules `close` or `accept` alone, one option per class. `drop` needs
    option 2 is worth its cost, the stage asks the owner through the questions
    file, one question per class, and the ruling follows the answer.
 
+A class with a security path of the level critical or high has only the option
+`close`: `report.py rule` refuses `accept` and `drop` for it.
+
 The question is English source text that the main session translates:
 
 - Question: "The check of class <label> in task <N> found the same defect
@@ -221,13 +225,61 @@ python3 ~/.claude/tools/report.py rule <fix-round file> --class <label> --option
 File: `docs/superpowers/findings/<plan-basename>.md`. It is not part of the
 skill's workspace, so it survives the workspace deletion.
 
-Fixed in the task: Critical and Important findings that belong to the current
-task. Logged only, never fixed without a user decision:
+A finding of the kind `spec` or `quality` is fixed in the task when it is
+Critical or Important and belongs to the current task. Logged only, never fixed
+without a user decision:
 
 - every Minor finding (it stays in the findings log, is not presented for a
   decision, and is fixed only when the owner asks for it);
 - every finding outside the current task, at any severity;
 - every Critical or Important finding that is open after the cap.
+
+A finding of the kind `security` has an assessment, and `report.py route`
+decides its place with this table:
+
+| Finding | What happens | Owner sees it |
+|---|---|---|
+| `path`, level critical or high, in the task, not `changes_approved` | blocks: the stage fixes it in a fix round, at any size of the fix | one line about the fix; a question only when it stays open after the last round |
+| `path`, level critical or high, in the task, `changes_approved` | the other tasks go on; a question in the one batch at the end of the cycle; the merge waits for the answer | question |
+| `path`, level critical or high, outside the task | logged; a question after the final review; neither the stage nor the merge waits for the answer | question |
+| `path`, level medium or low | recorded as technical debt, does not block | one line in the final list |
+| `no-path`, `permitted`, `gone` | closed with its proof | no, only in the log |
+
+A medium or low finding of the task with a `small` fix and without
+`changes_approved` joins a fix round that another finding starts. When the
+re-review says that it is not addressed, it is recorded as technical debt.
+
+The line `- Assessment:` of such an entry holds the assessment with the computed
+level. The Status is one of these:
+
+- `security question`: the owner decides. The line `- Asked by:` names the
+  session that asks, `final review` or `main session`.
+- `technical debt`: recorded, does not block.
+- `closed: no path`, `closed: permitted by <name>`, `closed: gone` or
+  `closed: accepted by the owner`.
+- `class stop` or `open after cap`, as for the other kinds.
+- `fixed`: a path of the level critical or high that a fix closed. The line
+  `- Changed:` says what the fix changed, in words that need no knowledge of the
+  code, and the line `- Lines:` has its added and removed lines without tests.
+  The line `- Fix round:` has the number of the round; it is absent when the
+  owner chose the fix and `report.py fixed` wrote the Status.
+
+The latest review of a security finding decides its open entry. An entry is open
+when it has the Status `security question`, `open after cap` or `technical debt`
+and neither an `- Owner answer:` line nor a `- Ruling:` line. `report.py route`
+finds it by the title and the place of the finding and replaces its judgement
+under the same number: it becomes a question, `open after cap`, `technical debt`,
+`fixed` or closed. A medium or low finding that a fix round closed gets
+`closed: gone`. During a fix round the entry stays as it is until the re-review.
+An entry with the Status `security question` or `open after cap` changes only
+for a finding of the same class. A finding of another class gets an entry of its
+own; a medium or low one that a fix round closed adds no entry.
+A question that the final review asks stays with it when the review of a later
+task finds the same defect outside its task. When the log holds several findings
+with this title and place, a question stays open: only a finding that asks the
+owner with the same component, class, result and level replaces it, and each
+other judgement gets an entry of its own. A class stop counts as a finding of
+its own only when no other entry has its component and its class.
 
 `report.py route` writes these entries. Each entry is self-contained: what is
 wrong, where (`file:line`), what it risks, the estimated cost of the fix, and
@@ -260,21 +312,31 @@ the branch changes at least one file and no guard path
 decides it when it starts the final review stage. For a small plan, the message
 has the skip line as the first line after the `close` output.
 
-1. Whole-branch review: dispatch `subagent_type: branch-reviewer` on the
-   orchestrator's model with the review package over `merge-base..HEAD`, the
-   plan, the spec, the findings log and the ledger. Save its JSON to
-   `<workspace>/final-review.json` and run `report.py route` with
-   `--agent-type branch-reviewer`, `--round 0` and without `--task`.
+1. Whole-branch review: run
+   `python3 ~/.claude/tools/threat_model.py --out <workspace>/threat-model.md`,
+   then dispatch `subagent_type: branch-reviewer` on the orchestrator's model
+   with the review package over `merge-base..HEAD`, the path of
+   `threat-model.md`, the plan, the spec, the findings log and the ledger. Save
+   its JSON to `<workspace>/final-review.json` and run `report.py route` with
+   `--agent-type branch-reviewer`,
+   `--head <the commit that the package ends with>`, `--round 0` and without
+   `--task`.
+   When `route` exits 3, here or in step 2, `HEAD` is another commit than the end
+   of the package, and nothing was written: make a new package and dispatch the
+   reviewer again in the same round. The stale run does not count as a round.
 2. Fix Critical and Important findings: one fix sub-agent
    (`subagent_type: implementer`) with `final-fix-round.md`. Its dispatch
    prompt names the base: the `HEAD` that the final review saw. Run
    `report.py check` on its report with that `--base`,
    `--fix-round <fix-round file>` (`final-fix-round.md`) and without `--task`.
    Then a scoped re-review: `subagent_type: re-reviewer`, whose dispatch prompt
-   says it reviews the final fix wave, and `report.py route` with `--round 1` or
-   `--round 2` and without `--task`.
+   says it reviews the final fix wave and names `threat-model.md`, and
+   `report.py route` with `--head <the commit that the package ends with>`,
+   `--fix-base <the HEAD that the final review saw>` (in round 2 the `HEAD`
+   before that round), `--round 1` or `--round 2` and without `--task`.
    Maximum two rounds. The rest goes to the findings log.
-3. Before the message to the owner, run
+3. Before the message to the owner, and after the answers and fixes of step 4,
+   first part, run
    `python3 ~/.claude/tools/cycle-stats.py close --plan <plan>`. The cycle
    ends at this step; the summary does not wait for the merge.
    - When `close` is refused because the start is not recorded, take the time
@@ -288,17 +350,41 @@ has the skip line as the first line after the `close` output.
    The final review stage session writes the message in the owner's language to
    `final-review-message.md` in the cycle folder, with no length limit, and
    names the file in `artifacts` of its result. It writes the file after step
-   4, first part. The message holds, in this order:
+   4, first part. Directly before the message it runs
+   `python3 ~/.claude/tools/report.py record-debt --plan <plan>`, then
+   `python3 ~/.claude/tools/threat_model.py --out <workspace>/threat-model.md`,
+   so that the threat model holds a limit that an answer added. The message
+   holds, in this order:
 
    1. The output of `close` without its last line, and for a small plan the
       skip line.
-   2. The section "Decided without you", then the section "Decided by you",
-      both as "The list for the owner" below says.
-   3. The merge plan: what merges where, which checks are green, what the repo
+   2. The sections "Decided without you", "Fixed without a question", "Decided
+      by you" and "Recorded, not fixed", in this order, as "The list for the
+      owner" below says.
+   3. The merge plan. It starts with each limit that `threat-model.md` shows
+      with the words "proposed in this branch, no effect":
+      - an added limit: "**Your merge also accepts this limit.** For <the
+        component in plain words>: "<text>". After the merge, a finding that
+        this limit permits is closed: you get no question and no line about it.
+        If you do not want this, say so before you approve the merge, and the
+        limit is taken out."
+      - a changed limit: "**Your merge also changes this limit.** Before: "<old
+        text>". After: "<new text>"." and the same last two sentences.
+
+      Then it says what merges where, which checks are green, what the repo
       still requires, for example the external security review.
    4. Every other logged finding that is not Minor, with the owner's decision
       and its result: "fixed", "deferred to TODO.md" or "rejected by the
-      owner". An entry with the Status "accepted by the owner" has the result
+      owner". A security finding with an `- Owner answer:` line stands here too:
+      - with the Status `fixed`: "fixed. <Who> could <what they got> by <what
+        they did>. Changed: <what>. <n> lines."
+      - with the Status `technical debt`: "recorded in the local list
+        docs/superpowers/tech-debt.md".
+      - with the answer "Reject it": "rejected by the owner".
+
+      An open question with the line `- Asked by: main session` has the result
+      "you are asked about it after this message; the merge does not wait". An
+      entry with the Status "accepted by the owner" has the result
       "stop accepted by the owner, the cause is still open: check it before the
       merge". List every entry with a `- Ruling:` line and an
       `- Owner answer:` line as an owner decision, with the item "Class
@@ -306,7 +392,8 @@ has the skip line as the first line after the `close` output.
       removed / the class is closed at <point> / the gap is accepted>. What
       still gets through: <residual>."
    5. When the findings log holds at least one entry whose `- Source:` line ends
-      with `(minor)` and does not start with `- Source: plan review`, the line
+      with `(minor)` and does not start with `- Source: plan review`, and whose
+      Status is neither `technical debt` nor starts with `closed`, the line
       "Minor findings are recorded in the findings log <path of the log>. They
       need no decision. The log is not committed and is deleted together with
       the worktree of this cycle." `<path of the log>` is
@@ -314,7 +401,8 @@ has the skip line as the first line after the `close` output.
       message says about the Minor findings.
 
    Each entry of the findings log stands in one place of the message, and each
-   item explains itself inline.
+   item explains itself inline. An entry whose Status starts with `closed` stays
+   in the log only; the merge plan shows a limit that the owner accepted.
 
    The list for the owner: the quoted texts are English source texts. Write
    them, with the headings, in the owner's language.
@@ -345,16 +433,66 @@ has the skip line as the first line after the `close` output.
      its number before you approve the merge. The change is then corrected and
      reviewed, and the merge waits for it." When all three groups are empty, the
      section says in place of the list that the stage decided nothing alone.
+   - "Fixed without a question" has one line for each entry with the Status
+     `fixed` and no `- Owner answer:` line, the largest `- Lines:` first:
+     "<Title>. <Who> could <what they got> by <what they did>. Changed: <what>.
+     <n> lines." Entries with the same task in `- Source:` and the same
+     `- Fix round:` were fixed together: their lines end with "<n> lines together
+     with <titles>." With no such entry, leave the section out.
    - "Decided by you" has one line for each entry with the Status
      `decided by the owner`: "<question in one sentence> Your answer: <label or
      text as you saw it>." It ends with: "If one of these answers is not yours,
      say so before you approve the merge." With no such entry, leave the section
      out.
+   - "Recorded, not fixed" has one line for each entry with the Status
+     `technical debt` and no `- Owner answer:` line: "<n>. <Title>. <Who> can
+     <what they get> by <what they do>. Why it does not block: <reason>. Fix:
+     <easy, medium or hard>." An entry with a `- Recorded before:` line starts
+     with "You recorded this on <date>, in the cycle <name>."
+     - Use words that need no knowledge of the code. Names of flows, fields and
+       functions, and `file:line`, stand only in the local list. The title is
+       the same as there.
+     - The reason names each input that lowered the level: "the most that can be
+       lost is <result>" for a medium or low damage, "it works only when
+       <condition>, which the attacker cannot cause" for `rare`, "<control>
+       stands in the way" for a control.
+     - The fix is easy for the cost `small`, medium for `medium` and hard for
+       `large`.
+     - The numbers go on from the last number of "Decided without you", or start
+       at 1 when that section has no list. The items of the other sections have
+       no number, so a number stands for one item of the message.
+     - The section ends with: "To have one of them fixed, reply with its number
+       before you approve the merge. The fix is then made and reviewed, and the
+       merge waits for it. The others are in the local list
+       docs/superpowers/tech-debt.md. To have one fixed later, name its title."
+     - When `record-debt` failed, this text replaces the last two sentences:
+       "The local list could not be written: <cause in words>. These findings
+       are now only in <path of the findings log>, which is deleted with the
+       worktree. The worktree stays until the list is written."
+     - When the last line of `threat-model.md` names missing facts, the section
+       also has one of these texts:
+       - "The project description project-profile.yaml does not say whose
+         content <n> components read (<names>), and what a person could do with
+         <m> kinds of data (<names>). Until it does, findings there are rated at
+         their full damage, so you can get questions about defects with little
+         effect. An agent can draft these facts when you ask for it; they count
+         after you merge them."
+       - "This project has no project-profile.yaml, so each security finding is
+         rated at its full damage. An agent can draft it when you ask for it."
+       - "project-profile.yaml has a mistake (<the defect in words>), so each
+         security finding is rated at its full damage. An agent can correct it
+         when you ask for it."
+     - With a missing fact and no recorded entry, the section starts with "No
+       finding was recorded in this cycle.", then has the text about the missing
+       fact, and has no sentence about numbers. With neither an entry nor a
+       missing fact, leave the section out.
 4. First part, in the final review stage session: for each logged finding that
    is not Minor, ask the owner for a decision through the questions file. An
-   entry with the Status "accepted by the owner", "decided by the stage" or
-   "decided by the owner", or with a `- Ruling:` line, gets no question. After
-   `resume`, dispatch the approved fixes with their re-review.
+   entry with the Status "accepted by the owner", "decided by the stage",
+   "decided by the owner", "fixed" or "technical debt", with a Status that starts
+   with "closed", with a `- Ruling:` line or with the line
+   `- Asked by: main session` gets no question. After `resume`, dispatch the
+   approved fixes with their re-review.
    An entry with the Status "question for the owner" is a question of a
    reviewer. Ask it with the options of its `- Options:` line, the first one
    recommended, and end the question with "The branch now does this: <current
@@ -364,11 +502,61 @@ has the skip line as the first line after the `close` output.
    set the Status of the entry to `decided by the owner` and add the line
    `- Owner answer: <the answer, verbatim>`. An entry that another entry
    `decided by the owner` already answers gets no question.
+   Ask the security findings of the task in one batch, after all tasks: each
+   entry with the Status `security question` and the line
+   `- Asked by: final review`, and each entry with the Status `open after cap`
+   and an `- Assessment:` line. Use this form, in words that need no knowledge of
+   the code: "<Who> can <what they get> by <what they do>. What already limits
+   it: <controls, or "nothing was found">. You are asked because <reason>." The
+   line `- Reason:` of the entry has the reason:
+   - the fix contradicts this text that you approved: "<the quoted sentence>"
+   - the defect is older than this work and outside its task
+   - two fix rounds did not close it
+
+   With a line `- Missing facts:` the question goes on: "The project description
+   does not say <missing fact>, so this is rated at its full damage." With a line
+   `- Recorded before:` the question starts with "You recorded this on <date>, in
+   the cycle <name>." The options are the labels of the line `- Options:`, the
+   first one recommended, with these descriptions:
+   - "Fix it now" (recommended): "The fix changes <what>. It is reviewed, and the
+     merge waits for it." For a defect outside the task the second sentence is:
+     "It is made as a change of its own, and this merge does not wait."
+   - "Record it in the local list": "It goes into docs/superpowers/tech-debt.md
+     on this machine. Nothing about it is published. The branch can merge with
+     the defect. Until a fix, <what can happen>."
+   - "Leave it recorded" replaces "Record it in the local list" for a finding
+     that the local list already holds, and is then the recommended option.
+   - "It is meant to be so": "The branch gets an accepted limit with this text:
+     "<text>". You see it in the merge plan, and after the merge it is not asked
+     again."
+   - "Reject it": "Nothing changes and nothing is recorded. A later review can
+     ask about it again."
+
+   Write each answer into the log:
+
+   ```bash
+   python3 ~/.claude/tools/report.py answer --plan <plan> --entry F<n> --option fix|record|accept|reject --owner-answer "<the answer, verbatim>" [--name <name of the limit> --text "<text of the limit>"]
+   ```
+
+   - `fix`: "Fix it now". After the re-review of the fix approves, run
+     `python3 ~/.claude/tools/report.py fixed --plan <plan> --entry F<n> --base <the HEAD before the fix> --changed "<what the fix changed, in words that need no knowledge of the code>"`.
+   - `record`: "Record it in the local list" and "Leave it recorded".
+   - `accept`: "It is meant to be so". It needs `--name` and `--text`, and adds
+     the limit to `project-profile.yaml`. After the last such answer, commit
+     `project-profile.yaml` by name with the subject
+     `chore(profile): add an accepted limit`.
+   - `reject`: "Reject it".
+
    Second part: The main session runs the deferred operations, the pull
-   request state and the merge. For each deferred
+   request state and the merge. After the message it asks each question with the
+   line `- Asked by: main session` in the same form, as `stages.md` says. For
+   each deferred
    operation in `python3 ~/.claude/tools/deferred.py list`, run its replay
    line exactly as `list` printed it. The native prompt at the replay is the
    owner's approval: do not ask about a deferred operation in chat or in a
    choice form first. When the owner declines the prompt, run
    `deferred.py drop <id>`. Then mark the pull request ready, and follow the
-   repo's merge path. The merge gets the same native prompt.
+   repo's merge path. The merge gets the same native prompt. Before it removes the
+   worktree, the main session runs
+   `python3 ~/.claude/tools/report.py record-debt --unanswered --plan <plan>`,
+   also when an earlier run failed. The worktree stays until this run exits 0.

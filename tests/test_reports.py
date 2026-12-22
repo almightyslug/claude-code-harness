@@ -42,8 +42,39 @@ def reviewer(scope="task", verdict="changes_requested", findings=None) -> dict:
     }
 
 
+def assessment(**over) -> dict:
+    base = {
+        "result": "path", "component": "web", "who": "a person without an account", "entry": "upload",
+        "reaches": "the files of another customer", "stride": "information-disclosure", "damage": "high",
+        "ease": "at-will", "controls": [{"what": "the session ends", "proof": "src/a.py:3"}],
+        "closes": "class", "class_point": "the import", "changes_approved": False,
+    }
+    base.update(over)
+    return base
+
+
+def security(facts=None, **over) -> dict:
+    return finding(**{"kind": "security", "assessment": assessment() if facts is None else facts, **over})
+
+
+def without(values: dict, field: str) -> dict:
+    return {key: value for key, value in values.items() if key != field}
+
+
 def check(report: dict, agent="implementer") -> list:
     return _reports.validate(report, agent)
+
+
+def defects_of(item: dict, scope="task") -> list:
+    agent = {"task": "task-reviewer", "re-review": "re-reviewer", "branch": "branch-reviewer",
+             "plan": "plan-reviewer"}[scope]
+    blocks = item["severity"] != "minor" and item["state"] != "addressed"
+    verdict = "changes_requested" if blocks else "approve"
+    return check(reviewer(scope=scope, verdict=verdict, findings=[item]), agent)
+
+
+def defects_with(field: str, value: object) -> list:
+    return defects_of(security(assessment(**{field: value})))
 
 
 class ValidatorTests(unittest.TestCase):
@@ -343,6 +374,169 @@ class ValidatorTests(unittest.TestCase):
     def test_schema_text_per_family(self):
         self.assertIn('"role": "implementer"', _reports.SCHEMA_TEXT["implementer"])
         self.assertIn('"role": "reviewer"', _reports.SCHEMA_TEXT["reviewer"])
+
+
+class AssessmentTests(unittest.TestCase):
+    MERGE = ("findings F1 and F2 share class sql-from-untrusted-text: "
+             "merge them into one finding that lists every location")
+
+    def assert_one(self, defects, start):
+        self.assertEqual(len(defects), 1, defects)
+        self.assertTrue(defects[0].startswith(start), defects)
+
+    def test_assessment_fields(self):
+        rows = [("who", ""), ("entry", None), ("reaches", " "), ("stride", "theft"), ("damage", "severe"),
+                ("ease", "often"), ("controls", "none"), ("closes", "all"), ("class_point", ""),
+                ("changes_approved", "yes"), ("component", ""), ("who", ["x"]), ("stride", ["spoofing"]),
+                ("result", "maybe"), ("result", None)]
+        for field, value in rows:
+            with self.subTest(field, value=value):
+                self.assert_one(defects_with(field, value), "findings[0] assessment." + field + " ")
+        self.assertEqual(defects_with("stride", "theft"), [
+            "findings[0] assessment.stride must be one of spoofing, tampering, repudiation, "
+            "information-disclosure, denial-of-service, elevation-of-privilege"])
+
+    def test_controls(self):
+        good = {"what": "the session ends", "proof": "src/a.py:3"}
+        rows = [
+            ([], []),
+            ([good, good], []),
+            ([good, {**good, "proof": "the guard stops it"}],
+             ["findings[0] assessment.controls[1].proof must name a file:line"]),
+            ([{**good, "proof": None}], ["findings[0] assessment.controls[0].proof must name a file:line"]),
+            ([{**good, "what": " "}], ["findings[0] assessment.controls[0].what must be a text that is not empty"]),
+            (["src/a.py:3"], ["findings[0] assessment.controls[0] must be an object"]),
+        ]
+        for controls, want in rows:
+            with self.subTest(controls=controls):
+                self.assertEqual(defects_with("controls", controls), want)
+
+    def test_required_fields_of_each_result(self):
+        closed = {"component": "web", "proof": "src/a.py:3"}
+        complete = [
+            assessment(),
+            {"result": "no-path", **closed},
+            {"result": "gone", **closed},
+            {"result": "permitted", **closed, "allowed_by": "runs-code"},
+        ]
+        for facts in complete:
+            self.assertEqual(defects_of(security(facts)), [], facts["result"])
+            for field in facts:
+                with self.subTest(facts["result"], missing=field):
+                    self.assert_one(defects_of(security(without(facts, field))),
+                                    "findings[0] assessment." + field + " ")
+
+    def test_extra_empty_fields_pass(self):
+        empty = dict.fromkeys(("who", "entry", "reaches", "stride", "damage", "ease", "class_point", "allowed_by"), "")
+        rows = [assessment(allowed_by="", proof="", approved_text=""),
+                {**empty, "result": "no-path", "component": "web", "proof": "src/a.py:3"}]
+        for facts in rows:
+            with self.subTest(facts["result"]):
+                self.assertEqual(defects_of(security(facts)), [])
+
+    def test_approved_text(self):
+        quoted = assessment(changes_approved=True, approved_text="The export runs without a sign-in.")
+        self.assertEqual(defects_of(security(quoted)), [])
+        for facts in (without(quoted, "approved_text"), {**quoted, "approved_text": ""},
+                      {**quoted, "approved_text": " "}):
+            with self.subTest(facts.get("approved_text")):
+                self.assert_one(defects_of(security(facts)), "findings[0] assessment.approved_text ")
+
+    def test_changed_of_an_addressed_finding(self):
+        rows = [
+            ("security", "re-review", "addressed", None, True),
+            ("security", "re-review", "addressed", " ", True),
+            ("security", "re-review", "addressed", "The import now checks the sender.", False),
+            ("security", "re-review", "not_addressed", None, False),
+            ("security", "task", "addressed", None, False),
+            ("quality", "re-review", "addressed", None, False),
+        ]
+        for kind, scope, state, changed, wanted in rows:
+            item = security(kind=kind, state=state)
+            if changed is not None:
+                item["changed"] = changed
+            with self.subTest(kind=kind, scope=scope, state=state, changed=changed):
+                self.assertEqual(defects_of(item, scope),
+                                 ["findings[0] changed must say what the fix changed"] if wanted else [])
+
+    def test_who_needs_an_assessment(self):
+        rows = [
+            ("security", "task", "open", True), ("security", "branch", "open", True),
+            ("security", "re-review", "not_addressed", True), ("security", "re-review", "addressed", False),
+            ("security", "plan", "open", False), ("quality", "task", "open", False), ("spec", "task", "open", False),
+        ]
+        for kind, scope, state, needed in rows:
+            where = "Task 1" if scope == "plan" else "src/a.py:3"
+            item = finding(kind=kind, state=state, where=where, changed="The import now checks the sender.")
+            with self.subTest(kind=kind, scope=scope, state=state):
+                self.assertEqual(_reports.needs_assessment(item, scope), needed)
+                self.assertEqual(defects_of(item, scope),
+                                 ["findings[0] assessment must be an object"] if needed else [])
+
+    def test_an_assessment_that_nobody_needs_is_ignored(self):
+        self.assertEqual(defects_of(finding(assessment={"result": "maybe"})), [])
+
+    def test_merge_rule(self):
+        closed = {"result": "no-path", "component": "web", "proof": "src/a.py:3"}
+        rows = [
+            ("same component and result", security(), security(), True),
+            ("another component", security(), security(assessment(component="jobs")), False),
+            ("another result", security(), security(closed), False),
+            ("security and quality", security(), finding(), False),
+            ("two of kind quality", finding(), finding(), True),
+        ]
+        for name, first, second, merged in rows:
+            report = reviewer(findings=[{**first, "id": "F1"}, {**second, "id": "F2"}])
+            with self.subTest(name):
+                self.assertEqual(check(report, "task-reviewer"), [self.MERGE] if merged else [])
+
+    def test_security_findings_of_a_plan_merge_by_class(self):
+        report = reviewer(scope="plan", findings=[
+            finding(id="F1", kind="security", where="Task 1"), finding(id="F2", kind="security", where="Task 2")])
+        self.assertEqual(check(report, "plan-reviewer"), [self.MERGE])
+
+    def test_profile_gap_is_an_important_spec_finding(self):
+        want = "findings[0] class profile-gap must have kind spec and severity important"
+        rows = [("spec", "important", True), ("quality", "important", False), ("security", "important", False),
+                ("spec", "minor", False), ("spec", "critical", False)]
+        for scope in ("task", "re-review", "branch"):
+            for kind, severity, valid in rows:
+                item = security(kind=kind, severity=severity, **{"class": "profile-gap"})
+                with self.subTest(scope=scope, kind=kind, severity=severity):
+                    self.assertEqual(defects_of(item, scope), [] if valid else [want])
+        planned = finding(where="Task 1", **{"class": "profile-gap"})
+        self.assertEqual(defects_of(planned, "plan"), [])
+
+
+class ProofPlacesTests(unittest.TestCase):
+    def test_proof_places(self):
+        rows = [
+            ("src/a.py:3", [("src/a.py", 3, 3)]),
+            ("stops at src/a.py:3-5, and b.sh:1.", [("src/a.py", 3, 5), ("b.sh", 1, 1)]),
+            ("`app/[id]/a b.ts:3`", [("app/[id]/a b.ts", 3, 3)]),
+            ("`x{y}.py:7`", [("x{y}.py", 7, 7)]),
+            ("`check()` stops it at `a b.py:3-4`", [("a b.py", 3, 4)]),
+            ("`a.py:3, b.py:4`", [("a.py", 3, 3), ("b.py", 4, 4)]),
+            ("the check (app/(auth)/a.ts:3)", [("app/(auth)/a.ts", 3, 3)]),
+            ("a.py:3; run: x -> b.py:9", [("a.py", 3, 3)]),
+            ("a.py:3; `Run: x -> b.py:9`", [("a.py", 3, 3)]),
+            ("run: x -> b.py:9", []),
+            ("bin/run:3; run: x -> b.py:9", [("bin/run", 3, 3)]),
+            ("the guard stops it", []),
+        ]
+        for text, want in rows:
+            with self.subTest(text):
+                self.assertEqual(_reports.proof_places(text), want)
+
+    def test_a_line_number_that_python_refuses_is_no_place(self):
+        self.assertEqual(_reports.proof_places("b.py:4, a.py:" + "9" * 5000), [("b.py", 4, 4)])
+
+    def test_proof_scan_is_linear(self):
+        for text in ("x" * 60000, "(" * 60000, "`" * 60000, "x:" * 30000):
+            with self.subTest(text[:2]):
+                started = time.process_time()
+                self.assertEqual(_reports.proof_places(text), [])
+                self.assertLess(time.process_time() - started, 1.0)
 
 
 class HelperTests(unittest.TestCase):

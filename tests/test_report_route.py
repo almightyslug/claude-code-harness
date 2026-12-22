@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import GIT_ENV, TOOLS, git_repo
+from tests.helpers import GIT_ENV, TOOLS, git, git_repo
 
 SLUG = "plan-x"
 LOG_HEAD = """# Findings log: plan-x
@@ -32,6 +32,12 @@ def finding(fid: str, **over: object) -> dict:
             "class": "class-" + fid.lower()}
     item.update(over)
     return item
+
+
+def head_commit(repo: Path) -> str:
+    """Return the commit of HEAD of the repository."""
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True,
+                          text=True).stdout.strip()
 
 
 class ReportRouteTest(unittest.TestCase):
@@ -63,7 +69,19 @@ class ReportRouteTest(unittest.TestCase):
         report.update(over)
         return report
 
-    def route(self, report: dict | str, *extra: str, agent_type: str = "task-reviewer"):
+    def commit(self) -> str:
+        """Add an empty commit and return it."""
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "more work")
+        return head_commit(self.repo)
+
+    def route(self, report: dict | str, *extra: str, agent_type: str = "task-reviewer", head: str | None = None):
+        """Route the report of a package that ends at head, by default the current commit; a plan review has none."""
+        end = () if agent_type == "plan-reviewer" else ("--head", head or head_commit(self.repo))
+        if agent_type == "re-reviewer":
+            end += ("--fix-base", head_commit(self.repo))
+        return self.run_route(report, *end, *extra, agent_type=agent_type)
+
+    def run_route(self, report: dict | str, *extra: str, agent_type: str):
         path = self.work / "report.json"
         path.write_text(report if isinstance(report, str) else json.dumps(report))
         env = {**os.environ, **GIT_ENV, "TMPDIR": str(self.tmp), "SDD_WORKSPACE_SCRIPT": str(self.fake)}
@@ -72,7 +90,7 @@ class ReportRouteTest(unittest.TestCase):
              "--agent-type", agent_type, "--plan", str(self.plan), *extra],
             cwd=self.repo, env=env, capture_output=True, text=True, timeout=60)
 
-    def task_route(self, report: dict | str, rnd: int = 0, task: int = 2, **kw: str):
+    def task_route(self, report: dict | str, rnd: int = 0, task: int = 2, **kw: str | None):
         return self.route(report, "--task", str(task), "--round", str(rnd), **kw)
 
     def fix_file(self, name: str) -> Path:
@@ -250,12 +268,7 @@ class ReportRouteTest(unittest.TestCase):
         self.assertFalse(self.workspace.exists())
 
     def test_non_object_report_refused(self) -> None:
-        path = self.work / "bad.json"
-        path.write_text("not json")
-        res = subprocess.run(
-            [sys.executable, str(TOOLS / "report.py"), "route", str(path), "--agent", "a1",
-             "--agent-type", "task-reviewer", "--plan", str(self.plan)],
-            cwd=self.repo, capture_output=True, text=True, timeout=60)
+        res = self.route("not json")
         self.assertEqual(res.returncode, 1)
         self.assertNotIn("Traceback", res.stderr)
 
@@ -268,6 +281,35 @@ class ReportRouteTest(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertIn("defect:", res.stdout)
         self.assertEqual(self.log.read_text(), before)
+
+    def test_stale_head(self) -> None:
+        end = head_commit(self.repo)
+        now = self.commit()
+        before = self.log.read_text()
+        report = self.report([finding("I1"), finding("M1", severity="minor")])
+        for head in (end, "0" * 40):
+            with self.subTest(head):
+                res = self.task_route(report, head=head)
+                self.assertEqual((res.returncode, res.stdout, res.stderr),
+                                 (3, f"stale: the review package ends at {head}, HEAD is {now}\n", ""))
+        with self.subTest("a report with a defect"):
+            self.assertEqual(self.task_route("not json", head=end).returncode, 3)
+        self.assertEqual(self.log.read_text(), before)
+        self.assertFalse(self.workspace.exists())
+        self.assertEqual(list(self.tmp.iterdir()), [])
+        with self.subTest("the new package"):
+            self.assertEqual(self.task_route(report).returncode, 0)
+        with self.subTest("a plan review has no commit"):
+            res = self.route(self.report([], scope="plan"), agent_type="plan-reviewer")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_head_is_needed(self) -> None:
+        for agent_type, scope in (("task-reviewer", "task"), ("re-reviewer", "re-review"),
+                                  ("branch-reviewer", "branch")):
+            with self.subTest(agent_type):
+                res = self.run_route(self.report([], scope=scope), agent_type=agent_type)
+                self.assertEqual((res.returncode, res.stdout, res.stderr),
+                                 (2, "", f"report.py: --agent-type {agent_type} needs --head <commit>\n"))
 
     def test_task_without_round_is_usage_error(self) -> None:
         res = self.route(self.report([]), "--task", "2")

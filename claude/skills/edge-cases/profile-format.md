@@ -50,6 +50,7 @@ The data that the project keeps or moves, each item with its class.
 | --- | --- | --- |
 | `class` | yes | Who may see this data. |
 | `description` | no | A free text about this object for a person. |
+| `gives` | no | What a person who has this data can do with it, and for how long. |
 
 ### Values of `class`
 
@@ -75,6 +76,8 @@ The programs, datastores and services of other parties of the project.
 | `host` | no | For a component of the kind external: the DNS name that a call to this component goes to. |
 | `schedule` | no | For a component of the kind job: a cron expression of five fields, in UTC, at whose minutes the job runs. |
 | `before_start` | no | For a component of the kind job: true when the job runs before the services start. |
+| `input_by` | no | The people and services whose content the component reads, also when another component delivers it, for example "authors of web pages". An empty list means that the component reads only files of the developer. |
+| `accepted` | no | What is permitted by design in this component, or a limit that the owner accepts. Each entry is a name and a text. |
 
 ### Values of `kind`
 

@@ -13,6 +13,8 @@ the count of the other files. The change needs the review of the full diff and t
 A change that is the plain revert of a commit (`git revert --no-commit`, REVERT_HEAD exists) needs no
 code line limit and no test file; the guard limits stay. A change that adds more than the revert
 refuses with the paths that it adds.
+
+A change of an accepted limit in project-profile.yaml always refuses, also in a revert or a guarded entry.
 """
 from __future__ import annotations
 
@@ -26,7 +28,7 @@ import sys
 import tempfile
 import threading
 import tomllib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,6 +58,7 @@ MIN_GIT = (2, 40)
 GIT_TIMEOUT = 120
 PROGRESS_SECONDS = 3.0
 CONFIG_PATH = Path(__file__).with_name("short-path.toml")
+PROFILE_NAME = "project-profile.yaml"
 
 
 class ConfigError(Exception):
@@ -359,13 +362,13 @@ def _plural(count: int, word: str) -> str:
 
 
 def evaluate(entries: list[Entry], config: Config, revert: Revert | None, change_type: str = "fix",
-             tracked: frozenset[str] = frozenset()) -> Result:
-    """Turn the entries of a change into the answer of the short path."""
+             tracked: frozenset[str] = frozenset(), limits: Sequence[str] = ()) -> Result:
+    """Turn the entries of a change and the reasons of limit_reasons into the answer of the short path."""
     if not entries:
         return Result(1, [], ["short path refused: there is no uncommitted change"])
     if change_type == "feat":
         return Result(1, [], ["short path refused: a feat change adds new behavior; it needs the full cycle"])
-    reasons = []
+    reasons = list(limits)
     edited = sorted(e.path for e in entries if e.base == "test" and e.lines > 0 and not tracked.isdisjoint(e.paths))
     if edited and change_type in KEEPS_TESTS:
         reasons.append(f"a {change_type} change keeps the existing tests; it changes {', '.join(edited)}")
@@ -423,6 +426,27 @@ def with_progress(work: Callable[[], T], seconds: float, stream: TextIO, files: 
         timer.cancel()
 
 
+def limit_reasons(root: Path) -> list[str]:
+    """Return why the project profile of the working tree refuses the short path: a changed limit or a defect."""
+    # Only a change of the profile needs these modules and their packages.
+    from _accepted_limits import changed_limits
+    from _findings_log import one_line
+    from profile_check import load_profile, missing_library, parse_profile
+
+    library = missing_library()
+    if library:
+        return [library]
+    path = root / PROFILE_NAME
+    new, defects = load_profile(path) if path.exists() else ({}, [])
+    if defects:
+        return [one_line(line.removeprefix(f"{root}{os.sep}")) for line in defects]
+    committed = _git(root, "ls-tree", "--name-only", "HEAD", "--", PROFILE_NAME)
+    old, _ = parse_profile(_git(root, "show", f"HEAD:{PROFILE_NAME}"), PROFILE_NAME) if committed else ({}, [])
+    return [one_line(f"the change adds or changes the accepted limit {limit.component}.{limit.name} in {PROFILE_NAME}; "
+                     "it takes effect only after you merge it, so it needs the full cycle")
+            for limit in changed_limits(old, new)]
+
+
 def _change(root: Path, config: Config) -> tuple[list[Entry], Revert | None]:
     with temp_index(root) as env:
         stats = numstat(root, env)
@@ -444,9 +468,10 @@ def check(repo: Path, change_type: str = "fix") -> Result:
         files = _status_count(root)
         entries, revert = with_progress(lambda: _change(root, config), PROGRESS_SECONDS, sys.stderr, files)
         tracked = frozenset(_git(root, "ls-tree", "-r", "-z", "--name-only", "HEAD").split("\0"))
+        limits = limit_reasons(root) if any(PROFILE_NAME in entry.paths for entry in entries) else []
     except (OSError, ConfigError) as error:
         return Result(2, [], [f"short-path.py: {error}"])
-    return evaluate(entries, config, revert, change_type, tracked)
+    return evaluate(entries, config, revert, change_type, tracked, limits)
 
 
 def approval(result: Result) -> Result:

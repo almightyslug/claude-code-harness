@@ -10,3 +10,36 @@ This register lists the numbers that a change added or changed since 2026-12-13.
 - Shares: context of the implementer and of each reviewer with the four language files and llm.md, at most 150 lines each; all at their maximum, a task in four languages with a model call reads 1130 lines of rules
 - Where: tests/test_practices.py:10
 - Review: 2026-12-13-number-ranges - owner decision - the owner chose the larger limit, because the approved design puts the full rule into common.md
+
+### Lines of a medium fix
+- Was: new
+- Exact answer: a count of lines does not show how hard a fix is; no exact measure was found, and other projects publish no such limit
+- Caused by: none - the choice decides which label the owner sees in the list of recorded findings
+- Controls: the value medium of fix_cost; a larger fix is large
+- Changed by: nobody
+- Value: 50 lines - 80 percent of 103 fix commits since 2026-11-20 have at most 50 lines, and the owner chose this limit (source: measurement)
+- Shares: none
+- Where: claude/agents/task-reviewer.md:98
+- Review: 2026-12-21-finding-assessment - accepted - the owner chose the limit, and a count of 103 fix commits supports it
+
+### Lines of a small fix
+- Was: new
+- Exact answer: a count of lines does not show how hard a fix is; no exact measure was found, and other projects publish no such limit
+- Caused by: none - the choice decides which fixes a stage makes alone and which join another fix round
+- Controls: the value small of fix_cost
+- Changed by: nobody
+- Value: 10 lines - 37 percent of 103 fix commits since 2026-11-20 have 1 to 10 lines, and the owner chose this limit (source: measurement)
+- Shares: none
+- Where: claude/agents/task-reviewer.md:98
+- Review: 2026-12-21-finding-assessment - accepted - the owner chose the limit, and a count of 103 fix commits supports it
+
+### Seconds before a sign of progress
+- Was: 3 seconds in cycle-stats.py; threat_model.py uses the same constant
+- Exact answer: the script cannot know how long git takes on a repository, so no exact moment exists; PROGRESS_DELAY_SECONDS of cycle-stats.py has the same purpose and moves to a shared module
+- Caused by: a slow disk or a very large repository
+- Controls: when threat_model.py says that it still works
+- Changed by: nobody
+- Value: 3 seconds - the default answer of the edge-case catalog, which the owner accepted (source: judgement)
+- Shares: none
+- Where: claude/tools/_progress.py:9
+- Review: 2026-12-21-finding-assessment - accepted - the value of cycle-stats.py stays, and both commands now share one constant

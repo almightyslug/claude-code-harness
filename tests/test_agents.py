@@ -8,7 +8,9 @@ import unittest
 from tests.helpers import HOOKS, REPO
 
 sys.path.insert(0, str(HOOKS))
-from _reports import OWNER_TOPICS, SCHEMA_AGENTS, SCHEMA_TEXT  # noqa: E402
+from _reports import (  # noqa: E402
+    CLOSES, DAMAGES, EASES, OWNER_TOPICS, PROFILE_GAP, RESULTS, SCHEMA_AGENTS, SCHEMA_TEXT, STRIDE,
+)
 
 AGENTS = REPO / "claude" / "agents"
 SANDBOX_ENTRY = "subagent-plan-sandbox-reviewer-build-the-plan-before-exec"
@@ -16,11 +18,12 @@ SECURITY_DIR = REPO / "claude" / "skills" / "security-audit"
 EVIDENCE_BAR = (
     "A finding of kind security names the attacker (the lower-trust party and what it controls), "
     "the boundary that is crossed, and the result that the owner can observe. "
-    "A concern without all three goes into notes. "
+    "A concern that names no attacker goes into the notes. "
     "A missing best practice with no affected party is not a finding. "
     "A text rule or a prompt is not a security boundary; only a deterministic check, "
     "an isolation or a permission is."
 )
+FIX_SIZES = ("1 to 10", "11 to 50", "51 or more")
 KEPT_ENTRY = "prompt-ui-change-look-at-it-in-a-headless-browser-befor"
 
 
@@ -146,6 +149,35 @@ class AgentFilesTest(unittest.TestCase):
             "- Security: input handling, permissions, secrets, injection.",
             read_agent("task-reviewer")[1],
         )
+
+    def test_reviewers_assess_security_findings(self):
+        sections = [read_agent(name)[1].split("## Security findings\n")[1].split("\n## ")[0].strip()
+                    for name in ("task-reviewer", "branch-reviewer", "re-reviewer")]
+        self.assertEqual(sections, [sections[0]] * 3)
+        for name in (*RESULTS, *STRIDE, *DAMAGES, *EASES, *CLOSES, PROFILE_GAP):
+            with self.subTest(name):
+                self.assertIn("`" + name + "`", sections[0])
+        for needle in (
+            *FIX_SIZES,
+            "`threat-model.md`",
+            "This table replaces the general rule about severity for the kind `security`",
+            "For the kind `security` this section also replaces the general merge rule",
+            "It has no influence on `damage`, `severity` or `changes_approved`.",
+            "`approved_text` quotes this sentence of the spec or of the contract letter by letter",
+        ):
+            with self.subTest(needle):
+                self.assertIn(needle, sections[0])
+
+    def test_re_reviewer_says_what_a_fix_changed(self):
+        self.assertIn(
+            "An `addressed` finding of the kind `security` keeps `title`, `where`, `what` and `why` of the fix-round "
+            "file, has no `assessment`, and says in `changed` what the fix changed, in words that need no knowledge "
+            "of the code.", read_agent("re-reviewer")[1])
+
+    def test_plan_reviewer_knows_the_size_of_a_fix(self):
+        body = read_agent("plan-reviewer")[1]
+        for needle in (*FIX_SIZES, "A plan review has no `assessment`"):
+            self.assertIn(needle, body)
 
     def test_implementer_reads_practices(self):
         body = read_agent("implementer")[1]

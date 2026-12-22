@@ -71,5 +71,10 @@ The final review stage runs end of cycle steps 1 to 3 and the first part of step
 
 1. Show `final-review-message.md` to the owner as written.
 2. The section "Decided without you" tells the owner: "To reverse a decision, reply with its number". Handle such a reply as an approved fix: dispatch an implementer that changes it and a re-reviewer that checks it. Mark the pull request ready only after the re-review approves; the merge waits for it.
-3. Run the deferred operations as `execution.md` says: `deferred.py list`, the replay line, and `deferred.py drop <id>` when the owner declines. The native prompt at the replay is the owner's approval.
-4. Mark the pull request ready and follow the repo's merge path. The owner decides the merge.
+3. A reply with the number of a finding of "Recorded, not fixed" is an approved fix, made and reviewed before the merge in the same way. After the re-review approves, run `python3 ~/.claude/tools/report.py fixed --plan <plan> --entry F<n> --base <the HEAD before the fix> --changed "<what the fix changed>"`, then remove its entry from docs/superpowers/tech-debt.md in the main checkout. With the Status `fixed`, a later `record-debt` leaves the entry out of the local list.
+4. Ask each `security question` of the findings log that has the line `- Asked by: main session` and no `- Owner answer:` line. Use the form and the options of step 4 of `execution.md`, with the sentence for a defect outside the task. Such a defect is older than the branch, so the merge does not wait for the answer. Run `report.py answer` for each answer.
+   - "Fix it now" is a change of its own. Start it before you remove the worktree.
+   - "It is meant to be so" before the merge: commit `project-profile.yaml` to the branch with the subject `chore(profile): add an accepted limit`, and show the label "Your merge also accepts this limit." with its text from `execution.md` before the merge. After the merge, the limit goes into a change of its own.
+5. Run the deferred operations as `execution.md` says: `deferred.py list`, the replay line, and `deferred.py drop <id>` when the owner declines. The native prompt at the replay is the owner's approval.
+6. Mark the pull request ready and follow the repo's merge path. The owner decides the merge.
+7. Run `python3 ~/.claude/tools/report.py record-debt --unanswered --plan <plan>`, also when an earlier run failed. It writes each question with no answer into the local list. When it exits 0, remove the worktree; until then the worktree stays, because it holds the only record.

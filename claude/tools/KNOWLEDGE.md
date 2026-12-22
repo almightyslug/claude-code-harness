@@ -1,8 +1,12 @@
 <!-- describes: claude/tools/ -->
+- the accepted limits of a profile: `claude/tools/_accepted_limits.py`
+- the level of a security finding and the table that decides its place: `claude/tools/_assessment.py`
 - counts of reviewer runs, verdicts and guard refusals in session logs: `claude/tools/_dead_weight.py`
+- the local list of technical debt: `claude/tools/_debt_list.py`
 - the findings log of a plan: its path, its lock, its entries and the counts of the decisions: `claude/tools/_findings_log.py`
 - the languages that the practice checks know, and the path to language rule: `claude/tools/_languages.py`
-- the files that a plan task block lists: `claude/tools/_plan_files.py`
+- the files that a plan task block lists, and the line that names the spec of a plan: `claude/tools/_plan_files.py`
+- the sign of progress of a slow command: `claude/tools/_progress.py`
 - explanation of a sandbox permission error on the config folder: `claude/tools/_sandbox_hint.py`
 - the lock and the JSON file helpers of the state files of a cycle folder: `claude/tools/_state.py`
 - the items of a report that the stage settles, their records in the driver state, the log and the focus: `claude/tools/_settled.py`
@@ -10,3 +14,4 @@
 - format of a design spec and of its section of numbers: `claude/tools/spec-check.py`
 - format of the session logs: `claude/tools/_transcripts.py`
 - copies of code, the list of known copies and the map check: `claude/tools/copy_check.py`
+- the threat model of a project and the facts at the merge base: `claude/tools/threat_model.py`

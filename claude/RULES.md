@@ -33,18 +33,23 @@ how. Applies to you and must be copied into every delegation prompt.
   give it to the owner with what it risks in words: in a cycle through the
   findings log, else through the question tool. This applies to a defect of
   any task of the branch, a requirement of the spec that the change does not
-  meet, and an older defect that the change exposes.
+  meet, and an older defect that the change exposes. One exception: in a cycle,
+  report.py closes or records a security finding from its assessment.
 - **A critical or high security finding skips the cost computation.** Name,
   each with a file and a line: the outside actor (the internet, another user
   or customer, a third-party file, model output), what the actor reaches, and
-  the path between them. Then take the severity from this map:
+  the path between them. Then take the severity from this map. It holds where the
+  profile lacks the facts (`project-profile.yaml`); in every other project the
+  level is what can be reached from the place of the finding.
   - critical: code or command execution (RCE); read or write of the data of
     all customers (BOLA, IDOR); takeover of any account; a leaked secret that
-    can write.
+    can write; loss or damage of stored data, of code or of tests that cannot
+    be undone.
   - high: read or write of the data of one other customer (BOLA, IDOR);
     authentication bypass; privilege escalation; a stored script that runs for
     other users (stored XSS); a request to an internal host (SSRF); a stop of
-    a shared service with no login; a leaked secret that can only read.
+    a shared service with no login; a leaked secret that can only read; loss or
+    damage of data that can be restored.
   - medium: a result above that needs a rare precondition or reaches only a
     few records; CSRF on a change.
   - low: disclosure of internals that are not secret.

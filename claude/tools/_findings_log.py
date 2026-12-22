@@ -9,6 +9,7 @@ import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from _state import state_lock  # noqa: E402
@@ -16,10 +17,22 @@ from _state import state_lock  # noqa: E402
 STAGE_DECIDED = "decided by the stage"
 OWNER_DECIDED = "decided by the owner"
 OWNER_QUESTION = "question for the owner"
+TECH_DEBT = "technical debt"
+SECURITY_QUESTION = "security question"
+CLOSED = "closed"
+STOP_ACCEPTED = "accepted by the owner"
+LIMIT_ACCEPTED = f"{CLOSED}: {STOP_ACCEPTED}"
+FIXED = "fixed"
+CLASS_STOP = "class stop"
+OPEN_AFTER_CAP = "open after cap"
+NEEDS_ANSWER = (SECURITY_QUESTION, OPEN_AFTER_CAP)
+OPEN_STATUSES = (*NEEDS_ANSWER, TECH_DEBT)
+JUDGEMENT = ("component", "class", "result", "level")
 ENTRY_HEADING = re.compile(r"^## F(\d+)\. (.*)$")
 # Each key that the entry of a finding, and of a settled item, can have; put_entry keeps a line with another key
 # as a line by hand.
-ENTRY_KEYS = ("Where", "What is wrong", "Risk", "Cost", "Source", "Class", "Status", "Earlier ids", "Options")
+ENTRY_KEYS = ("Where", "What is wrong", "Risk", "Cost", "Source", "Class", "Status", "Assessment", "Reason",
+              "Asked by", "Missing facts", "Recorded before", "Changed", "Lines", "Fix round", "Earlier ids", "Options")
 SETTLED_KEYS = ("File", "Question", "Choice", "Why", "Cost if wrong", "Owner answer", "Source", "Status")
 # The heading, one empty line and the lines up to the next empty line or heading.
 ENTRY = re.compile(r"^## F(\d+)\. .*\n?(?:\r?\n)?(?:(?!## |\r?\n).+\n?)*", re.MULTILINE)
@@ -62,13 +75,134 @@ def read_log(path: str) -> tuple[str, int, set[tuple[str, str]]]:
     return text, highest, seen
 
 
+def split_entries(text: str) -> list[str]:
+    """Return the text before the first entry of the log, then the text of each entry."""
+    return re.split(r"(?m)^(?=## F\d+\. )", text)
+
+
+def entry_values(block: str) -> dict[str, str]:
+    """Return the title of an entry under the key Title, and the value of the first line `- <key>:` of each key."""
+    heading, *lines = block.splitlines() or [""]
+    values = {"Title": heading.partition(". ")[2]}
+    for line in lines:
+        key, colon, value = line.partition(": ")
+        if key.startswith("- ") and colon:
+            values.setdefault(key.removeprefix("- "), value)
+    return values
+
+
+def entry_value(entry: str, key: str) -> str | None:
+    """Return the value of the first line `- <key>:` of an entry, or None when the entry has no such line."""
+    return entry_values(entry).get(key)
+
+
+def entry_assessment(entry: str) -> dict:
+    """Return the assessment of an entry; it is empty when the entry has none or a person broke its line."""
+    try:
+        found = json.loads(entry_value(entry, "Assessment") or "{}")
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def assessed_entries(text: str) -> set[tuple[str, ...]]:
+    """Return title, place, component, class, result, level and Status of each entry with an assessment.
+
+    The Status is an empty text when it is neither CLASS_STOP nor FIXED.
+    """
+    found = set()
+    for entry in split_entries(text)[1:]:
+        assessment = entry_assessment(entry)
+        if assessment:
+            values = entry_values(entry)
+            status = values.get("Status")
+            found.add((values["Title"], values.get("Where", ""), *(str(assessment.get(key, "")) for key in JUDGEMENT),
+                       status if status in (CLASS_STOP, FIXED) else ""))
+    return found
+
+
+class _Assessed(NamedTuple):
+    """An entry of the log that has an assessment."""
+
+    block: re.Match[str]
+    values: dict[str, str]
+    assessment: dict
+
+    def has(self, wanted: dict, fields: tuple[str, ...]) -> bool:
+        return all(self.assessment.get(name) == wanted.get(name) for name in fields)
+
+
+def open_entry(text: str, key: tuple[str, str], wanted: dict, asks: bool, shared: bool,
+               taken: set[str]) -> re.Match[str] | None:
+    """Return the open entry of the log whose judgement a finding with the title and place key replaces.
+
+    The entry nearest to the assessment wanted counts, and only when it is the only one. shared tells that the report
+    has several findings of this title and place: then the component, the class and the result must match. A question
+    changes only for a finding of the same class. When the log has several findings of this title and place, that
+    finding must also ask the owner with the same judgement. taken has the numbers of the entries that other findings
+    replaced.
+    """
+    findings = _findings_at(text, key)
+    waiting = [entry for entry in findings
+               if entry.block.group(1) not in taken and _is_open_judgement(entry.values)]
+    steps = [(JUDGEMENT, waiting), (("component", "class", "result"), waiting)]
+    if not shared:
+        steps += [(("component", "class"), findings), (("component",), findings), ((), findings)]
+    for fields, entries in steps:
+        same = [entry for entry in entries if entry.has(wanted, fields)]
+        if len(same) == 1:
+            found = same[0]
+            is_same = asks and found.has(wanted, JUDGEMENT) if len(findings) > 1 else found.has(wanted, ("class",))
+            stays = found.values.get("Status") in NEEDS_ANSWER and not is_same
+            return found.block if found in waiting and not stays else None
+    return None
+
+
+def _findings_at(text: str, key: tuple[str, str]) -> list[_Assessed]:
+    """Return the assessed entries of a title and place, without each class stop whose finding has another entry."""
+    found = [_Assessed(block, entry_values(block.group()), entry_assessment(block.group()))
+             for block in ENTRY.finditer(text)]
+    found = [entry for entry in found
+             if entry.assessment and (entry.values["Title"], entry.values.get("Where")) == key]
+    own = [entry for entry in found if entry.values.get("Status") != CLASS_STOP]
+    return [entry for entry in found if entry in own
+            or not any(other.has(entry.assessment, ("component", "class")) for other in own)]
+
+
+def _is_open_judgement(values: dict[str, str]) -> bool:
+    return values.get("Status") in OPEN_STATUSES and "Owner answer" not in values and "Ruling" not in values
+
+
+def title_and_place(item: dict) -> tuple[str, str]:
+    """Return the title and the place of a finding as its entry shows them."""
+    return one_line(item["title"]), one_line(item["where"])
+
+
+def is_stop_of(entry: str, label: str, source: str) -> bool:
+    """Tell whether the entry of the log is a class stop with the class and the source."""
+    values = entry_values(entry)
+    return (values.get("Class") == label and values.get("Status") == CLASS_STOP
+            and values.get("Source", "").startswith(f"{source} ("))
+
+
+def stopped_assessments(text: str, label: str, source: str) -> list[tuple[tuple[str, str], dict]]:
+    """Return the title and place, and the assessment, of each class stop of the class and the source that has one."""
+    found = []
+    for entry in split_entries(text)[1:]:
+        assessment = entry_assessment(entry)
+        if assessment and is_stop_of(entry, label, source):
+            values = entry_values(entry)
+            found.append(((values["Title"], values.get("Where", "")), assessment))
+    return found
+
+
 def decision_counts(text: str) -> tuple[int, int]:
     """Return how many files and how many questions of the log the stage decided without the owner.
 
     A ruling with no owner answer counts as a question.
     """
     files = questions = 0
-    for entry in re.split(r"(?m)^(?=## F\d+\. )", text):
+    for entry in split_entries(text):
         lines = entry.splitlines()
         keys = {line.partition(":")[0] for line in lines}
         by_stage = f"- Status: {STAGE_DECIDED}" in lines
@@ -78,6 +212,32 @@ def decision_counts(text: str) -> tuple[int, int]:
         elif (by_stage and "- Question" in keys) or ruled_alone:
             questions += 1
     return files, questions
+
+
+def review_counts(text: str) -> tuple[int, int, int, int]:
+    """Return how many findings of the log are fixed, asked to the owner, recorded without a question, and closed.
+
+    A fixed or closed finding with an owner answer also counts as asked. A limit that the owner accepted is not closed.
+    """
+    fixed = asked = recorded = closed = 0
+    for entry in split_entries(text)[1:]:
+        if SETTLED_ENTRY.match(entry):
+            continue
+        values = entry_values(entry)
+        status, answered = values.get("Status", ""), "Owner answer" in values
+        fixed += status == FIXED
+        asked += answered or _needs_question(values)
+        recorded += status == TECH_DEBT and not answered
+        closed += status.startswith(CLOSED) and status != LIMIT_ACCEPTED
+    return fixed, asked, recorded, closed
+
+
+def _needs_question(values: dict[str, str]) -> bool:
+    status = values.get("Status", "")
+    decided = status in (STOP_ACCEPTED, STAGE_DECIDED, OWNER_DECIDED, FIXED, TECH_DEBT) or status.startswith(CLOSED)
+    is_security = status == SECURITY_QUESTION or (status == OPEN_AFTER_CAP and "Assessment" in values)
+    is_minor = values.get("Source", "").endswith("(minor)") and not is_security
+    return not decided and "Ruling" not in values and not is_minor
 
 
 def write_log(path: Path, text: str) -> None:
@@ -97,12 +257,13 @@ def with_entries(path: Path, text: str, entries: list[str]) -> str:
 
 
 def log_entry(number: int, item: dict, source: str, status: str | None = None, earlier: list[str] | None = None,
-              options: list[str] | None = None) -> str:
-    """Return the text of an entry, with each value on one line."""
+              options: list[str] | None = None, extra: dict[str, str] | None = None) -> str:
+    """Return the text of an entry, with each value on one line; the lines of extra follow the Status."""
     values = [("Where", item["where"]), ("What is wrong", item["what"]), ("Risk", item["why"]),
               ("Cost", item["fix_cost"]), ("Source", f"{source} ({item['severity']})"), ("Class", item["class"])]
     if status:
         values.append(("Status", status))
+    values += (extra or {}).items()
     if earlier:
         values.append(("Earlier ids", ", ".join(earlier)))
     if options:
@@ -157,6 +318,12 @@ def split_entry(block: str) -> tuple[str, str]:
     return written, by_hand
 
 
+def replace_entry(text: str, block: re.Match[str], entry: str) -> str:
+    """Return the text of the log with the entry in the place of the block; a line by hand stays directly below it."""
+    written, by_hand = split_entry(block.group())
+    return text if entry == written else text[:block.start()] + entry + by_hand + text[block.end():]
+
+
 def put_entry(path: Path, match: Callable[[str], bool], render: Callable[[int], str]) -> None:
     """Replace the entry that match accepts and keep its number, or append an entry with the next number.
 
@@ -165,10 +332,9 @@ def put_entry(path: Path, match: Callable[[str], bool], render: Callable[[int], 
     with log_lock(path):
         text, highest, _ = read_log(str(path))
         for block in ENTRY.finditer(text):
-            written, by_hand = split_entry(block.group())
-            if match(written):
-                entry = render(int(block.group(1)))
-                if entry != written:
-                    write_log(path, text[:block.start()] + entry + by_hand + text[block.end():])
+            if match(split_entry(block.group())[0]):
+                changed = replace_entry(text, block, render(int(block.group(1))))
+                if changed != text:
+                    write_log(path, changed)
                 return
         write_log(path, with_entries(path, text, [render(highest + 1)]))

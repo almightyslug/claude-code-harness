@@ -28,7 +28,8 @@ def tool_files() -> list[str]:
         and not p.name.endswith(".test.mjs")
         # The copy check runs inside the sandbox and writes only in the project folder and the
         # temporary folder; each project runs its own copy. affected-tests.py only reads the project.
-        and p.name not in ("copy_check.py", "affected-tests.py")
+        # threat_model.py reads git and writes only the file that the caller names in the project.
+        and p.name not in ("copy_check.py", "affected-tests.py", "threat_model.py")
     )
 
 

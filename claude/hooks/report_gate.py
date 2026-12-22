@@ -5,7 +5,8 @@ Scans the report for injection markers, validates it against the schema of its
 agent type (or the Changed/Verified/Parked shape for an agent that edited files),
 and denies a defective hand-back at most three times in a row. The fourth
 defective hand-back passes; the defects go to <gate_dir>/<agent_id>.defects, and
-a report with injection markers is replaced by a withheld notice.
+a report with injection markers is replaced by a withheld notice. Each defective
+hand-back of a reviewer goes into the record of refused reports.
 
 Kill switch: ~/.claude/harness.off or REPORT_GATE_OFF=1. Fails open on any error.
 """
@@ -16,7 +17,7 @@ import os
 import sys
 
 from _reports import (SCHEMA_AGENTS, SCHEMA_TEXT, edited_paths, gate_dir, is_scratch,
-                      markers, parse_report, shape_defects, validate)
+                      keep_refused, markers, parse_report, shape_defects, validate)
 
 MAX_DENIALS = 3
 PROSE_SHAPE = ("Final report: Changed: file:line clause. Verified: command + decisive output line. "
@@ -94,6 +95,8 @@ def run(payload):
         for f in (count_file, defects_file):
             best_effort(lambda f=f: f.unlink(missing_ok=True))
         return
+    if schema == SCHEMA_TEXT["reviewer"]:
+        keep_refused(payload["agent_id"], "gate", message)
     best_effort(lambda: state.mkdir(parents=True, exist_ok=True))
     denied = read_count(count_file)
     if denied < MAX_DENIALS:

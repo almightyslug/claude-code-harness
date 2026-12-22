@@ -231,6 +231,11 @@
         "description": {
           "type": "string",
           "description": "A free text about this object for a person."
+        },
+        "gives": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What a person who has this data can do with it, and for how long."
         }
       }
     },
@@ -273,6 +278,26 @@
         "before_start": {
           "type": "boolean",
           "description": "For a component of the kind job: true when the job runs before the services start."
+        },
+        "input_by": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The people and services whose content the component reads, also when another component delivers it, for example \"authors of web pages\". An empty list means that the component reads only files of the developer."
+        },
+        "accepted": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "What is permitted by design in this component, or a limit that the owner accepts. Each entry is a name and a text."
         }
       }
     },

@@ -6,6 +6,52 @@ from pathlib import Path
 CLAUDE = Path(__file__).resolve().parent.parent / "claude"
 STAGE_FILES = ("spec.md", "plan.md", "common.md", "execution.md", "stages.md")
 
+QUESTION_TEXTS = (
+    '"<Who> can <what they get> by <what they do>. What already limits it: <controls, or "nothing was found">. You are '
+    'asked because <reason>."',
+    'the fix contradicts this text that you approved: "<the quoted sentence>"',
+    "the defect is older than this work and outside its task", "two fix rounds did not close it",
+    '"The project description does not say <missing fact>, so this is rated at its full damage."',
+    '"Fix it now" (recommended): "The fix changes <what>. It is reviewed, and the merge waits for it."',
+    '"It is made as a change of its own, and this merge does not wait."',
+    '"Record it in the local list": "It goes into docs/superpowers/tech-debt.md on this machine. Nothing about it is '
+    'published. The branch can merge with the defect. Until a fix, <what can happen>."',
+    '"It is meant to be so": "The branch gets an accepted limit with this text: "<text>". You see it in the merge plan, '
+    'and after the merge it is not asked again."',
+    '"Reject it": "Nothing changes and nothing is recorded. A later review can ask about it again."',
+    '"You recorded this on <date>, in the cycle <name>."', '"Leave it recorded"',
+)
+MESSAGE_TEXTS = (
+    '"<Title>. <Who> could <what they got> by <what they did>. Changed: <what>. <n> lines."',
+    '"<n> lines together with <titles>."',
+    '"<n>. <Title>. <Who> can <what they get> by <what they do>. Why it does not block: <reason>. Fix: <easy, medium or '
+    'hard>."',
+    '"the most that can be lost is <result>"', '"it works only when <condition>, which the attacker cannot cause"',
+    '"<control> stands in the way"', '"recorded in the local list docs/superpowers/tech-debt.md"',
+    '"To have one of them fixed, reply with its number before you approve the merge. The fix is then made and reviewed, '
+    "and the merge waits for it. The others are in the local list docs/superpowers/tech-debt.md. To have one fixed "
+    'later, name its title."',
+    '"The project description project-profile.yaml does not say whose content <n> components read (<names>), and what a '
+    "person could do with <m> kinds of data (<names>). Until it does, findings there are rated at their full damage, so "
+    "you can get questions about defects with little effect. An agent can draft these facts when you ask for it; they "
+    'count after you merge them."',
+    '"This project has no project-profile.yaml, so each security finding is rated at its full damage. An agent can draft '
+    'it when you ask for it."',
+    '"project-profile.yaml has a mistake (<the defect in words>), so each security finding is rated at its full damage. '
+    'An agent can correct it when you ask for it."',
+    '"No finding was recorded in this cycle."',
+    '"The local list could not be written: <cause in words>. These findings are now only in <path of the findings log>, '
+    'which is deleted with the worktree. The worktree stays until the list is written."',
+    '"you are asked about it after this message; the merge does not wait"',
+)
+MERGE_PLAN_TEXTS = (
+    '"**Your merge also accepts this limit.** For <the component in plain words>: "<text>". After the merge, a finding '
+    "that this limit permits is closed: you get no question and no line about it. If you do not want this, say so before "
+    'you approve the merge, and the limit is taken out."',
+    '"**Your merge also changes this limit.** Before: "<old text>". After: "<new text>"."',
+    '"proposed in this branch, no effect"',
+)
+
 
 def text(name: str) -> str:
     return (CLAUDE / name).read_text()
@@ -116,6 +162,63 @@ class DocsTest(unittest.TestCase):
             with self.subTest(needle):
                 self.assertIn(needle, end)
         self.assertIn("reply with its number", joined(text("workflow/stages.md")))
+
+    def test_end_of_cycle_security_texts(self):
+        end = joined(text("workflow/execution.md").split("### 7. End of cycle")[1])
+        for needle in (*QUESTION_TEXTS, *MESSAGE_TEXTS, *MERGE_PLAN_TEXTS):
+            with self.subTest(needle):
+                self.assertIn(needle, end)
+        sections = [end.index(f'- "{name}"') for name in
+                    ("Decided without you", "Fixed without a question", "Decided by you", "Recorded, not fixed")]
+        self.assertEqual(sections, sorted(sections))
+
+    def test_a_fix_that_the_owner_chose(self):
+        self.assertIn('"fixed. <Who> could <what they got> by <what they did>. Changed: <what>. <n> lines."',
+                      joined(text("workflow/execution.md")))
+
+    def test_entries_with_no_question(self):
+        self.assertIn(
+            'An entry with the Status "accepted by the owner", "decided by the stage", "decided by the owner", "fixed" '
+            'or "technical debt", with a Status that starts with "closed", with a `- Ruling:` line or with the line '
+            "`- Asked by: main session` gets no question.",
+            joined(text("workflow/execution.md")))
+
+    def test_rules_exception_and_scope(self):
+        rules = joined(text("RULES.md"))
+        for needle in (
+            "report.py closes or records", "where the profile lacks the facts",
+            "loss or damage of stored data, of code or of tests that cannot be undone",
+            "loss or damage of data that can be restored", "what can be reached from the place of the finding",
+        ):
+            with self.subTest(needle):
+                self.assertIn(needle, rules)
+
+    def test_route_needs_the_head(self):
+        for name in ("execution.md", "common.md"):
+            for needle in ("--head", "--fix-base", "exits 3"):
+                with self.subTest(name, needle=needle):
+                    self.assertIn(needle, joined(text(f"workflow/{name}")))
+
+    def test_no_stop_for_an_open_security_finding(self):
+        execution = joined(text("workflow/execution.md"))
+        self.assertIn(
+            "If a later task builds on the open finding, stop and ask the user, except for a finding of the kind "
+            "`security`: its question waits for the one batch at the end of the cycle.", execution)
+        class_stop = execution.split("### Class stop")[1].split("### 2. Findings log")[0]
+        self.assertIn("A class with a security path of the level critical or high has only the option `close`",
+                      class_stop)
+
+    def test_questions_after_the_final_message(self):
+        end = joined(text("workflow/stages.md").split("## End of cycle")[1])
+        for needle in ("`- Asked by: main session`", "the merge does not wait", "report.py answer",
+                       '"Your merge also accepts this limit."'):
+            self.assertIn(needle, end)
+        self.assertLess(end.index("record-debt --unanswered"), end.rindex("remove the worktree"))
+        self.assertLess(end.index("report.py fixed"), end.index("remove its entry from docs/superpowers/tech-debt.md"))
+
+    def test_reply_with_a_number_of_a_recorded_finding(self):
+        end = joined(text("workflow/stages.md").split("## End of cycle")[1])
+        self.assertIn('A reply with the number of a finding of "Recorded, not fixed" is an approved fix', end)
 
     def test_logic_review_point_of_control(self):
         review = " ".join(text("skills/contract/logic-review.md").split())

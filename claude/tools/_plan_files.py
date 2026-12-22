@@ -1,8 +1,9 @@
-"""The files that a plan task block lists."""
+"""The files that a plan task block lists, and the line that names the spec of a plan."""
 from __future__ import annotations
 
 import re
 
+SPEC_LINE = re.compile(r"\*\*Spec:\*\*[^`]*`([^`]+)`")
 PATH_ITEM = re.compile(r"^-\s+(Create|Modify|Test|Delete):\s*(.*)$")
 
 

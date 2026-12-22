@@ -282,7 +282,18 @@ class ProfileCheckTest(unittest.TestCase):
             profile, defects = self.pc.load_profile(path)
             self.assertEqual(profile, {})
             self.assertEqual(len(defects), 1)
-            self.assertTrue(defects[0].startswith(f"{path}: cannot read: "), defects)
+            self.assertTrue(defects[0].startswith(f"{path}: cannot read: line 2: "), defects)
+
+            for text, start in [
+                ("a: 1\nb: \x01\n", "line 2: "),
+                ("a: 2026-02-30\n", "day "),
+                ("[" * 5000, "maximum recursion depth"),
+            ]:
+                with self.subTest(text[:20]):
+                    path.write_text(text)
+                    profile, defects = self.pc.load_profile(path)
+                    self.assertEqual((profile, len(defects)), ({}, 1))
+                    self.assertTrue(defects[0].startswith(f"{path}: cannot read: {start}"), defects)
 
             for text, expected in [
                 ("- a\n", f"{path}: must be a mapping"),

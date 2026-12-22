@@ -13,9 +13,9 @@ import re
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "hooks"))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -26,7 +26,9 @@ from _paths import main_repo_root, project_root, repo_key  # noqa: E402
 
 import _dead_weight  # noqa: E402
 import _transcripts  # noqa: E402
-from _findings_log import decision_counts, log_path, read_log  # noqa: E402
+from _findings_log import decision_counts, log_path, read_log, review_counts  # noqa: E402
+from _progress import progress  # noqa: E402
+from report import workspace_dir  # noqa: E402
 
 GAP_LIMIT_SECONDS = 15 * 60
 REVIEWER_TYPES = {
@@ -43,7 +45,6 @@ STAGES = ("spec", "plan", "execution", "final review")
 TASK_HEADING = re.compile(r"^### Task \d+:", re.MULTILINE)
 TASK_HEAD = re.compile(r"^task \d+ of \d+: ")
 MARK_MAX_AGE_SECONDS = 14 * 24 * 3600
-PROGRESS_DELAY_SECONDS = 3
 PAST_CYCLES_SHOWN = 5
 OUTCOME_LOG = "node-outcomes.jsonl"
 BLOCKED_OUTCOMES = ("blocked", "needs_context")
@@ -548,6 +549,15 @@ def _outcome_table(record: dict) -> list[str]:
     return ["Sub-agent outcomes:"] + _table(rows, left=2)
 
 
+def _review_lines(reviews: dict[str, int], log: Path) -> list[str]:
+    lines = [f"Reviews: {reviews['fix_rounds']} fix rounds, {reviews['fixed']} dangerous findings fixed, "
+             f"{reviews['asked']} findings asked to you, {reviews['recorded']} recorded without a question, "
+             f"{reviews['closed']} closed with proof."]
+    if reviews["closed"]:
+        lines.append(f"The closed findings and their proofs are in {log}, until the worktree of this cycle is deleted.")
+    return lines
+
+
 def _chain_cells(entry: dict) -> list[str]:
     """Return the chain cells of a past history line, or dashes when the line has no usable chain fields."""
     try:
@@ -593,7 +603,7 @@ def _golden_lines() -> list[str]:
     return golden.summary_lines(golden.read_log())
 
 
-def _summary_text(record: dict, result: dict, others: list[dict], start: float, end: float) -> str:
+def _summary_text(record: dict, result: dict, others: list[dict], start: float, end: float, log: Path) -> str:
     total = result["usage_total"]
     first = f"Cycle {_short_name(record['name'])}: {_local(start)} - {_local(end)}"
     if record["approx"]:
@@ -610,6 +620,8 @@ def _summary_text(record: dict, result: dict, others: list[dict], start: float, 
         *_chain_lines(record),
         "",
         *_outcome_table(record),
+        "",
+        *_review_lines(record["reviews"], log),
         "",
         *_golden_lines(),
         "",
@@ -632,8 +644,18 @@ def _count_tasks(plan_path: str) -> int:
         return 0
 
 
-def _print_progress() -> None:
-    print("Counting the session logs...", file=sys.stderr, flush=True)
+def _plan_log(plan: str) -> tuple[Path, str]:
+    """Return the path of the findings log, relative to the repository, and its text."""
+    top = project_root(os.getcwd())
+    log = log_path(top, plan)
+    return log.relative_to(top), read_log(str(log))[0]
+
+
+def _reviews(plan: str, log_text: str) -> dict[str, int]:
+    workspace = workspace_dir(plan)
+    fixed, asked, recorded, closed = review_counts(log_text)
+    return {"fix_rounds": len(list(Path(workspace).glob("*fix-round*.md"))) if workspace else 0,
+            "fixed": fixed, "asked": asked, "recorded": recorded, "closed": closed}
 
 
 def _close(args: argparse.Namespace, root: str) -> int:
@@ -683,20 +705,16 @@ def _close(args: argparse.Namespace, root: str) -> int:
         approx = True
         reason = reason or str(existing.get("approx_reason") or "")
 
-    timer = threading.Timer(PROGRESS_DELAY_SECONDS, _print_progress)
-    timer.daemon = True
-    timer.start()
-    try:
+    with progress("Counting the session logs..."):
         result = count(
             transcript_folders(root, _config_dir()), start, end, _final_review_start(root, name)
         )
-    finally:
-        timer.cancel()
     if not result["events"] or not result["usage_total"]:
         print(f"No session logs of this repository in the time of the cycle ({_local(start)} - {_local(end)}). "
               "Check --start and --end.")
         return 1
 
+    log, log_text = _plan_log(args.plan)
     record = {
         "repo": root, "name": name, "start": _iso(start), "end": _iso(end),
         "approx": approx, "approx_reason": reason, "hours": round(result["hours"], 4),
@@ -712,6 +730,7 @@ def _close(args: argparse.Namespace, root: str) -> int:
         "prompts": result["prompts"],
         "outcomes": _outcomes(os.path.join(state, OUTCOME_LOG), root, name),
         "skipped_lines": result["skipped_lines"],
+        "reviews": _reviews(args.plan, log_text),
     }
     try:
         others = _write_history(history, root, record)
@@ -725,16 +744,15 @@ def _close(args: argparse.Namespace, root: str) -> int:
             os.unlink(mark)
         except FileNotFoundError:
             pass
-    print(_summary_text(record, result, others, start, end))
+    print(_summary_text(record, result, others, start, end, log))
     return 0
 
 
 def _decisions_line(plan: str) -> str:
-    top = project_root(os.getcwd())
-    log = log_path(top, plan)
-    files, questions = decision_counts(read_log(str(log))[0])
+    log, text = _plan_log(plan)
+    files, questions = decision_counts(text)
     return (f"The stage made {files + questions} decisions without you: {files} files and {questions} questions. "
-            f"The full record is in {log.relative_to(top)}, until the worktree of this cycle is deleted.")
+            f"The full record is in {log}, until the worktree of this cycle is deleted.")
 
 
 def _dead_weight_command(args: argparse.Namespace) -> int:

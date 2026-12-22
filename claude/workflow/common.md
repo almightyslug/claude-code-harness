@@ -85,6 +85,13 @@ the re-review after fix round 1 or 2. Their fix-round files are
 lacks a finding id of the file as it stands, and at `--round 2` it logs the
 open findings as `open after cap`.
 
+The final review gives `route` the option
+`--head <the commit that the review package ends with>`, and for a re-review also
+`--fix-base <the HEAD before the fix round>`. A plan review has no commit and
+needs neither. When `route` exits 3, `HEAD` is another commit than `--head` and
+nothing was written: make a new package and dispatch the reviewer again in the
+same round.
+
 ### 5. Decisions
 
 `check`, and `route` without `--task`, print the decisions of a report under a

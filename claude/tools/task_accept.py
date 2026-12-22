@@ -19,10 +19,12 @@ import task_driver  # noqa: E402
 from _paths import focus_allows, project_root, request_rel  # noqa: E402
 from _settled import added_paths, read_focus, repeated_item  # noqa: E402
 from _state import load_json  # noqa: E402
+from report import STALE_EXIT  # noqa: E402
 from spec_steps import Refusal, run_tool  # noqa: E402
 
 RETURNED_LIMIT = 2
 RETURNED = "returned"
+STALE = "stale"
 OUTCOME_LOG = "node-outcomes.jsonl"
 DEFECT = "defect: "
 COMPLETED = ("done", "done_with_concerns")
@@ -213,6 +215,8 @@ def find_repeated(report: dict, task: dict, root: str) -> tuple[str, dict | None
 def run_report(command: list[str], cwd: Path) -> subprocess.CompletedProcess:
     """Run report.py; raise Refusal with its stderr line when it fails without printing a defect first."""
     proc = run_tool([sys.executable, str(TOOLS / "report.py"), *command], cwd)
+    if command[0] == "route" and proc.returncode == STALE_EXIT:
+        return proc
     if proc.returncode not in (0, 1) or (proc.returncode == 1 and not proc.stdout.startswith(DEFECT)):
         raise Refusal(task_driver.last_line(proc.stderr) or f"report.py failed: exit {proc.returncode}")
     return proc
@@ -256,14 +260,22 @@ def accept_implementer(ctx: task_driver.Context, state: dict, task: dict, number
                                        model)
 
 
-def accept_reviewer(ctx: task_driver.Context, task: dict, number: int, agent: str, agent_id: str, saved: Path,
-                    verdict: str) -> tuple[str | None, int]:
-    """Route a reviewer report and set the phase; return the returned-report defect and the number of questions."""
+def accept_reviewer(ctx: task_driver.Context, task: dict, number: int, agent: str, agent_id: str, model: str | None,
+                    saved: Path, verdict: str) -> tuple[str, str | None, int]:
+    """Route a reviewer report and set the phase; return its outcome, its defect and the number of questions.
+
+    A package that ends before HEAD makes the report stale: the same reviewer starts again on its model.
+    """
     rnd, phase = task["round"], task["phase"]
+    head = task.get("package_head")
+    fix_base = ["--fix-base", task["fix_base"]] if phase == "re-review" else []
     proc = run_report(["route", str(saved), "--agent", agent_id, "--agent-type", agent, "--plan", str(ctx.plan),
-                       "--task", str(number), "--round", str(rnd)], ctx.cwd)
+                       "--task", str(number), "--round", str(rnd), "--head", head, *fix_base], ctx.cwd) if head else None
+    if proc is None or proc.returncode == STALE_EXIT:
+        task["fallback_to"] = {"agent": agent, "model": model}
+        return STALE, None, 0
     if proc.returncode == 1:
-        return "; ".join(defect_lines(proc.stdout)), 0
+        return RETURNED, "; ".join(defect_lines(proc.stdout)), 0
     if verdict != "blocked":
         for record in task.get("settled", []):
             record["reviewed"] = True
@@ -276,7 +288,8 @@ def accept_reviewer(ctx: task_driver.Context, task: dict, number: int, agent: st
         task["phase"] = "checks"
     else:
         task.update(phase="fix", round=rnd + 1, fix_base=None)
-    return None, next(int(line[len(OWNER_QUESTIONS):]) for line in out if line.startswith(OWNER_QUESTIONS))
+    questions = next(int(line[len(OWNER_QUESTIONS):]) for line in out if line.startswith(OWNER_QUESTIONS))
+    return verdict, None, questions
 
 
 def return_report(ctx: task_driver.Context, state: dict, task: dict, agent: str, agent_id: str,
@@ -328,6 +341,7 @@ def route_report(ctx: task_driver.Context, state: dict, task: dict, agent: str, 
     task.pop("offered_file", None)
     report, defects = form_check(message, agent)
     if defects:
+        _reports.keep_refused(agent_id, "accept", message)
         return return_report(ctx, state, task, agent, agent_id, model, "; ".join(defects)), RETURNED
     questions = 0
     if agent == "implementer":
@@ -344,10 +358,10 @@ def route_report(ctx: task_driver.Context, state: dict, task: dict, agent: str, 
         outcome = report["status"]
         accept_implementer(ctx, state, task, number, agent_id, model, saved, outcome)
     else:
-        outcome = report["verdict"]
-        defect, questions = accept_reviewer(ctx, task, number, agent, agent_id, saved, outcome)
+        outcome, defect, questions = accept_reviewer(ctx, task, number, agent, agent_id, model, saved,
+                                                     report["verdict"])
         if defect is not None:
-            return return_report(ctx, state, task, agent, agent_id, model, defect), RETURNED
+            return return_report(ctx, state, task, agent, agent_id, model, defect), outcome
     task.update(returned=0)
     found = task_driver.next_action(ctx, state)
     if questions:
