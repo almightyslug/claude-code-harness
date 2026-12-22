@@ -63,5 +63,5 @@ This register lists the numbers that a change added or changed since 2026-12-13.
 - Changed by: nobody
 - Value: 2 tries - with the first one a finding has at most 3 proposals in a fix round; the owner chose it on 2026-12-22 (source: judgement)
 - Shares: none
-- Where: claude/tools/_proposals.py:23
+- Where: claude/tools/_proposals.py:25
 - Review: 2026-12-22-fix-proposals - owner decision - the owner chose two tries in place of the proposed one

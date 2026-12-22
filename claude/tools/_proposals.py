@@ -1,4 +1,4 @@
-"""The files of a described fix: the start of its round, the proposals and the package of the reviewer."""
+"""The files of a described fix: the start of its round, the proposals, the package of the reviewer and the answers."""
 from __future__ import annotations
 
 import hashlib
@@ -16,13 +16,16 @@ TOOLS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS_DIR))
 sys.path.insert(0, str(TOOLS_DIR.parent / "hooks"))
 from _assessment import LAST_ROUND  # noqa: E402
-from _findings_log import entry_assessment, entry_value, entry_values, one_line, shown_path, write_log  # noqa: E402
-from _reports import SEVERITIES  # noqa: E402
+from _findings_log import (  # noqa: E402
+    entry_assessment, entry_value, entry_values, one_line, shown_path, title_and_place, write_log,
+)
+from _reports import PROPOSAL_KEYS, SEVERITIES  # noqa: E402
 from _state import replace_json  # noqa: E402
 
 TRIES_AFTER_REFUSAL = 2
 MAX_PROPOSALS = 1 + TRIES_AFTER_REFUSAL
 FAILED_CHECK = "failed check"
+ACCEPTED_KEY = "Accepted proposal"
 FINAL_PREFIX = "final"
 NOT_KEPT = "not kept"  # the recorded state of a path that is there and is no file or link, such as a submodule
 SUBMODULE_MODE = "160000"
@@ -51,19 +54,46 @@ class Round(NamedTuple):
     number: int
 
 
+class Refused(NamedTuple):
+    """A finding, or a class that a ruling closes, whose last proposal the reviewer refused.
+
+    reason is the one of the last redo; counts_for has the title and place of each other stopped finding of the class.
+    """
+
+    block: Block
+    finding: dict
+    reason: str
+    counts_for: list[tuple[str, str]]
+
+
+class Outcome(NamedTuple):
+    """How many blocks of a round are open, accepted and refused; unsettled has the refused ones still in the file."""
+
+    open: int
+    accepted: int
+    refused: int
+    unsettled: list[Refused]
+
+
 def round_of(workspace: Path, task: str | None, number: int) -> Round:
     return Round(workspace, f"task-{task}" if task else FINAL_PREFIX, number)
 
 
 def blocks(fix_text: str) -> list[Block]:
     """Return the blocks of a fix-round file."""
-    found = []
-    for part in re.split(r"(?m)^(?=##? )", fix_text):
-        heading = BLOCK_HEADING.match(part)
-        if heading:
-            label, title = heading.groups()
-            found.append(Block(label, title == f"Class {label}", part))
-    return found
+    return [block for part in _parts(fix_text) if (block := _block_of(part))]
+
+
+def _parts(fix_text: str) -> list[str]:
+    return re.split(r"(?m)^(?=##? )", fix_text)
+
+
+def _block_of(part: str) -> Block | None:
+    heading = BLOCK_HEADING.match(part)
+    if heading is None:
+        return None
+    label, title = heading.groups()
+    return Block(label, title == f"Class {label}", part)
 
 
 def fix_file(rnd: Round) -> Path:
@@ -81,8 +111,7 @@ def start_round(workspace: Path, task: str | None, number: int, root: Path) -> R
     A final round takes the first number from number on that is free or that started after the newest final review.
     """
     rnd = round_of(workspace, task, number)
-    review = max((found for prefix, found, _ in _findings_files(workspace) if prefix == rnd.prefix), default=None)
-    while not task and start_file(rnd).exists() and _load(start_file(rnd))["review"] != review:
+    while not task and start_file(rnd).exists() and not is_current(rnd):
         rnd = rnd._replace(number=rnd.number + 1)
     if start_file(rnd).exists():
         return rnd
@@ -96,9 +125,18 @@ def start_round(workspace: Path, task: str | None, number: int, root: Path) -> R
             kept.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(root / path, kept, follow_symlinks=False)
     replace_json(start_file(rnd), {
-        "review": review, "head": _git(root, "rev-parse", "HEAD").strip(),
+        "review": _newest_review(rnd), "head": _git(root, "rev-parse", "HEAD").strip(),
         "tree": _git(root, "rev-parse", "HEAD^{tree}").strip(), "files": files, "untracked": _untracked(rnd, root)})
     return rnd
+
+
+def is_current(rnd: Round) -> bool:
+    """Tell whether no review came after the start of the round."""
+    return _load(start_file(rnd))["review"] == _newest_review(rnd)
+
+
+def _newest_review(rnd: Round) -> int | None:
+    return max((number for prefix, number, _ in _findings_files(rnd.workspace) if prefix == rnd.prefix), default=None)
 
 
 def next_try(rnd: Round) -> int:
@@ -108,10 +146,25 @@ def next_try(rnd: Round) -> int:
 
 def open_blocks(rnd: Round) -> list[Block]:
     """Return the blocks that need a proposal: neither a failed check, nor accepted, nor refused too often."""
-    given = [(item["finding"], item["answer"]) for report in _answers(rnd) for item in report["answers"]]
+    closed = {*_accepted_tries(rnd), *_refusals(rnd)}
     return [block for block in blocks(fix_file(rnd).read_text(encoding="utf-8"))
-            if entry_value(block.text, "Class") != FAILED_CHECK
-            and (block.label, "accept") not in given and given.count((block.label, "redo")) < MAX_PROPOSALS]
+            if entry_value(block.text, "Class") != FAILED_CHECK and block.label not in closed]
+
+
+def _accepted_tries(rnd: Round) -> dict[str, int]:
+    """Return the try of each accepted proposal, by the label of its block."""
+    return {item["finding"]: number for number, report in enumerate(_answers(rnd), 1) for item in report["answers"]
+            if item["answer"] == "accept"}
+
+
+def _refusals(rnd: Round) -> dict[str, str]:
+    """Return the reason of the last redo for the label of each block that was refused too often."""
+    reasons: dict[str, list[str]] = {}
+    for report in _answers(rnd):
+        for item in report["answers"]:
+            if item["answer"] == "redo":
+                reasons.setdefault(item["finding"], []).append(item["reason"])
+    return {label: given[-1] for label, given in reasons.items() if len(given) >= MAX_PROPOSALS}
 
 
 def proposal_defects(rnd: Round, proposals: list[dict]) -> list[str]:
@@ -217,6 +270,98 @@ def write_package(rnd: Round, report: dict, new_files: list[str], brief: str) ->
     return path
 
 
+def has_answers(rnd: Round) -> bool:
+    """Tell whether the reviewer answered the newest package of the round."""
+    return next_try(rnd) > 1 and not _proposal_file(rnd, next_try(rnd)).exists()
+
+
+def answer_defects(rnd: Round, report: dict) -> list[str]:
+    """Return a line for each answer that does not fit the newest package; saved answers must be equal."""
+    path = _proposal_file(rnd, next_try(rnd) - has_answers(rnd))
+    if not path.exists():
+        raise FileNotFoundError(f"round {rnd.number} has no package; run report.py proposal check first")
+    package = _load(path)
+    if report["package"] != package["key"]:
+        return [f"package must be {package['key']}, the key of the newest package"]
+    if has_answers(rnd):
+        same = report["answers"] == _answers(rnd)[-1]["answers"]
+        return [] if same else ["answers differ from the saved answers for this package"]
+    if report["verdict"] == "blocked":
+        return []
+    labels = [item["finding"] for item in package["proposals"]]
+    given = [item["finding"] for item in report["answers"]]
+    return ([f"answers[{index}] names no proposal of the package" for index, label in enumerate(given)
+             if label not in labels]
+            + [f"answers lacks the finding {label}" for label in labels if label not in given])
+
+
+def save_answers(rnd: Round, report: dict) -> None:
+    """Keep the answers to the newest package; answers that are saved already stay as they are."""
+    if not has_answers(rnd):
+        replace_json(answers_file(rnd, next_try(rnd)), report)
+
+
+def round_outcome(rnd: Round) -> Outcome:
+    """Return the outcome of the answers up to now."""
+    refusals = _refusals(rnd)
+    unsettled = []
+    for block in blocks(fix_file(rnd).read_text(encoding="utf-8")):
+        if block.label in refusals:
+            chosen = finding_of(rnd, block)
+            others = [title_and_place(item) for item in _findings_of(rnd, block) if item["id"] != chosen["id"]]
+            unsettled.append(Refused(block, chosen, refusals[block.label], others))
+    return Outcome(len(open_blocks(rnd)), len(_accepted_tries(rnd)), len(refusals), unsettled)
+
+
+def settle_round(rnd: Round) -> None:
+    """Write each accepted proposal into its block of the fix-round file, and take each refused block out.
+
+    The caller first writes the refused findings into the findings log: their text is lost with the block.
+    """
+    path = fix_file(rnd)
+    text = path.read_text(encoding="utf-8")
+    accepted, refusals = _accepted_tries(rnd), _refusals(rnd)
+    parts = []
+    for part in _parts(text):
+        block = _block_of(part)
+        if block and block.label in refusals:
+            continue
+        if block and block.label in accepted and entry_value(part, ACCEPTED_KEY) is None:
+            part = with_lines(part, _accepted_lines(rnd, block.label, accepted[block.label]))
+        parts.append(part)
+    if "".join(parts) != text:
+        write_log(path, "".join(parts))
+
+
+def with_lines(entry: str, lines: str) -> str:
+    """Return the block or the log entry with the lines directly below its text."""
+    body = entry.rstrip("\n")
+    return f"{body}\n{lines}{entry[len(body):]}"
+
+
+def _accepted_lines(rnd: Round, label: str, number: int) -> str:
+    [proposal] = [item for item in _load(_proposal_file(rnd, number))["proposals"] if item["finding"] == label]
+    lines = [f"- {ACCEPTED_KEY}: try {number}"]
+    for key in PROPOSAL_KEYS:
+        if key != "finding":
+            value = proposal[key]
+            text = value if isinstance(value, str) else "; ".join(value) or "none"
+            lines.append(f"- Proposed {key}: {one_line(text)}")
+    return "".join(f"{line}\n" for line in lines)
+
+
+def reviewed_findings(rnd: Round) -> list[dict]:
+    """Return each finding of the review that opened the round."""
+    review = _load(start_file(rnd))["review"]
+    return [item for prefix, number, path in _findings_files(rnd.workspace) if (prefix, number) == (rnd.prefix, review)
+            for item in _load(path)["findings"]]
+
+
+def refused_line(name: str, count: int) -> str:
+    """Return the ledger line of a round with refused findings; name is "Task <N>" or "Final review"."""
+    return f"{name}: {count} defects without an accepted fix"
+
+
 def step_line(name: str, rnd: int, step: str, number: int) -> str:
     """Return the ledger line of a step; name is "Task <N>" or "Final review", number is the try."""
     limit = f"/{LAST_ROUND}" if rnd <= LAST_ROUND else ""
@@ -291,7 +436,11 @@ def _findings_files(workspace: Path) -> list[tuple[str, int, Path]]:
 def _answers(rnd: Round) -> list[dict]:
     """Return the report of each answers file of the round, by its try."""
     count = len(list(rnd.workspace.glob(f"{rnd.prefix}-answers-{rnd.number}-*.json")))
-    return [_load(rnd.workspace / f"{rnd.prefix}-answers-{rnd.number}-{number}.json") for number in range(1, count + 1)]
+    return [_load(answers_file(rnd, number)) for number in range(1, count + 1)]
+
+
+def answers_file(rnd: Round, number: int) -> Path:
+    return rnd.workspace / f"{rnd.prefix}-answers-{rnd.number}-{number}.json"
 
 
 def _proposal_file(rnd: Round, number: int) -> Path:

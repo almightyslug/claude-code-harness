@@ -6,10 +6,11 @@ Usage:
   report.py route <report.json> --agent <id> --agent-type <type> --plan <plan> --head <commit> [--fix-base <commit>] [--task <N>] [--round <R>]
   report.py rule <fix-round file> --class <label> --option close|accept|drop --ruling <text> --cost <text> --plan <plan> [--task <N>] [--owner-answer <label>]
   report.py fixed --plan <plan> --entry F<n> --base <commit> --changed <text>
-  report.py answer --plan <plan> --entry F<n> --option fix|record|accept|reject --owner-answer <text> [--name <name> --text <text>]
+  report.py answer --plan <plan> --entry F<n> --option fix|record|accept|reject|leave --owner-answer <text> [--name <name> --text <text>]
   report.py record-debt --plan <plan> [--unanswered]
   report.py proposal start --plan <plan> --round <r> [--task <N>]
   report.py proposal check <report> --plan <plan> --round <r> [--task <N>]
+  report.py proposal answer <report>|--saved --plan <plan> --round <r> [--task <N>]
 
 check prints one "defect:" or "warning:" line per finding, then the decisions the report asks for.
 route writes reviewer findings to the findings log and to a fix-round file.
@@ -33,7 +34,8 @@ A class stop with a security path of the level critical or high takes only --opt
 fixed gives an entry of the findings log the Status fixed, after the owner approved its fix. --base is the commit
 before the fix.
 answer writes the answer of the owner to a security question or to an entry that is open after the cap. record makes
-it technical debt. accept closes it and adds the accepted limit --name with the text --text to the profile.
+it technical debt. leave keeps its Status and orders no fix. accept closes it and adds the accepted limit --name with
+the text --text to the profile.
 record-debt writes the technical debt of the findings log into docs/superpowers/tech-debt.md of the main checkout,
 which git ignores. --unanswered also writes each security finding that waits for an answer of the owner.
 check --fix-round demands one fixes item per block of the fix-round file.
@@ -44,6 +46,9 @@ proposal start records the state of the repository before the agent describes it
 and the number of open blocks. The later commands of the round take the printed round.
 proposal check compares the proposals with the open blocks and the repository with the record, and writes the package
 of the reviewer. For a report that asks for something it prints "package: none" and the decisions.
+proposal answer saves the answers of the reviewer to the newest package. After the last answer of the round it writes
+the findings that were refused three times into the findings log, and then the accepted proposals into the fix-round
+file. --saved, and proposal start in a round with no open block, do this last step again from the saved answers.
 Exit 0: no defect. Exit 1: at least one defect, or a change that was refused. Exit 2: usage error, or for route and
 proposal a file or a package that cannot be read or written. Exit 3, for route: HEAD is not the commit of --head, and nothing is
 written.
@@ -52,6 +57,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import json
 import os
 import re
 import signal
@@ -77,14 +83,15 @@ from _debt_list import NotIgnored, debt_path, find_recorded, keep_out_of_git, re
 from _findings_log import (  # noqa: E402
     CLASS_STOP, CLOSED, FIXED, LIMIT_ACCEPTED, NEEDS_ANSWER, OPEN_AFTER_CAP, OWNER_QUESTION, SECURITY_QUESTION,
     TECH_DEBT, assessed_entries, entry_assessment, entry_value, entry_values, is_stop_of, log_entry, log_lock, log_path,
-    one_line, open_entry, read_log, refused_entries, refused_places, replace_entry, split_entries,
+    one_line, open_entry, put_entry, read_log, refused_entries, refused_places, replace_entry, split_entries,
     stopped_assessments, title_and_place, with_entries, write_log,
 )
 from _paths import entry_matches, marker_root  # noqa: E402
 from _plan_files import SPEC_LINE  # noqa: E402
 from _proposals import (  # noqa: E402
-    Round, next_try, open_blocks, proposal_defects, repository_changes, round_of, start_file, start_round, step_line,
-    write_package,
+    MAX_PROPOSALS, Outcome, Refused as RefusedFix, Round, answer_defects, answers_file, has_answers, is_current,
+    next_try, proposal_defects, refused_line, repository_changes, reviewed_findings, round_of, round_outcome,
+    save_answers, settle_round, start_file, start_round, step_line, with_lines, write_package,
 )
 from _state import append_lines, load_json, replace_json  # noqa: E402
 from profile_check import HARNESS_SCHEMA, SCHEMA_NAME, check_profile, load_schema, parse_profile  # noqa: E402
@@ -110,6 +117,9 @@ REFUSED_REASON = "the agents described a fix three times and the reviewer refuse
 NO_CODE = "No code was written for it."
 EARLIER_FIX = "An earlier fix is in the branch and does not close the defect."
 CLOSE_CLASS = "Close the class"
+DEFER = "Defer to TODO.md"
+ACCEPT_GAP = "Accept the gap"
+SAME_REFUSAL = ("Title", "Where", "What is wrong", "Class", "Status", "Assessment")
 NO_WORKSPACE = "no workspace for the plan (sdd-workspace failed)"
 CONCERNS = "hand back done with the proposals, or needs_decision"
 NO_PROPOSALS = "proposals is missing: describe the fix of each open block of the fix-round file"
@@ -533,7 +543,7 @@ class LogRow(NamedTuple):
     def entry(self, number: int, source: str) -> str:
         answers = self.options
         if self.earlier and self.status == OPEN_AFTER_CAP:
-            answers = [CLOSE_CLASS if answer == FIX else answer for answer in answers or [FIX, "Accept the gap"]]
+            answers = [CLOSE_CLASS if answer == FIX else answer for answer in answers or [FIX, ACCEPT_GAP]]
         return log_entry(number, self.item, source, self.status, self.earlier, answers, self.extra)
 
 
@@ -566,22 +576,26 @@ def write_rows(log: Path, source: str, rows: list[LogRow], shared: set[tuple[str
 
     A row with an assessment replaces the judgement of its open entry, and one entry takes at most one row; a class
     stop leaves that entry to the next review. Then each other row is added when the log lacks it: a row is known by
-    its title and place, and a row with an assessment also by its judgement. shared has each title and place that
-    several findings of the report have.
+    its title and place, and a row with an assessment also by its judgement; for a refused row an entry with an answer
+    of the owner does not count. shared has each title and place that several findings of the report have.
     """
     with log_lock(log):
         before, highest, seen = read_log(str(log))
         text, others = replace_judgements(before, source, rows, shared)
         judged = assessed_entries(text)
+        unanswered = assessed_entries("".join(
+            entry for entry in split_entries(text)[1:] if "Owner answer" not in entry_values(entry)))
         entries: list[str] = []
         for row in others:
             entry = row.entry(highest + len(entries) + 1, source)
             judgement = assessed_entries(entry)
             key = title_and_place(row.item)
-            if row.only_replaces or (judgement <= judged if judgement else key in seen):
+            known = unanswered if row.refused else judged
+            if row.only_replaces or (judgement <= known if judgement else key in seen):
                 continue
             seen.add(key)
             judged |= judgement
+            unanswered |= judgement
             entries.append(entry)
         changed = with_entries(log, text, entries) if entries else text
         if changed != before:
@@ -795,10 +809,10 @@ def is_permitted(refused: dict) -> bool:
 
 
 def run_on_files(run: Callable[[argparse.Namespace], int], args: argparse.Namespace) -> int:
-    """Run a command; for a file that cannot be read or written print the cause and return 2."""
+    """Run a command; for a file that cannot be read or written, or a missing package, print the cause and return 2."""
     try:
         return run(args)
-    except (OSError, UnicodeError) as error:
+    except (OSError, UnicodeError, RuntimeError) as error:
         print(f"report.py: {one_line(str(error))}; {RUN_AGAIN}", file=sys.stderr)
         return 2
 
@@ -919,8 +933,7 @@ def add_ruling_to_log(text: str, label: str, source: str, ruling_lines: str) -> 
     found = False
     for i, chunk in enumerate(chunks):
         if is_stop_of(chunk, label, source):
-            body = chunk.rstrip("\n")
-            chunks[i] = body + "\n" + ruling_lines + chunk[len(body):]
+            chunks[i] = with_lines(chunk, ruling_lines)
             found = True
     return "".join(chunks) if found else None
 
@@ -1125,19 +1138,95 @@ def proposal_folders(plan: str) -> tuple[Path, Path]:
 
 
 def final_step(args: argparse.Namespace, rnd: Round, step: str) -> None:
-    """Write the step of a final round into the ledger; the driver writes the ledger of a task."""
+    final_line(args, rnd, step_line(FINAL_REVIEW.capitalize(), rnd.number, step, next_try(rnd)))
+
+
+def final_line(args: argparse.Namespace, rnd: Round, line: str) -> None:
+    """Write the line of a final round into the ledger; the driver writes the ledger of a task."""
     if not args.task:
-        append_lines(rnd.workspace / "progress.md",
-                     [step_line(FINAL_REVIEW.capitalize(), rnd.number, step, next_try(rnd))])
+        append_lines(rnd.workspace / "progress.md", [line])
+
+
+def is_refused_stop(entry: str, refused: RefusedFix, source: str) -> bool:
+    """Tell whether the entry is a class stop of a finding that the refused class counts."""
+    values = entry_values(entry)
+    places = [title_and_place(refused.finding), *refused.counts_for]
+    return (refused.block.is_class and is_stop_of(entry, refused.block.label, source)
+            and (values["Title"], values.get("Where", "")) in places)
+
+
+def refusal_row(refused: RefusedFix, facts: Facts | None, stops: list[str]) -> LogRow:
+    """Return the log row of a finding after its last redo; stops has the class-stop entries of its class."""
+    item = refused.finding
+    if "assessment" in item:
+        row = refused_row(item, finding_level(item, facts.model), refused.reason, facts)
+    else:
+        row = LogRow(item, OPEN_AFTER_CAP, options=[CLOSE_CLASS, DEFER, ACCEPT_GAP], extra={}, refused=True)
+    lines = {"Refused proposals": str(MAX_PROPOSALS), "Refused because": refused.reason}
+    if refused.counts_for:
+        lines["Counts for"] = json.dumps(refused.counts_for, ensure_ascii=False)
+    earlier = entry_value(stops[-1], "Earlier ids") if stops else None
+    return row._replace(earlier=[earlier] if earlier else None, extra={**row.extra, **lines})
+
+
+def put_refusal(log: Path, source: str, row: LogRow) -> None:
+    """Write the row of a refused finding with no assessment; an entry with an owner answer stays."""
+    wanted = entry_values(row.entry(0, source))
+    # put_entry shows is_same an entry without its owner answer, which it takes for a line by hand.
+    answered = {entry.splitlines()[0] for entry in split_entries(read_log(str(log))[0])[1:]
+                if "Owner answer" in entry_values(entry)}
+
+    def is_same(entry: str) -> bool:
+        values = entry_values(entry)
+        return ("Refused proposals" in values and entry.splitlines()[0] not in answered
+                and all(values.get(key) == wanted.get(key) for key in SAME_REFUSAL))
+
+    put_entry(log, is_same, lambda number: row.entry(number, source))
+
+
+def log_refusals(args: argparse.Namespace, rnd: Round, root: Path, refusals: list[RefusedFix]) -> None:
+    """Write an entry for each refused finding, and mark the class stops of a refused class."""
+    log = log_path(root, args.plan)
+    source = f"Task {args.task}" if args.task else FINAL_REVIEW
+    facts = load_facts(str(root)) if any("assessment" in refused.finding for refused in refusals) else None
+    entries = split_entries(read_log(str(log))[0])
+    rows = [refusal_row(refused, facts, [entry for entry in entries if is_refused_stop(entry, refused, source)])
+            for refused in refusals]
+    write_rows(log, source, [row for row in rows if "assessment" in row.item], shared_places(reviewed_findings(rnd)))
+    for row in rows:
+        if "assessment" not in row.item:
+            put_refusal(log, source, row)
+    with log_lock(log):
+        text = read_log(str(log))[0]
+        marked = "".join(
+            with_lines(entry, f"- Refused proposals: {MAX_PROPOSALS}\n")
+            if entry_value(entry, "Refused proposals") is None
+            and any(is_refused_stop(entry, refused, source) for refused in refusals) else entry
+            for entry in split_entries(text))
+        if marked != text:
+            write_log(log, marked)
+
+
+def last_step(args: argparse.Namespace, rnd: Round, root: Path) -> Outcome:
+    """Write the result of a round with no open block, first into the log; it can run again after a stop."""
+    outcome = round_outcome(rnd)
+    if outcome.open:
+        final_step(args, rnd, "the agent describes the fix")
+        return outcome
+    log_refusals(args, rnd, root, outcome.unsettled)
+    settle_round(rnd)
+    if outcome.refused:
+        final_line(args, rnd, refused_line(FINAL_REVIEW.capitalize(), outcome.refused))
+    return outcome
 
 
 def proposal_start(args: argparse.Namespace) -> int:
     workspace, root = proposal_folders(args.plan)
     rnd = start_round(workspace, args.task, args.round, root)
-    count = len(open_blocks(rnd))
-    if count:
-        final_step(args, rnd, "the agent describes the fix")
-    print(f"round: {rnd.number}\ntry: {next_try(rnd)}\nopen: {count}")
+    outcome = last_step(args, rnd, root)
+    print(f"round: {rnd.number}\ntry: {next_try(rnd)}\nopen: {outcome.open}")
+    if not outcome.open:
+        print(f"accepted: {outcome.accepted}\nrefused: {outcome.refused}")
     return 0
 
 
@@ -1184,6 +1273,36 @@ def proposal_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def proposal_answer(args: argparse.Namespace) -> int:
+    """Save the answers of a report, finish the round after its last answer, and return the exit code."""
+    workspace, root = proposal_folders(args.plan)
+    rnd = round_of(workspace, args.task, args.round)
+    if not is_current(rnd):
+        print(f"report.py: a newer review ended round {args.round}; run report.py proposal start first",
+              file=sys.stderr)
+        return 2
+    if args.saved:
+        if not has_answers(rnd):
+            print(f"report.py: round {args.round} has no saved answers for its newest package; give the report",
+                  file=sys.stderr)
+            return 2
+    else:
+        _, report, defects = read_report(args.report)
+        if report is not None:
+            defects += _reports.validate(report, "proposal-reviewer") or answer_defects(rnd, report)
+        if defects:
+            print("\n".join(f"defect: {defect}" for defect in defects))
+            return 1
+        if report["verdict"] == "blocked":
+            print(f"blocked: {one_line(report['notes'])}")
+            return 0
+        save_answers(rnd, report)
+    outcome = last_step(args, rnd, root)
+    print(f"open: {outcome.open}\naccepted: {outcome.accepted}\nrefused: {outcome.refused}\n"
+          f"reasons: {answers_file(rnd, next_try(rnd) - 1)}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="report.py")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1227,7 +1346,7 @@ def build_parser() -> argparse.ArgumentParser:
     answer = commands.add_parser("answer")
     answer.add_argument("--plan", required=True)
     answer.add_argument("--entry", required=True)
-    answer.add_argument("--option", required=True, choices=("fix", "record", "accept", "reject"))
+    answer.add_argument("--option", required=True, choices=("fix", "record", "accept", "reject", "leave"))
     answer.add_argument("--owner-answer", required=True)
     answer.add_argument("--name")
     answer.add_argument("--text")
@@ -1242,7 +1361,12 @@ def build_parser() -> argparse.ArgumentParser:
     checked = steps.add_parser("check")
     checked.add_argument("report")
     checked.set_defaults(step=proposal_check)
-    for step in (start, checked):
+    answered = steps.add_parser("answer")
+    source = answered.add_mutually_exclusive_group(required=True)
+    source.add_argument("report", nargs="?")
+    source.add_argument("--saved", action="store_true")
+    answered.set_defaults(step=proposal_answer)
+    for step in (start, checked, answered):
         step.add_argument("--plan", required=True)
         step.add_argument("--round", type=int, required=True)
         step.add_argument("--task")
