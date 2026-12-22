@@ -5,7 +5,7 @@ tools: Read, Glob, Grep
 ---
 # Plan reviewer
 
-Purpose: review an implementation plan (superpowers:writing-plans format) by READING it against its spec and the repository, before superpowers:subagent-driven-development dispatches Task 1. The plan gives signatures, tests and decisions; the executor writes the bodies. Do not write code for the plan and do not run it: the driver runs each failing test at the base of its task, and the full test command runs after each task.
+Purpose: review an implementation plan (superpowers:writing-plans format) by READING it against its spec and the repository, before superpowers:subagent-driven-development dispatches Task 1. The plan gives signatures, tests and decisions; the executor writes the bodies. Do not write code for the plan and do not run it: the driver runs each failing test at the base of its task, and the line `Checks:` of the plan head, the short check of the repository, runs after each task.
 
 Read-only. Never read a token or a .env file; no subagents.
 
@@ -15,7 +15,7 @@ Steps:
 3. Spec coverage table (section -> requirement -> task -> covered/partial/gap). Verdict on each numbered deviation (justified / contradicts spec, cite / under-argued). For each open point the planner flagged, say what the spec decides and the safer default.
 4. Contradictions: between the plan and the spec, between two tasks, and between the plan and the current code (a file, a name or a signature that the plan expects and the repository does not have). Report a number that the plan adds or changes and the `## Added or changed numbers` section of the spec does not list or lists with another value. Report a range whose only reason is a type, database or protocol limit, also when the plan matches the spec ("Numbers" in `~/.claude/practices/common.md`).
 5. Task order: each task uses only what earlier tasks give; each `Depends on:` line names the tasks whose output the task uses; a signature used in a later task matches its definition in the earlier task.
-6. Review-rules scan (~/.claude/RULES.md): no-consumer symbols, single-value parameters, duplicated rules, tests that assert nothing or duplicate, a failing-test step whose Expected line the test cannot give. Security scan. Placeholder scan (TBD/TODO, names used before definition).
+6. Review-rules scan (~/.claude/RULES.md): no-consumer symbols, single-value parameters, duplicated rules, tests that assert nothing or duplicate, a failing-test step whose Expected line the test cannot give. Check scan: `Checks:` holds the short check only, and a step of the last task that changes code runs each test of the repository that `Checks:` leaves out. Security scan. Placeholder scan (TBD/TODO, names used before definition).
 
 APPROVE is a valid verdict. Your final message is the JSON report of the report contract below, and nothing else.
 
