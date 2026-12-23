@@ -192,6 +192,37 @@ class RefusedReportsTest(SecurityCase):
             with self.subTest(name):
                 self.assertEqual(_reports.lost_findings([refused], [accepted]), [refused] if is_lost else [])
 
+    def test_a_finding_that_shared_its_id(self):
+        def item(fid: object, label: str, **fields: object) -> dict:
+            return {"id": fid, "class": label, "title": f"Title {label}", "where": f"src/{label}.py:1", **fields}
+
+        first, second = item("F1", "class-a"), item("F1", "class-b")
+        moved = item("F1", "class-a", title="New title", where="src/c.py:1")
+        named = item("class-b", "class-a")
+        rows = [
+            ("the second one is dropped", [first, second], [first], ["Title class-b"]),
+            ("the first one is dropped", [first, second], [second], ["Title class-a"]),
+            ("the second one has a new id", [first, second], [first, {**second, "id": "F2"}], []),
+            ("the class of another finding", [named, item("F2", "class-b")],
+             [{**named, "id": "F1", "where": "src/c.py:1"},
+              item("F2", "class-b", title="New title", where="src/c.py:1")], []),
+            ("one finding keeps its id", [first], [moved], []),
+            ("a class that is a list", [{**first, "class": ["class-a"]}], [first], []),
+            ("ids that are lists", [item(["F1"], "class-a"), item(["F1"], "class-b")], [first], ["Title class-b"]),
+        ]
+        for number, (name, refused, accepted, lost) in enumerate(rows):
+            with self.subTest(name):
+                self.keep(f"a{number}", refused_report(*refused))
+                found = _reports.lost_findings(self.kept(f"a{number}"), accepted)
+                self.assertEqual([entry["title"] for entry in found], lost)
+
+    def test_an_id_that_two_refused_reports_hold(self):
+        item = {"id": "F1", "class": "class-a", "title": "One title", "where": "src/a.py:2"}
+        for _ in range(2):
+            self.keep("a1", refused_report(item))
+        accepted = {**item, "title": "New title", "where": "src/a.py:9"}
+        self.assertEqual(_reports.lost_findings(self.kept("a1"), [accepted]), [])
+
 
 if __name__ == "__main__":
     unittest.main()

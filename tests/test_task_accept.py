@@ -281,6 +281,8 @@ class AcceptTest(unittest.TestCase):
 
     def test_returned_reports(self):
         bad_id = "findings[0] id must be one word with no space, such as F1"
+        shared = ("findings[0] and findings[1] share an id: give each finding an id of its own that is not the class of "
+                  "another finding")
         merge = "findings finding-1 and finding-2 share class class-a: merge them into one finding that lists every location"
         rows = [
             ("route refusal", "re-review", 1, {1: fix_block("F1")}, REVIEWER, "re-reviewer",
@@ -294,6 +296,9 @@ class AcceptTest(unittest.TestCase):
              reviewer_report([finding("F7x"), finding("F8x")], "changes_requested"), merge, ["F7x", "F8x"]),
             ("empty id", "review", 0, {}, REVIEWER, "task-reviewer",
              reviewer_report([finding("")], "changes_requested"), bad_id, []),
+            ("shared id", "review", 0, {}, REVIEWER, "task-reviewer",
+             reviewer_report([finding(SECRET), finding(SECRET, **{"class": "class-b"})], "changes_requested"),
+             shared, [SECRET]),
             ("id with a space", "review", 0, {}, REVIEWER, "task-reviewer",
              reviewer_report([finding(f"F {SECRET}")], "changes_requested"), bad_id, [SECRET]),
         ]

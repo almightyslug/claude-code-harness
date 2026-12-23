@@ -173,7 +173,7 @@ SCHEMA_TEXT = {
   "scope": "task | re-review | branch | plan",
   "verdict": "approve | changes_requested | blocked",
   "findings": [{
-    "id": "<one word with no space, such as F1>", "title": "", "severity": "critical | important | minor",
+    "id": "<one unique word with no space, such as F1>", "title": "", "severity": "critical | important | minor",
     "kind": "spec | quality | security",
     "where": "", "what": "", "why": "",
     "in_task": true, "state": "open | addressed | not_addressed",
@@ -358,7 +358,9 @@ def _kept_findings(line):
     except ValueError:
         return []
     findings = report.get("findings")
-    return [item for item in findings if isinstance(item, dict)] if isinstance(findings, list) else []
+    items = [item for item in findings if isinstance(item, dict)] if isinstance(findings, list) else []
+    shared = _shared_ids(items)
+    return [{**item, "id": ""} if is_finding_id(item.get("id")) and item["id"] in shared else item for item in items]
 
 
 def lost_findings(refused, findings):
@@ -633,6 +635,31 @@ def _merge_key(finding, scope):
     return finding["class"], finding["assessment"]["component"], finding["assessment"]["result"]
 
 
+def _shared_ids(findings):
+    """Return the indexes of the findings behind each id that several findings have or that a ruled class can take.
+
+    An open finding makes a block with its id, and a ruling makes a block with the class of an open finding.
+    """
+    holders, classes = {}, {}
+    for i, f in enumerate(findings):
+        if is_finding_id(f.get("id")):
+            holders.setdefault(f["id"], []).append(i)
+        if is_open(f) and is_label(f.get("class")):
+            classes.setdefault(f["class"], []).append(i)
+    shared = {}
+    for finding_id, indexes in holders.items():
+        ruled = classes.get(finding_id, []) if any(is_open(findings[i]) for i in indexes) else []
+        together = sorted({*indexes, *ruled})
+        if len(together) > 1:
+            shared[finding_id] = together
+    return shared
+
+
+def _shared_id_defects(findings):
+    return [" and ".join("findings[" + str(i) + "]" for i in indexes) + " share an id: give each finding an id of "
+            "its own that is not the class of another finding" for indexes in _shared_ids(findings).values()]
+
+
 def _merge_defects(findings, scope):
     first = {}
     defects = []
@@ -697,7 +724,7 @@ def _validate_reviewer(report, scope):
         defects += _validate_finding(item, i, scope)
     if defects:
         return defects
-    defects += _merge_defects(findings, scope)
+    defects += _shared_id_defects(findings) + _merge_defects(findings, scope)
     blocking = any(_blocking(f) for f in findings)
     if report["verdict"] == "approve" and blocking:
         defects.append("verdict approve permits no open in-task critical or important finding")

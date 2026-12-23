@@ -306,6 +306,21 @@ class ReportRouteTest(unittest.TestCase):
                     self.assertEqual(self.log.read_text(), before)
                     self.assertFalse(self.workspace.exists())
 
+    def test_a_shared_id_writes_nothing(self) -> None:
+        before = self.log.read_text()
+        first = finding("F1", **{"class": "class-a"})
+        rows = [("two blocking findings", [first, finding("F1", **{"class": "class-b"})]),
+                ("a minor finding", [first, finding("F1", severity="minor", **{"class": "class-b"})]),
+                ("the class of another finding", [first, finding("class-a", **{"class": "class-b"})])]
+        for name, findings in rows:
+            for rnd in (0, 2):
+                with self.subTest(name, rnd=rnd):
+                    res = self.task_route(self.report(findings), rnd)
+                    self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                    self.assertIn("defect: findings[0] and findings[1] share an id: ", res.stdout)
+                    self.assertEqual(self.log.read_text(), before)
+                    self.assertFalse(self.workspace.exists())
+
     def test_the_fix_round_file_gives_back_each_valid_id(self) -> None:
         ids = ["F1", "T6-1", "K1", "B1-plan-text", "F1.", "#3"]
         findings = [finding(fid, **{"class": f"class-{number}"}) for number, fid in enumerate(ids)]
