@@ -41,7 +41,7 @@ class CycleNextTest(unittest.TestCase):
         self.assertEqual(self.next(), (0, text, ""))
 
     def test_spec_step_open(self):
-        build_spec_cycle(self.repo, 5)
+        build_spec_cycle(self.repo, 4)
         self.assertOutput(f"run: {CMD} spec next --spec {SPEC_REL}\n")
 
     def test_a_started_cycle_needs_only_the_two_approvals(self):

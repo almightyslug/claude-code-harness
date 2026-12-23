@@ -48,7 +48,7 @@ FACTS = {
         "web-request": {"from": "browser", "to": "web", "auth": "session", "carries": ["orders"]},
     },
 }
-NO_PROFILE = ("This project has no project-profile.yaml. Make one with the skill edge-cases, "
+NO_PROFILE = ("This project has no project-profile.yaml. Make one with the skill project-profile, "
               "then run threat_model.py again.")
 LACKS_ALL = ("The profile of the default branch lacks input_by for 2 components and gives for 1 data items: "
              "components importer, web; data orders.")

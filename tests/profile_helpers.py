@@ -9,7 +9,7 @@ from pathlib import Path
 from tests.helpers import GIT_ENV, REPO
 
 COPY_NAME = "project-profile.schema.json"
-SOURCE_SCHEMA = REPO / "claude" / "skills" / "edge-cases" / COPY_NAME
+SOURCE_SCHEMA = REPO / "claude" / "skills" / "project-profile" / COPY_NAME
 PROFILE_TEXT = (
     "# yaml-language-server: $schema=project-profile.schema.json\n"
     "schema: 2\n"

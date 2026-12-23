@@ -9,8 +9,8 @@ import unittest
 
 from tests.helpers import REPO, TOOLS
 
-SCHEMA = REPO / "claude/skills/edge-cases/project-profile.schema.json"
-PAGE = REPO / "claude/skills/edge-cases/profile-format.md"
+SCHEMA = REPO / "claude/skills/project-profile/project-profile.schema.json"
+PAGE = REPO / "claude/skills/project-profile/profile-format.md"
 
 
 def run_reference() -> str:

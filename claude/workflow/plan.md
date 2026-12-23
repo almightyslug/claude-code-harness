@@ -2,8 +2,11 @@
 
 A repo's own CLAUDE.md wins on conflict.
 
-2. Plan: `superpowers:writing-plans`. Every task that changes code starts with
-   a failing test (`superpowers:test-driven-development`). Every task carries a
+2. Plan: `superpowers:writing-plans`. A task whose behaviour passes the four
+   questions of "Tests" in `~/.claude/RULES.md` starts with a failing test
+   (`superpowers:test-driven-development`) and names the behaviour that it protects
+   and the regression that makes it fail. Any other task carries the line
+   `No test: <reason>`. Every task carries a
    `Model:` line whose first word is an allowed model of the agent type
    `implementer` in `~/.claude/workflow/models.json`, or `orchestrator` for a
    task the orchestrator does itself; text after that word is free. A task
@@ -11,8 +14,9 @@ A repo's own CLAUDE.md wins on conflict.
    carries the line `Review: risky`. The failing test step of a task has a
    line ``Run: `<command>` `` and, as the next line, `Expected: FAIL ...`: the
    driver runs that command at the base of the task with the new test files
-   before the task skips the task review. A task that fixes a class tests it
-   with input variants. The plan head, before the first task, carries one
+   before the task skips the task review. A task that fixes a class tests
+   the reported example and one other input. The plan head, before the first
+   task, carries one
    line `Checks: <command>`: the short check of the repo, that is, the
    analyzers and the fast tests, which wait for no resource that another run
    on the machine holds. When the one test command of the repo is such a

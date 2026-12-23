@@ -9,9 +9,9 @@ import yaml
 
 from tests.helpers import REPO
 
-SCHEMA_PATH = REPO / "claude/skills/edge-cases/project-profile.schema.json"
+SCHEMA_PATH = REPO / "claude/skills/project-profile/project-profile.schema.json"
 SCHEMA = json.loads(SCHEMA_PATH.read_text())
-PAGE = REPO / "claude/skills/edge-cases/profile-format.md"
+PAGE = REPO / "claude/skills/project-profile/profile-format.md"
 PROFILE = yaml.safe_load((REPO / "project-profile.yaml").read_text())
 
 GUARDS_TEXT = (

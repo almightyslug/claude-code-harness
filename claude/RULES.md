@@ -122,9 +122,10 @@ first step of the first task that would read or amend it.
   which invariants already have a pinning test, which do not. The gap is the
   work; the share is the argument. Then propose the split and let the user rule.
 - **The standing rule once split, and this is the whole point:**
-  - An **invariant** is gated by a TEST that reads the spec and asserts against
-    the code. That test replaces the reviewer: deterministic, seconds to run,
-    catches drift the moment it appears.
+  - An **invariant** that passes the questions of "Tests" below is gated by a
+    TEST that reads the spec and asserts against the code. That test replaces
+    the reviewer: deterministic, seconds to run, catches drift the moment it
+    appears.
   - **PROSE is NOT gated.** Edit it freely — no design review, no rounds. A
     reviewer pointed at prose finds defects forever, because prose has no fixed
     point; rounds converge to wording nits, not to zero.
@@ -196,8 +197,8 @@ to a list: a pattern, a wrapper, a special value.
   signal: no further instance fix.
 - A spec names, for each check it requires, the class the check closes and its
   point of control, and says whether an agent can reach that point.
-- A plan tests a class fix with input variants (a table or generated inputs),
-  and also with the reported example.
+- A plan tests a class fix with the reported example and one other input of the
+  class. A security fix gets one input for each way in.
 
 ## Code comments
 
@@ -241,6 +242,33 @@ fact that the code cannot show.
 
 ## Tests
 
+- **A new function alone needs no test.** Before you add a test, answer these four
+  questions of the OpenClaw skill `test-audit`. When one has no good answer,
+  write no test:
+  1. Which observable behaviour, invariant or independent contract does the test
+     protect?
+  2. Which credible regression makes it fail?
+  3. Can an existing test catch this defect? Then extend that test. When a helper
+     passes while its caller is broken, test through the caller.
+  4. Does the test need an export, a flag, a wrapper or a hook that no production
+     caller needs? Then test at the real boundary.
+- A defect gets one regression test: the cheapest one that fails before the fix
+  for the same reason and passes after it. The layers above and below get no copy.
+- A refactoring that keeps the behaviour breaks no test.
+- These tests are junk; delete them when you meet them in the files of your task:
+  - no assertion, a value compared with itself, or an expected value that the
+    code under test computes;
+  - a copied list, manifest or export table, and a search for words in a source
+    file, a document or a prompt;
+  - a private helper or a call shape that a test at the boundary already covers,
+    and the same contract checked again;
+  - a mock or a fixture that supplies the result that the test checks;
+  - a name that promises more than the assertions check.
+- A check that refuses dangerous input, such as a command guard, gets one example
+  for each kind of danger. A further variant is a regression test: add it when
+  that variant passed the check in real use. A test gives a dangerous command to
+  the check as text and never runs it.
+- To prune the tests of a repository, use the skill `test-audit`.
 - Agent, model, and provider tests must be deterministic and CI-safe: a fake
   provider, no real API keys, no network, no paid tokens.
 - Name a regression test after what it reproduces: `<issue>-<short-slug>`.

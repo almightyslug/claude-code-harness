@@ -2,7 +2,7 @@
   "claude/skills/contract": {
     "kind": "own"
   },
-  "claude/skills/edge-cases": {
+  "claude/skills/project-profile": {
     "kind": "own"
   },
   "claude/skills/focus": {
@@ -19,5 +19,11 @@
     "source": "https://github.com/cloudflare/security-audit-skill",
     "commit": "0af7d42f2e1f57bcf3b9fe9fb461f2798d84fcb4",
     "sha256": "57fecb174185c1f65ff356be3d3c03341f2af6b5259b491e1522bfa1c2b3e3f5"
+  },
+  "claude/skills/test-audit": {
+    "kind": "third-party",
+    "source": "https://github.com/mblode/agent-skills",
+    "commit": "ac84034e077304398f76ce933fb660e9e6dcf5a7",
+    "sha256": "14621d417015bb112cb2607b74ae566c3c5c559dbf7dfc84e69e4ce3dbe8c36d"
   }
 }

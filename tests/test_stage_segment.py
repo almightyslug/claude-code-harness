@@ -62,9 +62,9 @@ class TestSegmentTable(SegmentCase):
         running = {"status": "running"}
         execution = {"status": "running", "docs": [{"path": PLAN_REL}]}
         rows = [
-            ({"spec.json": {"step": 4}}, "spec 4/9 contract approval"),
-            ({"spec.json": {"step": 9}}, "spec 9/9 spec approval"),
-            ({"spec.json": {"step": 10}}, "spec done"),
+            ({"spec.json": {"step": 3}}, "spec 3/8 contract approval"),
+            ({"spec.json": {"step": 8}}, "spec 8/8 spec approval"),
+            ({"spec.json": {"step": 9}}, "spec done"),
             ({"plan.json": {**running, "step": "review"}}, "plan review"),
             ({"plan.json": running}, "plan"),
             ({"plan.json": {"status": "questions"}}, Y + "plan questions" + O),
@@ -74,7 +74,7 @@ class TestSegmentTable(SegmentCase):
             ({"final-review.json": running}, "final-review"),
             ({"final-review.json": {"status": "failed"}}, R + "final-review failed" + O),
             ({"final-review.json": {"status": "done"}}, ""),
-            ({"spec.json": {"step": 10}, "plan.json": {**running, "step": "fix"}}, "plan fix"),
+            ({"spec.json": {"step": 9}, "plan.json": {**running, "step": "fix"}}, "plan fix"),
         ]
         for files, expected in rows:
             with self.subTest(files=files):
@@ -95,13 +95,13 @@ class TestNewestCycleFolderWins(SegmentCase):
     def test_newest_cycle_folder_wins(self):
         old, new = self.cycle("old"), self.cycle("new")
         old_file = self.write(old, "spec.json", {"step": 2})
-        new_file = self.write(new, "spec.json", {"step": 5})
+        new_file = self.write(new, "spec.json", {"step": 4})
         now = time.time()
         os.utime(old_file, (now - 100, now - 100))
         os.utime(new_file, (now - 10, now - 10))
-        self.assertEqual(self.segment().stdout, "spec 5/9 spec format")
+        self.assertEqual(self.segment().stdout, "spec 4/8 spec format")
         os.utime(old_file, (now, now))
-        self.assertEqual(self.segment().stdout, "spec 2/9 questions")
+        self.assertEqual(self.segment().stdout, "spec 2/8 contract")
 
 
 class TestSegmentPrintsNothing(SegmentCase):
@@ -123,7 +123,7 @@ class TestSegmentPrintsNothing(SegmentCase):
         os.utime(path, (old, old))
         self.check()
         path.unlink()
-        self.write(folder, "spec.json", {"step": 11})
+        self.write(folder, "spec.json", {"step": 10})
         self.check()
         self.write(folder, "spec.json", {"step": True})
         self.check()
@@ -135,7 +135,7 @@ class TestSegmentPrintsNothing(SegmentCase):
         old = time.time() - 100
         os.utime(folder / "plan.json", (old, old))
         self.write(self.cycle("newer"), "spec.json", {"step": 2})
-        self.check("spec 2/9 questions")
+        self.check("spec 2/8 contract")
 
     def test_cycle_folder_with_only_a_lock(self):
         self.write(self.cycle(), "plan.lock", "")

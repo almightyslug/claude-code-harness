@@ -18,12 +18,12 @@ MAX_BYTES = 1048576
 NAME_PATTERN = "^[a-z0-9][a-z0-9-]*$"
 BLOCKS = ("zones", "people", "data", "components", "flows")
 OLD_FORMAT_LINE = ("project-profile.yaml: format 1 is not supported; rewrite the profile in "
-                   "format 2 (see ~/.claude/skills/edge-cases/profile-format.md)")
+                   "format 2 (see ~/.claude/skills/project-profile/profile-format.md)")
 _TYPE_WORDS = {"string": "a text", "array": "a list of names",
                "boolean": "true or false", "object": "a mapping"}
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 SCHEMA_NAME = "project-profile.schema.json"
-HARNESS_SCHEMA = Path(__file__).resolve().parent.parent / "skills" / "edge-cases" / "project-profile.schema.json"
+HARNESS_SCHEMA = Path(__file__).resolve().parent.parent / "skills" / "project-profile" / "project-profile.schema.json"
 TOOL_FIELDS = {"zones": ("access",), "people": ("zone",), "data": ("class",),
                "components": ("zone", "kind"), "flows": ("from", "to")}
 
@@ -156,11 +156,11 @@ def check_profile(profile: dict, schema: dict) -> list[str]:
 
 
 def _gap(where: str, field: str) -> str:
-    return f"{where}: no {field}; the edge-case questions that need {field} are not asked"
+    return f"{where}: no {field}; the threat model does not know it"
 
 
 def tool_view(profile: dict) -> tuple[dict, list[str]]:
-    """Return the profile as the edge-case tools read it, and one line per field they need and do not get."""
+    """Return the profile as the threat model reads it, and one line per field they need and do not get."""
     shape = _shape(json.loads(HARNESS_SCHEMA.read_text(encoding="utf-8")))
     view = {key: dict(value) if key in BLOCKS and isinstance(value, dict) else value
             for key, value in profile.items()}
@@ -169,18 +169,17 @@ def tool_view(profile: dict) -> tuple[dict, list[str]]:
         path = list(error.absolute_path)
         if len(path) >= 2 and path[0] in BLOCKS:
             if view[path[0]].pop(path[1], None) is not None:
-                gaps.append(f"{_where(path)}: {error.message}; the edge-case questions leave "
+                gaps.append(f"{_where(path)}: {error.message}; the threat model leaves "
                             f"{_place(path)} out")
         elif view.pop(path[0], None) is not None:
-            gaps.append(f"{path[0]}: {error.message}; the edge-case questions leave it out")
-    for key, empty in (*((block, {}) for block in BLOCKS), ("languages", [])):
-        if key not in view:
-            gaps.append(_gap("profile", key))
-            view[key] = empty
+            gaps.append(f"{path[0]}: {error.message}; the threat model leaves it out")
+    for block in BLOCKS:
+        if block not in view:
+            gaps.append(_gap("profile", block))
+            view[block] = {}
     for block, fields in TOOL_FIELDS.items():
         for name, obj in list(view[block].items()):
-            needed = [*fields, "transactional"] if obj.get("kind") == "datastore" else fields
-            missing = [field for field in needed if field not in obj]
+            missing = [field for field in fields if field not in obj]
             gaps += [_gap(f"{block}[{name}]", field) for field in missing]
             if block == "flows" and missing:
                 del view[block][name]
@@ -193,11 +192,6 @@ def access_of(profile: dict, name: str) -> str | None:
     if obj is None:
         return None
     return profile["zones"].get(obj.get("zone"), {}).get("access")
-
-
-def open_to_internet(profile: dict, flow: dict) -> bool:
-    """Return True when the zone of the starter or of the target has the access internet."""
-    return "internet" in (access_of(profile, flow["from"]), access_of(profile, flow["to"]))
 
 
 def _undefined(place: str, key: str, name: str) -> str:

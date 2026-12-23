@@ -1,7 +1,6 @@
 """edge-questions.py: the validate command on a profile."""
 from __future__ import annotations
 
-import importlib.util
 import os
 import subprocess
 import sys
@@ -14,18 +13,11 @@ from tests.helpers import TOOLS
 TOOL = TOOLS / "edge-questions.py"
 PROFILE_NAME = "project-profile.yaml"
 OLD_FORMAT_LINE = ("project-profile.yaml: format 1 is not supported; rewrite the profile in "
-                   "format 2 (see ~/.claude/skills/edge-cases/profile-format.md)")
+                   "format 2 (see ~/.claude/skills/project-profile/profile-format.md)")
 
 
 def missing_library_line(package):
     return f"profile check needs the Python package {package}; run: python3 -m pip install {package}"
-
-
-def load_tool():
-    spec = importlib.util.spec_from_file_location("edge_questions", TOOL)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 class CliTest(unittest.TestCase):

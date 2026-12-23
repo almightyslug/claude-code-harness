@@ -20,7 +20,7 @@ components:
   skill-context:     { kind: job, zone: machine, description: The hook that names the stage rules files when a pipeline skill starts. }
   status-line:       { kind: job, zone: machine, description: "statusline-command.sh, the line that Claude Code shows under the prompt." }
   tools:             { kind: job, zone: machine, description: "Scripts: report.py, task-done.sh, jev-check.mjs." }
-  profile-check:     { kind: job, zone: machine, description: edge-questions.py and profile_check.py. They check the profile and select the edge-case questions. }
+  profile-check:     { kind: job, zone: machine, description: edge-questions.py and profile_check.py. They check the profile. }
   cycle-stats:       { kind: job, zone: machine, description: The script that sums the tokens and the active hours of a cycle. }
   install:           { kind: job, zone: machine, description: install.sh and export.sh of this repository. }
   context-budget:    { kind: job, zone: machine, description: The script and the test that measure the start-up context. }

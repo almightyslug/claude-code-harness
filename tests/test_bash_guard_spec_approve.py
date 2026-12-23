@@ -79,7 +79,7 @@ class BashGuardSpecApproveTest(unittest.TestCase):
         self.repo = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
         git_repo(self.repo)
-        build_spec_cycle(self.repo, 6)
+        build_spec_cycle(self.repo, 5)
 
     def call(self, command: str) -> dict:
         payload = {

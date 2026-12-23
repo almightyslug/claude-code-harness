@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 STAGE_FILES = {
     "brainstorming": ("spec.md",),
-    "edge-cases": ("spec.md",),
+    "project-profile": ("spec.md",),
     "contract": ("spec.md",),
     "ux-spec-review": ("spec.md",),
     "writing-plans": ("plan.md", "common.md"),

@@ -50,7 +50,7 @@ This register lists the numbers that a change added or changed since 2026-12-13.
 - Caused by: a slow disk or a very large repository
 - Controls: when threat_model.py says that it still works
 - Changed by: nobody
-- Value: 3 seconds - the default answer of the edge-case catalog, which the owner accepted (source: judgement)
+- Value: 3 seconds - the value that the owner accepted (source: judgement)
 - Shares: none
 - Where: claude/tools/_progress.py:9
 - Review: 2026-12-21-finding-assessment - accepted - the value of cycle-stats.py stays, and both commands now share one constant

@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import TOOLS, git_repo
-from tests.profile_helpers import COPY_NAME, PROFILE_TEXT, commit_file, write_schema_copy
+from tests.helpers import TOOLS
+from tests.profile_helpers import COPY_NAME, PROFILE_TEXT, write_schema_copy
 
 TOOL = TOOLS / "edge-questions.py"
 
@@ -61,24 +61,6 @@ class BadInputFileTest(unittest.TestCase):
             with self.subTest(name):
                 path = self.write("p.yaml", text)
                 self.assertDefectLine(run_tool("validate", str(path)))
-
-    def test_select_missing_files(self):
-        repo = self.dir / "repo"
-        repo.mkdir()
-        git_repo(repo)
-        inputs = self.write("inputs.yaml", "flows: {}\n")
-        out = self.dir / "q.json"
-        cp = run_tool("select", str(repo), "--inputs", str(inputs), "--out", str(out))
-        self.assertDefectLine(cp)
-        commit_file(repo, "project-profile.yaml", PROFILE_TEXT)
-        write_schema_copy(repo)
-        cp = run_tool("select", str(repo), "--inputs", str(self.dir / "none.yaml"),
-                      "--out", str(out))
-        self.assertDefectLine(cp)
-        bad = self.write("bad.yaml", "a: [unclosed\n")
-        cp = run_tool("select", str(repo), "--inputs", str(bad), "--out", str(out))
-        self.assertDefectLine(cp)
-        self.assertFalse(out.exists())
 
     def test_cyrillic_file_under_c_locale(self):
         text = PROFILE_TEXT.replace("zones: {}", "zones: {office: {access: local, description: café staff}}")

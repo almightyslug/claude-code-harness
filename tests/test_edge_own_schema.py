@@ -12,11 +12,11 @@ from tests.test_edge_copy import RepoCase
 from tests.profile_helpers import PROFILE_TEXT, commit_file, git
 
 TOOL = TOOLS / "edge-questions.py"
-SOURCE = REPO / "claude" / "skills" / "edge-cases" / "project-profile.schema.json"
+SOURCE = REPO / "claude" / "skills" / "project-profile" / "project-profile.schema.json"
 SCHEMA_NAME = "project-profile.schema.json"
 MISSING_LINE = (f"{SCHEMA_NAME} is missing; to start from the harness schema, run: "
                 "python3 ~/.claude/tools/edge-questions.py schema {repo}")
-NOTE = "note: profile: no {0}; the edge-case questions that need {0} are not asked"
+NOTE = "note: profile: no {0}; the threat model does not know it"
 JOB_PROFILE = PROFILE_TEXT.replace(
     "zones: {}", "zones: {office: {access: local}}").replace(
     "components: {}", "components: {nightly: {kind: job, zone: office, schedule: '0 3 * * *'}}")
@@ -63,7 +63,7 @@ class OwnSchemaTest(RepoCase):
         git(self.repo, "add", SCHEMA_NAME)
         commit_file(self.repo, "project-profile.yaml", profile_text)
 
-    def assert_lines(self, expected_code: int, check, names=("validate", "select")) -> None:
+    def assert_lines(self, expected_code: int, check, names=("validate",)) -> None:
         for name in names:
             with self.subTest(name):
                 cp = run_tool(*self.commands()[name])
@@ -91,11 +91,10 @@ class OwnSchemaTest(RepoCase):
     def test_missing_optional_block_is_named_by_the_tools(self):
         self.committed(NO_FLOWS_PROFILE, json.dumps(schema_without_required_flows()))
         self.assert_lines(0, lambda lines: self.assertEqual(lines, [NOTE.format("flows")]))
-        self.assertEqual(json.loads(self.out.read_text())["gaps"], [NOTE.format("flows")[len("note: "):]])
 
     def test_other_structure_names_the_missing_blocks(self):
         self.committed(OTHER_PROFILE, json.dumps(OTHER_SCHEMA))
-        blocks = ("zones", "people", "data", "components", "flows", "languages")
+        blocks = ("zones", "people", "data", "components", "flows")
         self.assert_lines(0, lambda lines: self.assertEqual(lines, [NOTE.format(b) for b in blocks]))
 
     def test_missing_optional_fields_inside_objects(self):
@@ -107,19 +106,15 @@ class OwnSchemaTest(RepoCase):
             "components: {db: {kind: datastore}, bot: {}}\n"
             "flows: {ask: {from: staff}, read: {from: staff, to: bot, carries: [notes], writes: [db]}}\n"))
         self.committed(profile, json.dumps(schema))
-        self.inputs.write_text("flows:\n  ask: {from: staff}\n  read: {from: staff, to: bot, writes: [db]}\n")
         gaps = [
             "zones[office]: no access", "people[staff]: no zone", "data[notes]: no class",
-            "components[db]: no zone", "components[db]: no transactional",
+            "components[db]: no zone",
             "components[bot]: no zone", "components[bot]: no kind", "flows[ask]: no to",
         ]
 
         def check(lines):
             self.assertEqual([line.split(";")[0] for line in lines], [f"note: {gap}" for gap in gaps])
         self.assert_lines(0, check)
-        questions = json.loads(self.out.read_text())["questions"]
-        self.assertTrue(questions)
-        self.assertFalse([q for q in questions if q.get("flow") == "ask"])
 
     def test_entry_of_another_shape_is_a_note(self):
         schema = json.loads(SOURCE.read_text())
@@ -130,7 +125,7 @@ class OwnSchemaTest(RepoCase):
         )).replace("zones: {}", "zones: {office: {access: local}}")
         self.committed(profile, json.dumps(schema))
         self.assert_lines(0, lambda lines: self.assertEqual(lines, [
-            "note: data[notes]: 5 is not of type 'object'; the edge-case questions leave data[notes] out"]))
+            "note: data[notes]: 5 is not of type 'object'; the threat model leaves data[notes] out"]))
 
     def test_profile_does_not_match_its_schema(self):
         self.committed(OTHER_PROFILE.replace("8080", '"x"') + "owner: me\n", json.dumps(OTHER_SCHEMA))

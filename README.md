@@ -129,6 +129,6 @@ npm ci
 
 ## License
 
-MIT, see `LICENSE`. The third-party skill `security-audit` keeps its own
+MIT, see `LICENSE`. The third-party skills `security-audit` and `test-audit` keep their own
 license; `third-party-skills.json` pins its files, and
 `THIRD-PARTY-LICENSES/` lists every third-party license.

@@ -150,12 +150,12 @@ class TestApproval(StartCase):
     def test_no_stage_goes_on_without_the_approval_of_the_present_spec(self):
         self.install({})
         for stage in STAGES:
-            for closed in (8, 9):
+            for closed in (7, 8):
                 for verb, status in (("start", None), ("start", "running"), ("resume", "questions")):
                     with self.subTest(stage=stage, closed=closed, verb=verb, status=status):
                         clear_stage_files(self.folder)
                         build_spec_cycle(self.repo, closed)
-                        if closed == 9:
+                        if closed == 8:
                             spec = self.repo / SPEC_REL
                             spec.write_bytes(spec.read_bytes() + b"x")
                         self.put_previous(stage)
@@ -179,7 +179,7 @@ class TestApproval(StartCase):
         self.install({})
         refused = self.start("plan")
         self.assertEqual(refused.returncode, 4)
-        self.assertIn("step 5 (spec format) is open", refused.stderr)
+        self.assertIn("step 4 (spec format) is open", refused.stderr)
         self.put_state("plan", status="done")
         self.install({"write": writes("execution", "result", result_file("execution"))})
         self.assertEqual(self.start("execution").returncode, 0)
