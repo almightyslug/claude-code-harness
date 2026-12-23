@@ -22,14 +22,9 @@ def words(command: str) -> list[list[str]]:
     return [seg.argv for seg in parse(command)]
 
 
-class ParseTest(unittest.TestCase):
 class CommandWordTest(unittest.TestCase):
     def first(self, command: str) -> list[str]:
         return command_word(parse(command)[0])
 
-class NormalizeTest(unittest.TestCase):
-class ResolveCwdTest(unittest.TestCase):
-class ExpandTest(unittest.TestCase):
-class SubstitutionsTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()

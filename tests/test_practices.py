@@ -90,6 +90,5 @@ def numbered(body: str) -> list[int]:
     return [int(m.group(1)) for l in prose_lines(body) if (m := re.match(r"(\d+)\. ", l))]
 
 
-class PracticesTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()

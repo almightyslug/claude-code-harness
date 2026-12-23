@@ -86,7 +86,6 @@ class TestSegmentTable(SegmentCase):
         self.ledger(["Task 1 done", "note", "Task 2 started"])
         self.check({"execution.json": {"status": "running", "docs": [{"path": PLAN_REL}]}}, "execution 2/3")
 
-class TestNewestCycleFolderWins(SegmentCase):
 class TestSegmentPrintsNothing(SegmentCase):
     def check(self, expected: str = "", cwd: Path | None = None):
         cp = self.segment(cwd)

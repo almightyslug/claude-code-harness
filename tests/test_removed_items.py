@@ -39,6 +39,5 @@ def tracked_texts() -> dict[str, str]:
     return texts
 
 
-class TestRemovedItems(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()

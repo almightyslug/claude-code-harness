@@ -894,6 +894,5 @@ class AnswerTest(ProposalCase):
             self.assertEqual(_proposals.unaccepted(self.workspace / "task-3-fix-round-1.md"), [])
 
 
-class BlocksTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()

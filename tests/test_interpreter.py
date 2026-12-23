@@ -9,6 +9,5 @@ TESTS = Path(__file__).resolve().parent
 PATH_PYTHON = re.compile(r'"python3"\s*(,|if\b)')
 
 
-class InterpreterTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()

@@ -42,6 +42,5 @@ class SpecGateCase(unittest.TestCase):
         self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (4, "", refusal))
 
 
-class TestSpecGate(SpecGateCase):
 if __name__ == "__main__":
     unittest.main()

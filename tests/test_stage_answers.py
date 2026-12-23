@@ -252,6 +252,5 @@ class MalformedTest(AnswersCase):
     BROKEN = {"write": writes("plan", "questions", {"stage": "plan", "questions": [question("q1")]})}
     DEFECT = "plan-questions.json: question 'q1': the id names no matter"
 
-class UnreadableTest(AnswersCase):
 if __name__ == "__main__":
     unittest.main()

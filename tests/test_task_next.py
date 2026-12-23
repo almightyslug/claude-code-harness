@@ -609,6 +609,5 @@ class ClaimTest(DriverTest):
         self.assertEqual((folder / "driver.json").read_bytes(), claimed)
         self.assertFalse((folder / "progress.md").exists())
 
-class TaskTextTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()

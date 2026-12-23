@@ -10,6 +10,5 @@ sys.path.insert(0, str(TOOLS))
 from guard_paths import is_guard  # noqa: E402
 
 
-class GuardPathsTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()

@@ -186,8 +186,5 @@ class PrePushHookTest(PublicScanCase):
         self.assertIn("b.txt:1: personal text", third.stdout + third.stderr)
 
 
-class PatternFileTest(unittest.TestCase):
-class InstallKeepsEnvironmentTest(unittest.TestCase):
-class RepositoryTreeTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()

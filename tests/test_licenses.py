@@ -17,6 +17,5 @@ def dependency_names() -> list[str]:
     return ["security-audit", "test-audit", "superpowers", "rtk", *dev, *packages]
 
 
-class TestLicenses(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()

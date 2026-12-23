@@ -16,9 +16,6 @@ import _transcripts  # noqa: E402
 NOON_UTC = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc).timestamp()
 
 
-class ParseTimeTest(unittest.TestCase):
-class MessageBlocksTest(unittest.TestCase):
-class ResultTextTest(unittest.TestCase):
 def used(msg_id, output, cache_read=0):
     message = {"usage": {"input_tokens": 1, "cache_creation_input_tokens": 2,
                          "cache_read_input_tokens": cache_read, "output_tokens": output}}

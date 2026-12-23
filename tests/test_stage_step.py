@@ -53,7 +53,6 @@ class StepCase(unittest.TestCase):
         return stage.find_cycle("plan", SPEC_REL, None, self.repo)
 
 
-class StepCommand(StepCase):
 class StateWrites(StepCase):
     def test_concurrent_step_and_state_writes_keep_all_fields(self):
         cycle = self.cycle()
