@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from tests.helpers import HOOKS, TOOLS
-from tests.stage_helpers import PLAN_REL, SPEC_REL, run_stage, stage_env
+from tests.stage_helpers import PLAN_REL, SPEC_REL, clear_stage_files, run_stage, stage_env
 from tests.test_stage_start import (
     StartCase,
     kill_group,
@@ -189,7 +189,7 @@ class TestResume(ResumeCase):
         ]
         for name, status, answers, message in rows:
             with self.subTest(name):
-                shutil.rmtree(self.folder, ignore_errors=True)
+                clear_stage_files(self.folder)
                 if status is not None:
                     self.put_state("plan", status=status)
                     (self.folder / "plan-questions.json").write_text(json.dumps(long_questions))
@@ -236,7 +236,7 @@ class TestGrant(ResumeCase):
         ]
         for name, status, answers, names_file in rows:
             with self.subTest(name):
-                shutil.rmtree(self.folder, ignore_errors=True)
+                clear_stage_files(self.folder)
                 self.waiting(status=status)
                 self.answer(answers)
                 before = self.snapshot()

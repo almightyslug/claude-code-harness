@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.stage_helpers import PLAN_REL, SPEC_REL, build_spec_cycle, run_stage, stage_repo
+from tests.stage_helpers import PLAN_REL, SPEC_REL, approve_spec, build_spec_cycle, run_stage, stage_repo
 
 CMD = "python3 ~/.claude/tools/stage.py"
 NAME = "2026-10-19-x"
@@ -43,6 +43,20 @@ class CycleNextTest(unittest.TestCase):
     def test_spec_step_open(self):
         build_spec_cycle(self.repo, 5)
         self.assertOutput(f"run: {CMD} spec next --spec {SPEC_REL}\n")
+
+    def test_a_started_cycle_needs_only_the_two_approvals(self):
+        spec = self.repo / SPEC_REL
+        spec_next = f"run: {CMD} spec next --spec {SPEC_REL}\n"
+        spec.write_text("# Spec with a format defect\n")
+        approve_spec(self.repo)
+        self.assertOutput(spec_next)
+        self.state("plan")
+        self.assertOutput(f"run: {CMD} start execution --plan {PLAN_REL}\n")
+        with spec.open("a") as handle:
+            handle.write("x")
+        self.assertOutput(spec_next)
+        spec.unlink()
+        self.assertOutput(spec_next)
 
     def test_plan_not_started(self):
         self.assertOutput(f"run: {CMD} start plan --spec {SPEC_REL}\n")

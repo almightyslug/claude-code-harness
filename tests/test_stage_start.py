@@ -21,6 +21,8 @@ from tests.stage_helpers import (
     PLAN_REL,
     SPEC_FILES,
     SPEC_REL,
+    approve_spec,
+    build_spec_cycle,
     clear_stage_files,
     fake_claude,
     run_stage,
@@ -31,6 +33,7 @@ from tests.stage_helpers import (
 CYCLE = "2026-10-19-x"
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 STAGE_DIR = f".superpowers/stages/{CYCLE}"
+STAGES = ("plan", "execution", "final-review")
 ERROR_RESULT = {"type": "result", "is_error": True, "result": "boom"}
 
 
@@ -120,6 +123,72 @@ class StartCase(unittest.TestCase):
         if not self.folder.exists():
             return {}
         return {p.name: p.read_bytes() for p in self.folder.iterdir() if p.suffix != ".lock" and p.name not in SPEC_FILES}
+
+
+class TestApproval(StartCase):
+    """Every start and resume needs the approval of the present contract and spec."""
+
+    def run_verb(self, verb: str, stage: str) -> subprocess.CompletedProcess:
+        option, value = ("--spec", SPEC_REL) if stage == "plan" else ("--plan", PLAN_REL)
+        return run_stage([verb, stage, option, value], self.repo, self.home, self.env)
+
+    def refusal(self, document: str) -> str:
+        return (f"stage.py: the owner has not approved the present version of {document}; "
+                f"run stage.py spec next --spec {SPEC_REL}\n")
+
+    def put_previous(self, stage: str) -> None:
+        for previous in STAGES[:STAGES.index(stage)]:
+            self.put_state(previous, status="done")
+
+    def test_no_stage_goes_on_without_the_approval_of_the_present_spec(self):
+        self.install({})
+        for stage in STAGES:
+            for closed in (8, 9):
+                for verb, status in (("start", None), ("start", "running"), ("resume", "questions")):
+                    with self.subTest(stage=stage, closed=closed, verb=verb, status=status):
+                        clear_stage_files(self.folder)
+                        build_spec_cycle(self.repo, closed)
+                        if closed == 9:
+                            spec = self.repo / SPEC_REL
+                            spec.write_bytes(spec.read_bytes() + b"x")
+                        self.put_previous(stage)
+                        if status:
+                            self.put_state(stage, status=status)
+                            questions = json.dumps(questions_file(stage))
+                            (self.folder / f"{stage}-questions.json").write_text(questions)
+                            answers = json.dumps({"answers": {"q1": {"option": 0}}})
+                            (self.folder / f"{stage}-answers.json").write_text(answers)
+                        before = self.snapshot()
+                        refused = self.run_verb(verb, stage)
+                        self.assertEqual((refused.returncode, refused.stdout, refused.stderr),
+                                         (4, "", self.refusal(SPEC_REL)))
+                        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.calls(), [])
+
+    def test_execution_needs_only_the_two_approvals(self):
+        message = f"{STAGE_DIR}/final-review-message.md"
+        (self.repo / SPEC_REL).write_text("# Spec with a format defect\n")
+        approve_spec(self.repo)
+        self.install({})
+        refused = self.start("plan")
+        self.assertEqual(refused.returncode, 4)
+        self.assertIn("step 5 (spec format) is open", refused.stderr)
+        self.put_state("plan", status="done")
+        self.install({"write": writes("execution", "result", result_file("execution"))})
+        self.assertEqual(self.start("execution").returncode, 0)
+        review = result_file("final-review", artifacts=[message])
+        self.install({"write": {**writes("final-review", "result", review), message: "Done.\n"}})
+        (self.work / "calls.jsonl").unlink()
+        self.assertEqual(self.start("final-review").returncode, 0)
+
+        contract = self.repo / CONTRACT_REL
+        contract.write_text(contract.read_text().replace("the tool prints X", "the tool prints Z"))
+        (self.work / "calls.jsonl").unlink()
+        for stage in STAGES:
+            with self.subTest(stage=stage):
+                refused = self.start(stage, "--restart")
+                self.assertEqual((refused.returncode, refused.stderr), (4, self.refusal(CONTRACT_REL)))
+        self.assertEqual(self.calls(), [])
 
 
 class TestStart(StartCase):

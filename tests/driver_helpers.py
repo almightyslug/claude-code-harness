@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from tests.helpers import GIT_ENV, TOOLS, git_repo, install_models, temp_home
+from tests.stage_helpers import APPROVAL_TIME, APPROVED_ITEM, approve_spec, items_hash
 
 sys.path.insert(0, str(TOOLS))
 from _proposals import ACCEPTED_KEY, blocks, unaccepted, with_lines  # noqa: E402
@@ -21,6 +22,7 @@ from _proposals import ACCEPTED_KEY, blocks, unaccepted, with_lines  # noqa: E40
 SID = "11111111-2222-3333-4444-555555555555"
 PLAN_REL = "docs/superpowers/plans/2026-11-11-d.md"
 SPEC_REL = "docs/superpowers/specs/2026-11-11-d-design.md"
+CONTRACT_REL = "docs/superpowers/specs/2026-11-11-d-contract.json"
 PLAN_STEM = "2026-11-11-d"
 DELIVERED = '{"success":true,"message":"Report delivered to your caller."}'
 DENIAL_PREFIX = "PreToolUse:SubagentHandback hook error: "
@@ -136,7 +138,8 @@ def driver_repo(tmp: Path) -> DriverRepo:
     repo = tmp / "repo"
     repo.mkdir()
     git_repo(repo)
-    for rel, text in ((SPEC_REL, SPEC_TEXT), (PLAN_REL, PLAN_TEXT)):
+    contract = json.dumps({"items": [APPROVED_ITEM]})
+    for rel, text in ((SPEC_REL, SPEC_TEXT), (CONTRACT_REL, contract), (PLAN_REL, PLAN_TEXT)):
         target = repo / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
@@ -148,6 +151,9 @@ def driver_repo(tmp: Path) -> DriverRepo:
     folder = repo / ".superpowers" / "stages" / PLAN_STEM
     folder.mkdir(parents=True)
     (folder / "execution.json").write_text(json.dumps({"status": "running", "session_id": SID}))
+    approval = {"time": APPROVAL_TIME, "items_sha256": items_hash([APPROVED_ITEM]), "items": [APPROVED_ITEM]}
+    (folder / "spec.json").write_text(json.dumps({"approvals": {"contract": approval}}))
+    approve_spec(repo, SPEC_REL)
     workspace = repo / ".superpowers" / "sdd" / PLAN_STEM
     scripts = tmp / "sdd"
     scripts.mkdir()

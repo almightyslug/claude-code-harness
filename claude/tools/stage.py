@@ -31,14 +31,17 @@ from spec_steps import (  # noqa: E402
     APPROVAL_KINDS,
     STEP_NAMES,
     Refusal,
+    SpecCycle,
     Usage,
     approve,
     evaluate,
     file_sha256,
     locate,
     make_cycle,
+    open_step_line,
     read_record,
     spec_next,
+    unapproved,
 )
 from _assessment import ACCEPT, FIX, LEAVE, RECORD  # noqa: E402
 from _findings_log import (  # noqa: E402
@@ -688,17 +691,31 @@ def take_lock(cycle: Cycle, stage: str) -> int:
     return fd
 
 
+def spec_state(cycle: Cycle) -> tuple[SpecCycle, dict]:
+    """Return the spec cycle of a cycle and its spec record."""
+    spec_cycle = make_cycle(cycle.root, cycle.spec, repo_path(cycle, cycle.spec))
+    return spec_cycle, read_record(spec_cycle)[0]
+
+
+def check_approvals(cycle: Cycle) -> None:
+    """Raise Refusal when the present contract or the present spec has no approval of the owner."""
+    document = unapproved(*spec_state(cycle))
+    if document is not None:
+        raise Refusal(
+            f"the owner has not approved the present version of {repo_path(cycle, document)}; "
+            f"run stage.py spec next --spec {repo_path(cycle, cycle.spec)}"
+        )
+
+
 def check_spec_stage(cycle: Cycle) -> None:
     """Raise Refusal naming the first open step of the spec stage."""
-    spec_cycle = make_cycle(cycle.root, cycle.spec, repo_path(cycle, cycle.spec))
-    record, _ = read_record(spec_cycle)
+    spec_cycle, record = spec_state(cycle)
     result = evaluate(spec_cycle, record, run_jev=False)
     if result.step > len(STEP_NAMES):
         return
-    line = f"the spec stage is not done: step {result.step} ({STEP_NAMES[result.step - 1]}) is open; run stage.py spec next"
+    line = open_step_line(result)
     if result.changed:
-        after = "the contract approval" if result.step == 4 else "the coverage check"
-        line += f"; {result.changed} changed after {after}"
+        line += f"; {result.changed} changed after the coverage check"
     raise Refusal(line)
 
 
@@ -1080,6 +1097,7 @@ def start(cycle: Cycle, stage: str, grant_config: bool, restart: bool) -> int:
     check_outside_sandbox()
     lock_fd = take_lock(cycle, stage)
     try:
+        check_approvals(cycle)
         previous = read_state(cycle, stage)
         check_start(cycle, stage, previous, restart, grant_config)
         if previous is not None and previous.get("status") == "running":
@@ -1120,6 +1138,7 @@ def resume(cycle: Cycle, stage: str, grant_config: bool) -> int:
     check_outside_sandbox()
     lock_fd = take_lock(cycle, stage)
     try:
+        check_approvals(cycle)
         state = read_state(cycle, stage)
         prompt = check_resume(cycle, stage, state)
         session_id = state["session_id"]
@@ -1324,10 +1343,14 @@ def cycle_next(spec_arg: str, cwd: Path) -> int:
     """Print the next action of the main session for the cycle of a spec."""
     spec_cycle = locate(spec_arg, cwd)
     record, _ = read_record(spec_cycle)
-    if evaluate(spec_cycle, record, run_jev=False).step <= len(STEP_NAMES):
+    cycle = Cycle(spec_cycle.root, spec_cycle.name, spec_cycle.folder, spec_cycle.spec, None, [])
+    if read_state(cycle, "plan") is None:
+        spec_open = evaluate(spec_cycle, record, run_jev=False).step <= len(STEP_NAMES)
+    else:
+        spec_open = unapproved(spec_cycle, record) is not None
+    if spec_open:
         print(f"run: {STAGE_COMMAND} spec next --spec {spec_arg}")
         return 0
-    cycle = Cycle(spec_cycle.root, spec_cycle.name, spec_cycle.folder, spec_cycle.spec, None, [])
     plan_rel = f"docs/superpowers/plans/{cycle.name}.md"
     plan_result, defect = load_json(cycle.folder / "plan-result.json")
     needs = plan_result.get("needs") if defect is None and isinstance(plan_result, dict) else None

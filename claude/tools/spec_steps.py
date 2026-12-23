@@ -19,7 +19,7 @@ from _paths import main_repo_root  # noqa: E402
 
 STEP_NAMES = (
     "profile", "questions", "answers", "contract approval",
-    "spec format", "coverage", "logic review", "UX review",
+    "spec format", "coverage", "logic review", "UX review", "spec approval",
 )
 ALL_CLOSED = len(STEP_NAMES) + 1
 SPEC_SUFFIX = "-design.md"
@@ -31,11 +31,14 @@ APPROVE = "Verdict: Approve"
 APPROVE_WITH_FIXES = "Verdict: Approve with fixes"
 VERDICTS = (APPROVE, APPROVE_WITH_FIXES, "Verdict: Revise")
 OPEN_SECTION = re.compile(r"^#+\s*(Critical|Important)\b")
+CHANGE_LABEL = re.compile(r"^User-visible change:.*$", re.M)
 CHANGE_LINE = re.compile(r"^User-visible change: (yes|no)\s*$", re.M)
 COUNTS_LINE = re.compile(r"^covered (\d+), missing (\d+), added (\d+), errors (\d+)$")
 SKIP_PREFIX = "jev-check skipped:"
 JEV_ERROR_PREFIX = "jev-check: "
-APPROVAL_KINDS = ("contract", "coverage", "no-ux", "logic-review")
+APPROVAL_KINDS = ("contract", "coverage", "logic-review", "spec")
+SPEC_APPROVED = "spec-approved.md"
+SPEC_OF_PLAN = "spec-of-plan.md"
 ADDED_NOTE = 'note: act on each added flag as the contract skill says, section "4. Act on each flag"'
 
 ACTION_PROFILE = (
@@ -93,7 +96,24 @@ ACTION_UX_YES = (
     "and the report path {folder}/spec-ux-review.md. Show the findings to the owner with the question tool. "
     "Write each accepted finding into the spec and into the contract as a decision."
 )
-ACTION_UX_NO = "Run: python3 ~/.claude/tools/stage.py spec approve no-ux --spec {spec}"
+PLAN_EXISTS = (
+    "A plan for the earlier version exists. After this approval only the tasks that the change affects "
+    "are written again. The finished tasks stay."
+)
+ACTION_SPEC_CHANGED = (
+    "The spec changed after your approval. Show the owner what is different from {folder}/" + SPEC_APPROVED + ". "
+)
+ACTION_PLAN_EXISTS = f'In the message, also say: "{PLAN_EXISTS}" '
+ACTION_SPEC_APPROVAL = (
+    "In one message, tell the owner in plain words what the spec changes, list each decision of the spec that "
+    "the contract does not hold, and name the path of the spec: {spec} End the message with: "
+    '"Read it and ask what you want. Say when I may open the approval prompt." '
+    "After the reply of the owner, run: "
+    "python3 ~/.claude/tools/stage.py spec approve spec --spec {spec} "
+    "The native prompt of that command is the owner's approval; ask no choice form about it. "
+    "When the owner declines the prompt, ask in the chat what to change, and run spec next after the change. "
+    "With no change, wait at this step."
+)
 ACTION_ALL_CLOSED = (
     "read ~/.claude/workflow/stages.md, then run: python3 ~/.claude/tools/stage.py start plan --spec {spec}"
 )
@@ -122,10 +142,9 @@ class SpecCycle:
 
 @dataclass
 class Evaluation:
-    """The first open step (9 when all are closed) and the lines that describe it.
+    """The first open step (10 when all are closed) and the lines that describe it.
 
-    changed names the file that changed after the contract approval or after
-    the coverage check when that change opened step 4 or step 6.
+    changed names the file whose change after the coverage check opened step 6.
     """
 
     step: int
@@ -203,14 +222,20 @@ def read_record(cycle: SpecCycle) -> tuple[dict, str | None]:
     return (data if data is not None else {}), defect
 
 
+def replace_file(path: Path, data: bytes) -> None:
+    """Write a file through a temp file and an atomic replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".spec.", suffix=".tmp")
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+
+
 def write_record(cycle: SpecCycle, record: dict) -> None:
-    """Write the spec record through a temp file and an atomic replace."""
-    cycle.folder.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=cycle.folder, prefix=".spec.", suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump(record, handle, indent=2, ensure_ascii=False)
-        handle.write("\n")
-    os.replace(tmp, cycle.folder / RECORD_NAME)
+    text = json.dumps(record, indent=2, ensure_ascii=False) + "\n"
+    replace_file(cycle.folder / RECORD_NAME, text.encode("utf-8"))
 
 
 def approved_items(contract: dict) -> list[dict]:
@@ -230,6 +255,41 @@ def file_sha256(path: Path) -> str:
 
 def as_dict(value: object) -> dict:
     return value if isinstance(value, dict) else {}
+
+
+def approval_of(record: dict, kind: str) -> dict:
+    """Return the entry of an approval kind, or {} when the record has none."""
+    return as_dict(as_dict(record.get("approvals")).get(kind))
+
+
+def approved_spec(record: dict) -> str | None:
+    """Return the SHA-256 of the spec that the owner approved, or None."""
+    value = approval_of(record, "spec").get("spec_sha256")
+    return value if isinstance(value, str) else None
+
+
+def unapproved(cycle: SpecCycle, record: dict) -> Path | None:
+    """Return the contract or the spec whose present version has no approval, or None."""
+    contract, _ = read_listing(cycle.contract, "items")
+    approved_contract = approval_of(record, "contract").get("items_sha256")
+    if contract is None or items_sha256(approved_items(contract)) != approved_contract:
+        return cycle.contract
+    if not cycle.spec.is_file() or file_sha256(cycle.spec) != approved_spec(record):
+        return cycle.spec
+    return None
+
+
+def has_earlier_plan(folder: Path, spec: Path) -> bool:
+    """Tell whether the cycle folder holds the spec of a plan and its bytes differ from the spec."""
+    plan_spec = folder / SPEC_OF_PLAN
+    return plan_spec.exists() and plan_spec.read_bytes() != spec.read_bytes()
+
+
+def user_visible_change(spec: Path) -> str | None:
+    """Return "yes" or "no" from the User-visible change line, or None when it is absent, malformed or repeated."""
+    lines = CHANGE_LABEL.findall(spec.read_text(encoding="utf-8", errors="replace"))
+    match = CHANGE_LINE.match(lines[0]) if len(lines) == 1 else None
+    return match.group(1) if match else None
 
 
 def text_lines(text: str) -> list[str]:
@@ -287,7 +347,7 @@ def coverage_closed(record: dict, spec_hash: str, contract_hash: str) -> bool:
         return False
     if jev.get("errors") == 0:
         return True
-    approval = as_dict(as_dict(record.get("approvals")).get("coverage"))
+    approval = approval_of(record, "coverage")
     return approval.get("spec_sha256") == spec_hash and approval.get("contract_sha256") == contract_hash
 
 
@@ -300,7 +360,7 @@ def jev_failure(proc: subprocess.CompletedProcess) -> str:
 
 
 class Steps:
-    """The checks of the eight steps; each returns None for a closed step."""
+    """The checks of the nine steps; each returns None for a closed step."""
 
     def __init__(self, cycle: SpecCycle, record: dict, run_jev: bool):
         self.cycle = cycle
@@ -311,9 +371,6 @@ class Steps:
     def fill(self, text: str, **extra: str) -> str:
         cycle = self.cycle
         return text.format(name=cycle.name, spec=cycle.spec_arg, folder=f".superpowers/stages/{cycle.name}", **extra)
-
-    def approvals(self) -> dict:
-        return as_dict(self.record.get("approvals"))
 
     def profile(self) -> OpenStep | None:
         if self.questions() is None:
@@ -343,13 +400,13 @@ class Steps:
     def contract_approval(self) -> OpenStep | None:
         contract, _ = read_listing(self.cycle.contract, "items")
         items = approved_items(contract)
-        approval = as_dict(self.approvals().get("contract"))
+        approval = approval_of(self.record, "contract")
         if approval.get("items_sha256") == items_sha256(items):
             return None
         if not approval:
             return OpenStep([], self.fill(ACTION_CONTRACT_FIRST))
         self.info += item_changes(approval.get("items"), items)
-        return OpenStep([], self.fill(ACTION_CONTRACT_LATER), self.cycle.contract.name)
+        return OpenStep([], self.fill(ACTION_CONTRACT_LATER))
 
     def spec_format(self) -> OpenStep | None:
         proc = run_tool([sys.executable, str(TOOLS / "spec-check.py"), str(self.cycle.spec)], self.cycle.root)
@@ -405,16 +462,15 @@ class Steps:
         second, defect = read_verdict(folder / REVIEW_2)
         if second is None:
             return OpenStep(file_defects(folder / REVIEW_2, defect), self.fill(ACTION_REVIEW_2))
-        if second == APPROVE or "logic-review" in self.approvals():
+        if second == APPROVE or "logic-review" in as_dict(self.record.get("approvals")):
             return None
         if second == APPROVE_WITH_FIXES and not has_open_findings(folder / REVIEW_2):
             return None
         return OpenStep([], self.fill(ACTION_REVIEW_DECISION))
 
     def ux_review(self) -> OpenStep | None:
-        match = CHANGE_LINE.search(self.cycle.spec.read_text(encoding="utf-8", errors="replace"))
-        if match and match.group(1) == "no":
-            return None if "no-ux" in self.approvals() else OpenStep([], self.fill(ACTION_UX_NO))
+        if user_visible_change(self.cycle.spec) == "no":
+            return None
         report = self.cycle.folder / UX_REPORT
         if not report.is_file():
             return OpenStep([], self.fill(ACTION_UX_YES))
@@ -423,13 +479,22 @@ class Steps:
             return None
         return OpenStep([f"{UX_REPORT}: {line}" for line in text_lines(proc.stdout)], self.fill(ACTION_UX_YES))
 
+    def spec_approval(self) -> OpenStep | None:
+        approved = approved_spec(self.record)
+        if approved == file_sha256(self.cycle.spec):
+            return None
+        action = ACTION_SPEC_CHANGED if approved else ""
+        if has_earlier_plan(self.cycle.folder, self.cycle.spec):
+            action += ACTION_PLAN_EXISTS
+        return OpenStep([], self.fill(action + ACTION_SPEC_APPROVAL))
+
 
 def evaluate(cycle: SpecCycle, record: dict, run_jev: bool) -> Evaluation:
     """Return the first open step; with run_jev True a Jev run updates record["jev"] in place."""
     steps = Steps(cycle, record, run_jev)
     checks = (
         steps.profile, steps.questions, steps.answers, steps.contract_approval,
-        steps.spec_format, steps.coverage, steps.logic_review, steps.ux_review,
+        steps.spec_format, steps.coverage, steps.logic_review, steps.ux_review, steps.spec_approval,
     )
     for number, check in enumerate(checks, 1):
         found = check()
@@ -439,19 +504,20 @@ def evaluate(cycle: SpecCycle, record: dict, run_jev: bool) -> Evaluation:
 
 
 def lock_cycle(cycle: SpecCycle) -> int:
-    """Take the lock of the spec stage and return its descriptor; raise Refusal when another run holds it."""
+    """Take the lock of the spec stage and return its descriptor; wait while another run holds it."""
     created = not cycle.folder.exists()
     cycle.folder.mkdir(parents=True, exist_ok=True)
     if created:
         script = str(TOOLS / "repo-local-ignore.sh")
         subprocess.run([script, ".superpowers/"], cwd=cycle.root, capture_output=True, check=False)
     fd = os.open(cycle.folder / LOCK_NAME, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(fd)
-        raise Refusal("the spec step check already runs") from None
+    fcntl.flock(fd, fcntl.LOCK_EX)
     return fd
+
+
+def open_step_line(result: Evaluation) -> str:
+    """Return the refusal text that names the open step."""
+    return f"the spec stage is not done: step {result.step} ({STEP_NAMES[result.step - 1]}) is open; run stage.py spec next"
 
 
 def render(result: Evaluation) -> str:
@@ -498,14 +564,30 @@ def refuse_approval(cycle: SpecCycle, record: dict, kind: str) -> None:
             current = False
         if not (current and count(jev, "missing") == 0 and (count(jev, "errors") or 0) > 0):
             raise Refusal("the coverage check has no open error")
-    elif kind == "no-ux":
-        match = CHANGE_LINE.search(cycle.spec.read_text(encoding="utf-8", errors="replace")) if cycle.spec.is_file() else None
-        if not match or match.group(1) != "no":
-            raise Refusal("the spec says User-visible change: yes")
+    elif kind == "spec":
+        result = evaluate(cycle, record, run_jev=False)
+        if result.step < len(STEP_NAMES):
+            raise Refusal(open_step_line(result))
     else:
         verdict, _ = read_verdict(cycle.folder / REVIEW_2)
         if verdict is None or verdict == APPROVE:
             raise Refusal("round 2 of the logic review has no open verdict")
+
+
+def keep_approved_spec(cycle: SpecCycle, record: dict) -> str:
+    """Copy the spec into the cycle folder and return the SHA-256 of the copied bytes.
+
+    A finished plan with no recorded version belongs to the first approved spec, so that approval also writes
+    the spec of the plan.
+    """
+    data = cycle.spec.read_bytes()
+    plan, _ = read_object(cycle.folder / "plan.json")
+    plan_spec = cycle.folder / SPEC_OF_PLAN
+    unversioned = plan is not None and plan.get("status") == "done" and "spec_sha256" not in plan
+    if unversioned and approved_spec(record) is None and not plan_spec.exists():
+        replace_file(plan_spec, data)
+    replace_file(cycle.folder / SPEC_APPROVED, data)
+    return hashlib.sha256(data).hexdigest()
 
 
 def approve(kind: str, spec_arg: str, cwd: Path) -> int:
@@ -522,6 +604,8 @@ def approve(kind: str, spec_arg: str, cwd: Path) -> int:
             entry.update(items_sha256=items_sha256(items), items=items)
         elif kind == "coverage":
             entry.update(spec_sha256=file_sha256(cycle.spec), contract_sha256=file_sha256(cycle.contract))
+        elif kind == "spec":
+            entry.update(spec_sha256=keep_approved_spec(cycle, record))
         approvals = as_dict(record.get("approvals"))
         approvals[kind] = entry
         record["approvals"] = approvals

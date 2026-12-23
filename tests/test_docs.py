@@ -544,6 +544,17 @@ class DocsTest(unittest.TestCase):
         for needle in needles:
             self.assertIn(needle, stages)
 
+    def test_stages_names_the_two_approvals_of_the_spec_stage(self):
+        approvals = joined(text("workflow/stages.md")).split("## Approvals")[1].split("## Questions")[0]
+        for needle in (
+            "The owner approves the contract and the finished spec, each in its own native prompt.",
+            "only after the reply of the owner",
+            "A changed spec needs a new approval.",
+            "the owner has not approved the present version of",
+        ):
+            self.assertIn(needle, approvals)
+        self.assertIn("the owner has not approved the present version of", text("tools/stage.py"))
+
     def test_end_of_cycle_splits_between_stage_and_main_session(self):
         execution = joined(text("workflow/execution.md"))
         end_of_cycle = execution.split("### 7. End of cycle")[1]

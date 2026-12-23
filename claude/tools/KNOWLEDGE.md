@@ -13,6 +13,7 @@
 - the items of a report that the stage settles, their records in the driver state, the log and the focus: `claude/tools/_settled.py`
 - the command `stage.py task settle`, which writes these records: `claude/tools/_task_settle.py`
 - format of a design spec and of its section of numbers: `claude/tools/spec-check.py`
+- the steps of the spec stage and the approvals of the owner: `claude/tools/spec_steps.py`
 - format of the session logs: `claude/tools/_transcripts.py`
 - copies of code, the list of known copies and the map check: `claude/tools/copy_check.py`
 - the threat model of a project and the facts at the merge base: `claude/tools/threat_model.py`

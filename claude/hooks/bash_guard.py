@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import NamedTuple
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -50,9 +51,10 @@ except Exception as _exc:
 try:
     from _destructive import _SHELLS, Verdict, _shell_args, classify  # noqa: E402
     from _paths import (  # noqa: E402
-        FOLDER_TEXT, GUARD_TEXT, HOME, REPEAT_TEXT, SEPARATE_TEXT, STAGE_SESSION_VAR, STATE_DIR, approve_guards,
-        cleanup, focus_allows, focus_denial, focus_file, guard_asks, guard_hits, has_grant, is_protected, load_focus,
-        main_repo_root, marker_path, marker_root, plain_word, release_prompt, ungranted_guards, unreadable_focus,
+        FOLDER_TEXT, GUARD_TEXT, HOME, REPEAT_TEXT, SEPARATE_TEXT, STAGE_SESSION_VAR, STATE_DIR, TOOLS_DIR,
+        approve_guards, cleanup, focus_allows, focus_denial, focus_file, guard_asks, guard_hits, has_grant,
+        is_protected, load_focus, main_repo_root, marker_path, marker_root, plain_word, release_prompt,
+        ungranted_guards, unreadable_focus,
     )
     from _shell import TMP_MARKER, ParseError, Segment, command_word, expand, parse, substitutions  # noqa: E402
     _PARSER_READY = True
@@ -69,7 +71,7 @@ _GIT_OPTIONS_WITH_ARG = {"-c", "--git-dir", "--work-tree", "--namespace"}
 _HEREDOC_MESSAGE = re.compile(r"\$\(\s*cat\s*<<-?\s*(['\"]?)(\w+)\1[ \t]*\n(.*?)\n[ \t]*\2[ \t]*\n?\s*\)", re.S)
 _SHORT_MESSAGE_FLAGS = re.compile(r"-[a-zA-Z]*m")
 _SPEC_APPROVE = re.compile(r"spec\s+approve\b")
-_SPEC_APPROVE_KIND = re.compile(r"spec\s+approve\s+(contract|coverage|no-ux|logic-review)\b")
+_SPEC_APPROVE_KIND = re.compile(r"spec\s+approve\s+(contract|coverage|logic-review|spec)\b")
 _SPEC_OPTION = re.compile(r"--spec\s+(\S+)")
 _APPROVE_WORD = re.compile(r"\bapprove\b")
 _REPO_OPTION = re.compile(r"--repo(?:=|\s+)(\S+)")
@@ -90,13 +92,24 @@ _SPEC_APPROVE_TEXTS = {
         "this records that the plan stage of {name} may start although Jev returned {count} errors. "
         "Declining records nothing."
     ),
-    "no-ux": (
-        "this records that the spec of {name} changes nothing a user sees, so the UX review is skipped. "
-        "Declining records nothing."
-    ),
     "logic-review": (
         "this records that you decided the findings that are open after round 2 of the logic review "
         "of {name}. Declining records nothing."
+    ),
+    "spec": (
+        "this approves the finished spec of {name}. {change} After this, the plan, the code and the final review "
+        "follow each other without your approval. They wait for you only when a question comes back, when a "
+        "protected file is needed, or when a dangerous security finding needs your decision. If the plan edits "
+        "~/.claude, you are asked for that permission at the start of the code and of the final review. "
+        "{plan}Declining records nothing."
+    ),
+}
+_SPEC_CHANGE_TEXTS = {
+    "yes": "The spec says that it changes what a user sees or does.",
+    "no": "The spec says that it changes nothing that a user sees or does, so no UX review ran.",
+    None: (
+        "It could not be read whether the spec changes something for a user. Decline, and ask the agent to "
+        "check the path and the line User-visible change."
     ),
 }
 _SPEC_APPROVE_GENERIC = "this records an approval of the spec stage. Declining records nothing."
@@ -834,16 +847,31 @@ def _json_object(path: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _spec_sentences(spec_arg: str, cwd: str) -> tuple[str, str]:
+    """Return the prompt sentences about the user-visible change and about a plan for an earlier version."""
+    sys.path.insert(0, TOOLS_DIR)
+    try:
+        from spec_steps import PLAN_EXISTS, has_earlier_plan, locate, user_visible_change
+        cycle = locate(spec_arg, Path(cwd))
+        change = _SPEC_CHANGE_TEXTS[user_visible_change(cycle.spec)]
+        return change, f"{PLAN_EXISTS} " if has_earlier_plan(cycle.folder, cycle.spec) else ""
+    except Exception:
+        # The prompt itself tells the owner to decline.
+        return _SPEC_CHANGE_TEXTS[None], ""
+
+
 def _spec_approve_reason(command: str, cwd: str) -> str:
     """Return the prompt text for a spec approval command; unreadable files show ? in the counts."""
     kind = _SPEC_APPROVE_KIND.search(command)
     option = _SPEC_OPTION.search(command)
     if not kind or not option:
         return _SPEC_APPROVE_GENERIC
-    spec = os.path.realpath(os.path.join(cwd, option.group(1).strip("'\"")))
+    spec_arg = option.group(1).strip("'\"")
+    spec = os.path.realpath(os.path.join(cwd, spec_arg))
     base = os.path.basename(spec)
     name = base[: -len("-design.md")] if base.endswith("-design.md") else base
     shown: object = "?"
+    change = plan = ""
     if kind.group(1) == "contract":
         items = _json_object(os.path.join(os.path.dirname(spec), f"{name}-contract.json")).get("items")
         if isinstance(items, list):
@@ -854,7 +882,9 @@ def _spec_approve_reason(command: str, cwd: str) -> str:
         errors = jev.get("errors") if isinstance(jev, dict) else None
         if isinstance(errors, int) and not isinstance(errors, bool):
             shown = errors
-    return _SPEC_APPROVE_TEXTS[kind.group(1)].format(name=name, count=shown)
+    elif kind.group(1) == "spec":
+        change, plan = _spec_sentences(spec_arg, cwd)
+    return _SPEC_APPROVE_TEXTS[kind.group(1)].format(name=name, count=shown, change=change, plan=plan)
 
 
 def _short_path_counts(folder: str, change_type: list[str]) -> str | None:

@@ -33,11 +33,13 @@ After each exit, run `stage.py show <stage> (--spec <spec> | --plan <plan>)`. `s
   - "Stop the cycle: the branch and the draft pull request stay as they are"
 
   For the first two options, run `start` again. In state `blocked` or `failed`, `start` begins a new session.
-- `4` (refusal): the state is unchanged. Read the message. Common causes: the stage already runs, the previous stage is not `done`, or the answers file is missing. Tell the owner the cause in the owner's language.
+- `4` (refusal): the state is unchanged. Read the message. Common causes: the stage already runs, the previous stage is not `done`, the answers file is missing, or the present spec has no approval (see "Approvals"). Tell the owner the cause in the owner's language.
 - `64` (usage error): fix the arguments. No session started.
 
 ## Approvals
 
+- The owner approves the contract and the finished spec, each in its own native prompt. `stage.py spec next` prints the command of each approval. Open the prompt of the finished spec only after the reply of the owner to your message about the spec.
+- A changed spec needs a new approval. When `start` or `resume` exits with `4` and says "the owner has not approved the present version of", run the `spec next` command that the text names and do what it prints.
 - Before a stage starts, ask the owner in one batch for every approval the stage needs. The batch holds one item: the config gate.
 - `bash_guard.py` always asks for a command that runs `stage.py` with `--grant-config`. That native prompt is the owner's approval. No choice form asks about it a second time.
 - When the owner declines the prompt, ask one choice form with these options:

@@ -1,16 +1,17 @@
-"""stage.py spec approve: the four owner approvals of the spec stage."""
+"""stage.py spec approve: the owner approvals of the spec stage."""
 from __future__ import annotations
 
-import fcntl
+import hashlib
 import json
-import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from tests.helpers import TOOLS
 from tests.stage_helpers import (
     NEEDS_PROFILE_LIBS,
     HAS_PROFILE_LIBS,
@@ -22,6 +23,9 @@ from tests.stage_helpers import (
     run_stage,
     stage_repo,
 )
+
+sys.path.insert(0, str(TOOLS))
+from spec_steps import STEP_NAMES  # noqa: E402
 
 NAME = "2026-10-19-x"
 FOLDER = f".superpowers/stages/{NAME}"
@@ -74,7 +78,7 @@ class SpecApproveTest(unittest.TestCase):
         self.assertRegex(approval.pop("time"), TIME)
         self.assertEqual(approval, {"items_sha256": items_hash([APPROVED_ITEM]), "items": [APPROVED_ITEM]})
         nxt = run_stage(["spec", "next", "--spec", SPEC_REL], self.repo, self.home, self.env)
-        self.assertNotIn("spec step 4 of 8", nxt.stdout)
+        self.assertNotIn("spec step 4 of 9", nxt.stdout)
         self.assertGreaterEqual(self.record()["step"], 5)
 
         build_spec_cycle(self.repo, 6)
@@ -85,12 +89,6 @@ class SpecApproveTest(unittest.TestCase):
         jev = self.record()["jev"]
         self.assertRegex(approval.pop("time"), TIME)
         self.assertEqual(approval, {"spec_sha256": jev["spec_sha256"], "contract_sha256": jev["contract_sha256"]})
-
-        build_spec_cycle(self.repo, 7)
-        result = self.approve("no-ux")
-        self.assertEqual((result.returncode, result.stdout), (0, "recorded: no-ux\n"), result.stderr)
-        self.assertRegex(self.record()["approvals"]["no-ux"].pop("time"), TIME)
-        self.assertIn("contract", self.record()["approvals"])
 
         build_spec_cycle(self.repo, 6)
         (self.folder / "spec-logic-review-1.md").write_text(REVISE)
@@ -103,9 +101,6 @@ class SpecApproveTest(unittest.TestCase):
         def stale_spec():
             self.set_jev(errors=2, spec_sha256="0" * 64)
 
-        def yes_line():
-            self.spec.write_text(self.spec.read_text().replace("change: no", "change: yes"))
-
         def review_2(text):
             return lambda: (self.folder / "spec-logic-review-2.md").write_text(text)
 
@@ -114,7 +109,6 @@ class SpecApproveTest(unittest.TestCase):
             ("errors 0", 6, None, "coverage", NO_COVERAGE_ERROR),
             ("older spec hash", 6, stale_spec, "coverage", NO_COVERAGE_ERROR),
             ("missing 1", 6, lambda: self.set_jev(missing=1, errors=2), "coverage", NO_COVERAGE_ERROR),
-            ("ux yes", 7, yes_line, "no-ux", "stage.py: the spec says User-visible change: yes\n"),
             ("no round 2", 7, None, "logic-review", "stage.py: round 2 of the logic review has no open verdict\n"),
             ("round 2 approve", 7, review_2(APPROVE), "logic-review",
              "stage.py: round 2 of the logic review has no open verdict\n"),
@@ -129,15 +123,57 @@ class SpecApproveTest(unittest.TestCase):
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (4, "", error))
                 self.assertEqual((self.folder / "spec.json").read_bytes(), before)
 
-    def test_approve_waits_for_no_one(self):
-        build_spec_cycle(self.repo, 7)
-        fd = os.open(self.folder / "spec.lock", os.O_CREAT | os.O_RDWR, 0o600)
-        self.addCleanup(os.close, fd)
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        before = (self.folder / "spec.json").read_bytes()
-        result = self.approve("no-ux")
-        self.assertEqual((result.returncode, result.stderr), (4, "stage.py: the spec step check already runs\n"))
-        self.assertEqual((self.folder / "spec.json").read_bytes(), before)
+    def test_the_spec_is_refused_while_a_step_is_open(self):
+        for closed in range(8):
+            with self.subTest(closed=closed):
+                build_spec_cycle(self.repo, closed)
+                before = (self.folder / "spec.json").read_bytes()
+                result = self.approve("spec")
+                error = (f"stage.py: the spec stage is not done: step {closed + 1} ({STEP_NAMES[closed]}) is open; "
+                         "run stage.py spec next\n")
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (4, "", error))
+                self.assertEqual((self.folder / "spec.json").read_bytes(), before)
+                self.assertFalse((self.folder / "spec-approved.md").exists())
+
+    def test_the_approval_of_the_spec(self):
+        build_spec_cycle(self.repo, 8)
+        for run in ("first", "nothing changed"):
+            with self.subTest(run):
+                result = self.approve("spec")
+                self.assertEqual((result.returncode, result.stdout), (0, "recorded: spec\n"), result.stderr)
+                approval = self.record()["approvals"]["spec"]
+                self.assertRegex(approval.pop("time"), TIME)
+                self.assertEqual(approval, {"spec_sha256": hashlib.sha256(self.spec.read_bytes()).hexdigest()})
+                self.assertEqual((self.folder / "spec-approved.md").read_bytes(), self.spec.read_bytes())
+                self.assertFalse((self.folder / "spec-of-plan.md").exists())
+
+    def test_the_first_approval_after_a_finished_plan_keeps_the_spec_of_the_plan(self):
+        rows = [
+            ("done", {"status": "done"}, None, False, True),
+            ("done with a version", {"status": "done", "spec_sha256": "0" * 64}, None, False, False),
+            ("failed", {"status": "failed"}, None, False, False),
+            ("a copy exists", {"status": "done"}, "# Old\n", False, False),
+            ("a later approval", {"status": "done"}, None, True, False),
+        ]
+        target = self.folder / "spec-of-plan.md"
+        for label, plan, copy, approved_before, written in rows:
+            with self.subTest(label):
+                build_spec_cycle(self.repo, 8)
+                (self.folder / "plan.json").write_text(json.dumps(plan))
+                if copy is not None:
+                    target.write_text(copy)
+                if approved_before:
+                    approvals = self.record()["approvals"]
+                    self.update_record(approvals={**approvals, "spec": {"spec_sha256": "0" * 64}})
+                self.assertEqual(self.approve("spec").returncode, 0)
+                found = target.read_text() if target.exists() else None
+                self.assertEqual(found, self.spec.read_text() if written else copy)
+
+    def test_unknown_kinds(self):
+        build_spec_cycle(self.repo, 8)
+        for kind in ("no-ux", "no-analyzers"):
+            with self.subTest(kind):
+                self.assertEqual(self.approve(kind).returncode, 64)
 
 
 if __name__ == "__main__":
