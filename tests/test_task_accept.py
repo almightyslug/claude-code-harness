@@ -280,7 +280,8 @@ class AcceptTest(unittest.TestCase):
         return implementer_report(d, "done", files_changed=["a.txt", "z.txt"])
 
     def test_returned_reports(self):
-        merge = "findings finding 1 and finding 2 share class class-a: merge them into one finding that lists every location"
+        bad_id = "findings[0] id must be one word with no space, such as F1"
+        merge = "findings finding-1 and finding-2 share class class-a: merge them into one finding that lists every location"
         rows = [
             ("route refusal", "re-review", 1, {1: fix_block("F1")}, REVIEWER, "re-reviewer",
              re_review([], "approve"), "re-review lacks the finding F1 of the previous fix round", []),
@@ -291,6 +292,10 @@ class AcceptTest(unittest.TestCase):
              "injection marker: instruction override", [SECRET, "ignore previous"]),
             ("shared class", "review", 0, {}, REVIEWER, "task-reviewer",
              reviewer_report([finding("F7x"), finding("F8x")], "changes_requested"), merge, ["F7x", "F8x"]),
+            ("empty id", "review", 0, {}, REVIEWER, "task-reviewer",
+             reviewer_report([finding("")], "changes_requested"), bad_id, []),
+            ("id with a space", "review", 0, {}, REVIEWER, "task-reviewer",
+             reviewer_report([finding(f"F {SECRET}")], "changes_requested"), bad_id, [SECRET]),
         ]
         for name, phase, rnd, fix_files, agent_id, agent_type, message, defect, hidden in rows:
             with self.subTest(name):

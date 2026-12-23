@@ -277,6 +277,18 @@ class ValidatorTests(unittest.TestCase):
         report = reviewer(findings=[finding(**{"class": "Bad Label"})])
         self.assertTrue(any("class" in d for d in check(report, "task-reviewer")))
 
+    def test_finding_id_is_one_word(self):
+        want = ["findings[0] id must be one word with no space, such as F1"]
+        for scope in ("task", "re-review", "branch"):
+            for fid in ("", " ", "\t\n", "\u00a0", "F 1", "F1 ", " F1", "F1\n", "F1\u2003b", "F1\x1fb"):
+                with self.subTest(scope=scope, id=fid):
+                    self.assertEqual(defects_of(finding(id=fid), scope), want)
+            for fid in ("F1", "T6-1", "T2-R1-3", "K1", "P-1", "B1-plan-text", "literal-entry", "F1.", "#3"):
+                with self.subTest(scope=scope, id=fid):
+                    self.assertEqual(defects_of(finding(id=fid), scope), [])
+        self.assertEqual(defects_of(finding(id="", where="Task 3"), "plan"), want)
+        self.assertEqual(defects_of(finding(id="", severity="minor")), want)
+
     def test_outside_is_file_line_list(self):
         def defects(outside, scope="task", agent="task-reviewer"):
             return check(reviewer(scope=scope, findings=[finding(outside=outside)]), agent)

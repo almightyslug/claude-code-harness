@@ -19,7 +19,7 @@ from _assessment import LAST_ROUND  # noqa: E402
 from _findings_log import (  # noqa: E402
     entry_assessment, entry_value, entry_values, one_line, shown_path, title_and_place, write_log,
 )
-from _reports import PROPOSAL_KEYS, SEVERITIES  # noqa: E402
+from _reports import FINDING_ID, PROPOSAL_KEYS, SEVERITIES  # noqa: E402
 from _state import replace_json  # noqa: E402
 
 TRIES_AFTER_REFUSAL = 2
@@ -30,7 +30,7 @@ FINAL_PREFIX = "final"
 NOT_KEPT = "not kept"  # the recorded state of a path that is there and is no file or link, such as a submodule
 SUBMODULE_MODE = "160000"
 TASK_FIX_FILE = re.compile(r"(task-\d+)-fix-round-(\d+)\.md")
-BLOCK_HEADING = re.compile(r"## (\S+)\. (.*)")
+BLOCK_HEADING = re.compile(rf"## ({FINDING_ID.pattern})\. (.*)")
 FINDINGS_FILE = re.compile(rf"(task-\d+|{FINAL_PREFIX})-findings-(\d+)\.json")
 STOPPED_FINDING = re.compile(
     r"(?m)^  - (?P<id>\S+)\. (?P<title>.*) \((?P<severity>\w+)\) at (?P<where>.*?)\. "

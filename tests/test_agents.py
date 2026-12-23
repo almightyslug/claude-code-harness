@@ -56,6 +56,12 @@ class AgentFilesTest(unittest.TestCase):
             self.assertEqual(fields["name"], name)
             self.assertIn(SCHEMA_TEXT[role], body)
 
+    def test_reviewers_know_the_form_of_a_finding_id(self):
+        for name, (role, _scope) in SCHEMA_AGENTS.items():
+            if role == "reviewer":
+                with self.subTest(agent=name):
+                    self.assertIn('"id": "<one word with no space, such as F1>", "title"', read_agent(name)[1])
+
     def test_agents_explain_the_topics_of_their_schema(self):
         for name, (role, _scope) in SCHEMA_AGENTS.items():
             if name == "proposal-reviewer":

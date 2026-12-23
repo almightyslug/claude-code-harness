@@ -107,7 +107,7 @@ Your final hand-back is one bare JSON object with no Markdown fence and no text 
   "scope": "task | re-review | branch | plan",
   "verdict": "approve | changes_requested | blocked",
   "findings": [{
-    "id": "", "title": "", "severity": "critical | important | minor",
+    "id": "<one word with no space, such as F1>", "title": "", "severity": "critical | important | minor",
     "kind": "spec | quality | security",
     "where": "", "what": "", "why": "",
     "in_task": true, "state": "open | addressed | not_addressed",

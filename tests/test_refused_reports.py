@@ -175,6 +175,8 @@ class RefusedReportsTest(SecurityCase):
             ("its title on one line", item(title="One\n title"), {**kept, "title": "One title"}, False),
             ("its place", no_id, {**kept, "where": "src/a.py:2"}, False),
             ("an id that is no text", item(id=5), {**kept, "title": "One title"}, False),
+            ("an id with a space", item(id="F 1"), {**kept, "title": "One title"}, False),
+            ("nothing of it, and an id with a space", item(id="F 1"), kept, True),
             ("a place that is no text", item(where=5), {**kept, "title": "One title"}, False),
             ("a place with a semicolon at its end", item(where="src/a.py:2;"), {**kept, "where": "src/a.py:2"}, False),
             ("a longer line number", no_id, {**kept, "where": "src/a.py:20"}, True),

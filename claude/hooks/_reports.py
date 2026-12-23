@@ -173,7 +173,7 @@ SCHEMA_TEXT = {
   "scope": "task | re-review | branch | plan",
   "verdict": "approve | changes_requested | blocked",
   "findings": [{
-    "id": "", "title": "", "severity": "critical | important | minor",
+    "id": "<one word with no space, such as F1>", "title": "", "severity": "critical | important | minor",
     "kind": "spec | quality | security",
     "where": "", "what": "", "why": "",
     "in_task": true, "state": "open | addressed | not_addressed",
@@ -233,6 +233,7 @@ CLOSES = ("case", "class")
 PATH_TEXTS = ("component", "who", "entry", "reaches", "class_point")
 PATH_CHOICES = {"stride": STRIDE, "damage": DAMAGES, "ease": EASES, "closes": CLOSES}
 PROFILE_GAP = "profile-gap"
+FINDING_ID = re.compile(r"\S+")
 CLASS_LABEL = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 TEST_KEYS = ("id", "red", "green")
 PARKED_KEYS = ("what", "where", "why")
@@ -376,9 +377,14 @@ def _is_held(refused, findings):
               for place in _places([item["where"], *item.get("outside", [])])}
     if places and places <= listed:
         return True
-    if isinstance(finding_id, str) and finding_id:
+    if is_finding_id(finding_id):
         return any(item["id"] == finding_id for item in findings)
     return not (title or places) or any(_one_line(item["title"]) == title for item in findings)
+
+
+def is_finding_id(value):
+    """Return True when the heading of a fix-round block can hold the value as its id."""
+    return isinstance(value, str) and bool(FINDING_ID.fullmatch(value))
 
 
 def is_label(value):
@@ -659,6 +665,8 @@ def _validate_finding(finding, index, scope):
         defects += [label + " " + d for d in _enum(finding["state"], STATES, "state")]
     elif scope == "re-review":
         defects.append(label + " lacks state, which a re-review needs on every finding")
+    if not is_finding_id(finding["id"]):
+        defects.append(label + " id must be one word with no space, such as F1")
     if not CLASS_LABEL.match(finding["class"]):
         defects.append(label + " class must be a lowercase label of words joined by hyphens")
     defects += [label + " " + d for d in _outside_defects(finding, scope)]
