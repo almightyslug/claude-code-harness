@@ -39,12 +39,11 @@ A repo's own CLAUDE.md wins on conflict.
    When a task changes a folder that a document describes (its first line is
    `<!-- describes: <folder>/ ... -->`), its file list names this document, and
    the task corrects what becomes untrue in it.
-   Missing analyzers of `practices-check.py`: Task 1 names them in one line
-   `Analyzers: <item id>, ...` and its `Modify:` line names each file that a
-   command item calls; an analyzer that `Checks:` cannot reach goes into that
-   line. Task 1 records old findings as exceptions at the line or item, as
-   `~/.claude/practices/common.md` says, formats the whole repository, and
-   names the command that lists the exceptions in `CLAUDE.md` or `AGENTS.md`.
+   The project decides about its analyzers. The plan check prints one
+   `Recommended:` line for each analyzer that `practices-check.py` does not
+   find. The plan adds one only when the spec or the owner asks for it.
+   A task that adds an analyzer records old findings as exceptions at the line
+   or item, as `~/.claude/practices/common.md` says.
 3. Plan check: run `node ~/.claude/tools/plan-check.mjs check <plan>` first.
    Fix every reported defect and read every `No test:` reason. When the check
    exits 0, dispatch `subagent_type: plan-reviewer` on Opus 5.5 (opus)

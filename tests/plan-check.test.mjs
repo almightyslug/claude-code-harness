@@ -409,11 +409,10 @@ function analyzerRepo(files, planText) {
 	return { repo, plan: path.join(repo, "docs", "superpowers", "plans", "x.md") };
 }
 
-function analyzerPlan({ checks = "make check", analyzers = "", modify = ["Makefile"], spec = "" }) {
-	const files = modify.map((f) => `- Modify: \`${f}\`\n`).join("");
+function analyzerPlan({ checks = "make check" } = {}) {
 	return (
-		`**Checks:** \`${checks}\`\n${TITLE}${spec}\n### Task 1: T\n\n**Model:** sonnet\n**Depends on:** none\n${analyzers}\n` +
-		`**Files:**\n${files}\n- [ ] **Step 1: Write the failing test**\n\nExpected: FAIL\n`
+		`**Checks:** \`${checks}\`\n${TITLE}\n### Task 1: T\n\n**Model:** sonnet\n**Depends on:** none\n\n` +
+		`**Files:**\n- Modify: \`Makefile\`\n\n- [ ] **Step 1: Write the failing test**\n\nExpected: FAIL\n`
 	);
 }
 
@@ -423,115 +422,27 @@ const PY_FILES = {
 	"copy_check.py": readFileSync(path.join(here, "..", "claude", "tools", "copy_check.py"), "utf8"),
 	"known-copies.json": '{"version": 1, "entries": []}\n',
 };
-const MISSING_PY = ["python-ruff-format", "python-ruff-check", "python-ruff-rules", "python-mypy-strict"];
-const taskLines = (res) => res.stdout.split("\n").filter((l) => l.startsWith("Task 1:"));
-const SKIP_LINE =
-	"Analyzers: to skip the analyzer check for this cycle, the owner runs python3 ~/.claude/tools/stage.py spec approve no-analyzers --spec";
+const GRAPH = "Graph: 1 tasks, longest chain 1: 1";
 
-test("check names a configuration item that Task 1 does not name", () => {
-	const analyzers = "**Analyzers:** python-ruff-format, python-ruff-check, python-ruff-rules, python-mypy\n";
-	const spec = "**Spec:** `docs/superpowers/specs/x-design.md`\n";
-	const { repo, plan } = analyzerRepo(PY_FILES, analyzerPlan({ analyzers, spec }));
-	const res = run(["check", plan], { cwd: repo });
-	assert.equal(res.status, 1, res.stdout + res.stderr);
-	assert.deepEqual(res.stdout.split("\n").filter(Boolean), [
-		"Task 1: Analyzers: does not name the missing item python-mypy-strict",
-		`${SKIP_LINE} docs/superpowers/specs/x-design.md`,
-	]);
-});
-
-test("check prints the skip line with the spec placeholder when the plan names no spec", () => {
-	const { repo, plan } = analyzerRepo(PY_FILES, analyzerPlan({}));
-	const res = run(["check", plan], { cwd: repo });
-	assert.ok(res.stdout.split("\n").includes(`${SKIP_LINE} <spec>`), res.stdout);
-});
-
-test("check passes when Task 1 names every item and the called file", () => {
-	const analyzers = `**Analyzers:** ${MISSING_PY.join(", ")}\n`;
-	const { repo, plan } = analyzerRepo(PY_FILES, analyzerPlan({ analyzers }));
+test("check recommends each missing analyzer and passes", () => {
+	const { repo, plan } = analyzerRepo(PY_FILES, analyzerPlan());
 	const res = run(["check", plan], { cwd: repo });
 	assert.equal(res.status, 0, res.stdout + res.stderr);
-	assert.equal(res.stdout, "Graph: 1 tasks, longest chain 1: 1\n");
-});
-
-test("check needs the called file in the Modify line of Task 1", () => {
-	const analyzers = `**Analyzers:** ${MISSING_PY.join(", ")}\n`;
-	const { repo, plan } = analyzerRepo(PY_FILES, analyzerPlan({ analyzers, modify: ["a.py"] }));
-	const res = run(["check", plan], { cwd: repo });
-	assert.equal(res.status, 1, res.stdout + res.stderr);
-	assert.deepEqual(taskLines(res), [
-		"Task 1: Modify: does not name Makefile, which the Checks: command calls for python-ruff-format",
-		"Task 1: Modify: does not name Makefile, which the Checks: command calls for python-ruff-check",
-	]);
-});
-
-test("check reports an analyzer that the Checks line cannot reach", () => {
-	const analyzers = "**Analyzers:** python-ruff-rules, python-mypy-strict\n";
-	const { repo, plan } = analyzerRepo(PY_FILES, analyzerPlan({ checks: "pytest", analyzers }));
-	const res = run(["check", plan], { cwd: repo });
-	assert.equal(res.status, 1, res.stdout + res.stderr);
-	const lines = res.stdout.split("\n");
-	assert.ok(lines.includes("Checks: does not run mypy; add it to the Checks: line"), res.stdout);
-	assert.ok(lines.includes("Checks: does not run ruff format --check; add it to the Checks: line"), res.stdout);
-	assert.ok(!res.stdout.includes("python-mypy\n"));
-	assert.deepEqual(taskLines(res), []);
-});
-
-test("check carries an error of practices-check", () => {
-	const { repo, plan } = analyzerRepo({ ...PY_FILES, "pyproject.toml": "" }, analyzerPlan({}));
-	const res = run(["check", plan], { cwd: repo });
-	assert.equal(res.status, 1, res.stdout + res.stderr);
-	assert.match(res.stdout, /^practices-check: pyproject\.toml: the file is empty/m);
-});
-
-function writeRecord(repo, content) {
-	const record = path.join(repo, ".superpowers", "stages", "x", "spec.json");
-	mkdirSync(path.dirname(record), { recursive: true });
-	writeFileSync(record, content);
-}
-
-test("check skips the analyzers that the owner declined", () => {
-	const { repo, plan } = analyzerRepo(PY_FILES, analyzerPlan({}));
-	writeRecord(repo, JSON.stringify({ approvals: { "no-analyzers": { at: "now" } } }));
-	const res = run(["check", plan], { cwd: repo });
-	assert.equal(res.status, 0, res.stdout + res.stderr);
-	assert.equal(
-		res.stdout,
-		"Analyzers: declined by the owner for this cycle\nGraph: 1 tasks, longest chain 1: 1\n",
+	const lines = res.stdout.split("\n").filter(Boolean);
+	assert.equal(lines.pop(), GRAPH);
+	assert.deepEqual(
+		lines.map((line) => line.match(/^Recommended: missing (\S+) \(/)?.[1]),
+		["python-ruff-format", "python-ruff-check", "python-ruff-rules", "python-mypy-strict"],
 	);
 });
 
-for (const [name, content] of [
-	["malformed", "{"],
-	["not an object", "[]"],
-	["without the approval", JSON.stringify({ approvals: { contract: {} } })],
-]) {
-	test(`check runs the analyzers when the record is ${name}`, () => {
-		const { repo, plan } = analyzerRepo(PY_FILES, analyzerPlan({}));
-		writeRecord(repo, content);
-		const res = run(["check", plan], { cwd: repo });
-		assert.equal(res.status, 1, res.stdout + res.stderr);
-		assert.match(res.stdout, /^Task 1: Analyzers: does not name the missing item/m);
-		assert.ok(!res.stdout.includes("declined"));
-	});
-}
-
-const ANALYZER_FORMS = [
-	["bold with a space", (ids) => `**Analyzers:** ${ids.join(", ")}`],
-	["plain with a space", (ids) => `Analyzers: ${ids.join(", ")}`],
-	["irregular spaces", (ids) => `**Analyzers:**  ${ids.join(" ,")}`],
-	["no spaces", (ids) => `Analyzers: ${ids.join(",")}`],
-];
-for (const [name, form] of ANALYZER_FORMS) {
-	test(`check reads every form of the Analyzers line: ${name}`, () => {
-		const left = MISSING_PY.filter((id) => id !== "python-mypy-strict");
-		const { repo, plan } = analyzerRepo(PY_FILES, analyzerPlan({ analyzers: `${form(left)}\n` }));
-		const res = run(["check", plan], { cwd: repo });
-		assert.deepEqual(taskLines(res), [
-			"Task 1: Analyzers: does not name the missing item python-mypy-strict",
-		]);
-	});
-}
+test("check prints the recommendations next to a defect of the plan", () => {
+	const { repo, plan } = analyzerRepo(PY_FILES, analyzerPlan().replace("**Model:** sonnet\n", ""));
+	const res = run(["check", plan], { cwd: repo });
+	assert.equal(res.status, 1, res.stdout + res.stderr);
+	assert.match(res.stdout, /^Task 1: no Model: line$/m);
+	assert.match(res.stdout, /^Recommended: missing python-ruff-format /m);
+});
 
 function fakePython(script) {
 	const bin = mkdtempSync(path.join(tmpdir(), "plan-check-bin-"));
@@ -539,39 +450,35 @@ function fakePython(script) {
 	return { PATH: `${bin}:${process.env.PATH}` };
 }
 
-test("check fails on a practices-check crash", () => {
-	const { repo, plan } = analyzerRepo(PY_FILES, analyzerPlan({}));
-	const res = run(["check", plan], { cwd: repo, env: fakePython("#!/bin/sh\necho boom >&2\nexit 1\n") });
-	assert.equal(res.status, 1, res.stdout + res.stderr);
-	assert.match(res.stdout, /^practices-check: unexpected output: exit 1$/m);
-});
-
-test("check fails on a practices-check line that matches no form", () => {
-	const { repo, plan } = analyzerRepo(PY_FILES, analyzerPlan({}));
-	const res = run(["check", plan], { cwd: repo, env: fakePython("#!/bin/sh\necho strange\nexit 1\n") });
-	assert.match(res.stdout, /^practices-check: unexpected output: strange$/m);
-});
+for (const [name, files, script, line] of [
+	["an error", { "pyproject.toml": "" }, null, "practices-check: pyproject.toml: the file is empty"],
+	["a crash", {}, "#!/bin/sh\necho boom >&2\nexit 1\n", "practices-check: exit 1"],
+]) {
+	test(`check passes and names ${name} of practices-check`, () => {
+		const { repo, plan } = analyzerRepo({ ...PY_FILES, ...files }, analyzerPlan());
+		const res = run(["check", plan], { cwd: repo, env: script ? fakePython(script) : {} });
+		assert.equal(res.status, 0, res.stdout + res.stderr);
+		assert.ok(res.stdout.includes(`Analyzers not checked: ${line}`), res.stdout);
+	});
+}
 
 test("check passes the stderr of practices-check through", () => {
 	const files = {
 		"a.ts": "export const a = 1;\n",
 		"tsconfig.json": JSON.stringify({ extends: "@tsconfig/strictest" }),
 	};
-	const { repo, plan } = analyzerRepo(files, analyzerPlan({}));
+	const { repo, plan } = analyzerRepo(files, analyzerPlan());
 	const res = run(["check", plan], { cwd: repo });
 	assert.match(res.stderr, /practices-check: tsconfig\.json extends @tsconfig\/strictest; run npm install to check it/);
 });
 
-test("check reports a plan outside git", () => {
+test("check passes a plan outside git", () => {
 	const dir = mkdtempSync(path.join(tmpdir(), "plan-check-plain-"));
 	const plan = path.join(dir, "x.md");
-	writeFileSync(plan, analyzerPlan({}));
+	writeFileSync(plan, analyzerPlan());
 	const res = run(["check", plan]);
-	assert.equal(res.status, 1, res.stdout + res.stderr);
-	assert.match(
-		res.stdout,
-		/^Plan head: the plan is not inside a git repository; the analyzer check needs one$/m,
-	);
+	assert.equal(res.status, 0, res.stdout + res.stderr);
+	assert.equal(res.stdout, `${GRAPH}\n`);
 });
 
 test("check reports an open TODO.md item for a file of the plan", () => {

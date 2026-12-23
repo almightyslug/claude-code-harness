@@ -560,9 +560,9 @@ class DocsTest(unittest.TestCase):
         self.assertIn("project-profile.yaml", reviewer)
         self.assertIn("a zone, a group of people, a data item, a component or a flow", reviewer)
 
-    def test_plan_names_analyzers_rule(self):
+    def test_plan_leaves_the_analyzers_to_the_project(self):
         plan = joined(text("workflow/plan.md"))
-        for needle in ("Analyzers: <item id>, ...", "practices-check.py", "`CLAUDE.md` or `AGENTS.md`"):
+        for needle in ("The project decides about its analyzers", "`Recommended:`"):
             self.assertIn(needle, plan)
 
     def test_short_path_guarded_entry_steps(self):
