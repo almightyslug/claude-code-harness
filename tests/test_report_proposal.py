@@ -283,10 +283,10 @@ class ProposalCase(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         return res.stdout
 
-    def check(self, report: dict | str, **kw: object) -> subprocess.CompletedProcess:
+    def check(self, report: dict | str, *options: str, **kw: object) -> subprocess.CompletedProcess:
         path = self.work / "report.json"
         path.write_text(report if isinstance(report, str) else json.dumps(report))
-        return self.run_step("check", str(path), **kw)
+        return self.run_step("check", str(path), *options, **kw)
 
     def package(self, proposals: list[dict] = BOTH, **kw: object) -> str:
         """Check the proposals and return the text of their package."""
@@ -483,6 +483,55 @@ class CheckTest(ProposalCase):
                 res = self.check(implementer([], status=status, decisions_needed=decisions))
                 self.assertEqual((res.returncode, res.stdout), (0, output))
         self.assertFalse((self.workspace / "task-2-proposal-1-1.json").exists())
+
+
+class ProtectedFileTest(ProposalCase):
+    def start_final(self, task: str | None = None) -> None:
+        self.findings("final-findings-0.json", finding("F1"))
+        self.fix_round("final-fix-round.md", fix_block(finding("F1")))
+        self.start(task=task)
+
+    def request(self, status: str, *paths: str, agent: str | None = "a1", task: str | None = None) -> tuple[int, str]:
+        """Check a report that requests the paths; return the exit code and the output."""
+        requests = [{"path": path, "reason": "the rule is there"} for path in paths]
+        with mock.patch.dict(os.environ, TMPDIR=str(self.work)):
+            res = self.check(implementer([], status=status, focus_requests=requests),
+                             *(("--agent", agent) if agent else ()), task=task)
+        return res.returncode, res.stdout
+
+    def test_the_lines_about_a_protected_file(self) -> None:
+        none = "package: none\n"
+        first, ask = f"{none}protected file: CLAUDE.md\n", f"{none}protected file: ask with the id file:CLAUDE.md\n"
+        request, blocked = ("needs_decision", "CLAUDE.md"), ("blocked",)
+        rows = [
+            # name, reports in their order, agent, task, output of the last one
+            ("first request", [request], "a1", None, first),
+            ("same request", [request, ("needs_decision", "./CLAUDE.md")], "a1", None, ask),
+            ("blocked after the request", [request, blocked], "a1", None, ask),
+            ("blocked after the question", [request, blocked, blocked], "a1", None, none),
+            ("a file that is not protected", [("needs_decision", "src/a.py")], "a1", None, none),
+            ("no agent", [request, request], None, None, none),
+            ("a task", [request, request], "a1", "2", none),
+        ]
+        for name, reports, agent, task, output in rows:
+            with self.subTest(name):
+                self.prepare()
+                self.start_final(task)
+                for report in reports:
+                    found = self.request(*report, agent=agent, task=task)
+                self.assertEqual(found, (0, output))
+
+    def test_a_path_outside_the_repository_is_a_defect(self) -> None:
+        self.start_final()
+        self.assertEqual(self.request("needs_decision", "../x.py"),
+                         (1, "defect: focus_requests: the path is outside the repository\n"))
+
+    def test_a_refused_report_is_no_request(self) -> None:
+        self.start_final()
+        self.assertEqual(self.request("needs_decision", "CLAUDE.md", "")[0], 1)
+        self.assertEqual(self.request("blocked", "CLAUDE.md"),
+                         (1, "defect: focus_requests items need status needs_decision\n"))
+        self.assertIn("protected file: CLAUDE.md\n", self.request("needs_decision", "CLAUDE.md")[1])
 
 
 class StartTest(ProposalCase):

@@ -438,13 +438,14 @@ has the skip line as the first line after the `close` output.
    3. Check its report:
 
       ```bash
-      python3 ~/.claude/tools/report.py proposal check <report> --plan <plan> --round <r>
+      python3 ~/.claude/tools/report.py proposal check <report> --plan <plan> --round <r> --agent <id>
       ```
 
       Hand each `defect:` line back to the agent, and check its next report.
       `package: none` stands above the decisions that the agent needs: get them
       as "Decisions" in `common.md` says, resume the agent with the answers, and
-      check its next report.
+      check its next report. For a line `protected file:`, do what "A protected
+      file" below says.
    4. Dispatch `subagent_type: proposal-reviewer` with the prompt "Check the
       described fixes of the final review in the package <package>." and the
       path that `package:` prints.
@@ -469,6 +470,32 @@ has the skip line as the first line after the `close` output.
    the owner has judged it: dispatch the implementer for the code, with a
    prompt that names the plan, and run `check` without `--fix-round`. Its re-review stays. A new fix round that this
    re-review opens starts with a description, as each other one.
+
+   **A protected file.** `report.py check` without `--task` and `proposal check`
+   print a line when an implementer needs a protected file:
+   - `protected file: <path>`: resume the implementer with the instruction to
+     fix the finding without the file.
+   - `protected file: ask with the id file:<path>`: write a question into the
+     questions file with the id `file:<path>` and this text: "The work needs a
+     change in the protected file <path>, which the plan does not list. The
+     change: <what>. Reason: <reason>. This file <what it protects>. You can
+     also answer in your own words and set a condition." Its options, in this
+     order:
+     - "Open <path> for this fix": resume the implementer with the words of the
+       owner verbatim, and put them into the prompt of the re-reviewer.
+     - "Keep the file closed and go on", with the description "This part stays
+       undone, and the final report lists it.": run
+       `python3 ~/.claude/tools/report.py keep-closed --plan <plan> --path <path>`
+       with `--finding <id>` for a finding of `final-fix-round.md`, or with
+       `--entry F<n>` for an entry of the findings log. Then resume the
+       implementer for the other findings. Its proposal for this finding says
+       that nothing changes, and its `fixes` item has the level `instance` and
+       names what stays undone. Tell the proposal-reviewer and the re-reviewer
+       that the owner kept the file closed, and tell the re-reviewer to keep the
+       title and the place of the finding. When no other finding is left, the
+       round has no code and no re-review. A finding with a path of the level
+       critical or high has no such option.
+     - "Stop the work": end the stage with the status `blocked`.
 
    After the code comes a scoped re-review: `subagent_type: re-reviewer`, whose
    dispatch prompt says it reviews the final fix wave, names `threat-model.md`

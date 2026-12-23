@@ -57,7 +57,8 @@ from _plan_update import (  # noqa: E402
     PLAN_BEFORE, PLAN_DIFF, SPEC_DIFF, progress, spec_difference, update_defect,
 )
 from _stage_questions import (  # noqa: E402
-    Asked, Scene, answer_record, check_answers, check_questions, decide, earlier_answers, put_answer, with_record,
+    KEEP_CLOSED, OPEN_FOR_FIX, PROTECTED_QUESTION, STOP_WORK, Asked, Scene, answer_record, check_answers,
+    check_questions, decide, earlier_answers, put_answer, with_record,
 )
 from _task_settle import task_settle  # noqa: E402
 from task_accept import task_accept  # noqa: E402
@@ -505,7 +506,15 @@ PROMPT_SCOPE = {
         "commit project-profile.yaml by name with the subject \"chore(profile): add an accepted limit\". "
         "For an answer about a \"- Refused proposals:\" line, give "
         "--option fix for \"Close the class\" and --option leave for \"Defer to TODO.md\" and \"Accept the gap\". "
-        "Dispatch the approved fixes with their re-review. After the re-review of a fix from the answer \"{fix_label}\" "
+        "Dispatch the approved fixes with their re-review. "
+        "For each report of an implementer, do what \"A protected file\" in end of cycle step 2 of execution.md says. "
+        "After the line \"protected file: <path>\", resume the implementer with the instruction to fix the finding "
+        "without the file. After the line \"protected file: ask with the id file:<path>\", write a question with this "
+        "id, the text \"{protected_question}\" and the options \"{open_label}\", \"{keep_label}\" and \"{stop_label}\", in "
+        "this order; a finding with a path of the level critical or high has no option \"{keep_label}\". After the "
+        "answer \"{keep_label}\", run python3 ~/.claude/tools/report.py keep-closed --plan {plan} --path <path> with "
+        "--finding <id> for a finding of final-fix-round.md or --entry F<n> for an entry of the log. "
+        "After the re-review of a fix from the answer \"{fix_label}\" "
         "or a security fix from the answer \"Close the class\" "
         "approves, run python3 ~/.claude/tools/report.py fixed --plan {plan} for its entry, with the HEAD before the fix "
         "as --base. "
@@ -744,6 +753,10 @@ def build_prompt(cycle: Cycle, stage: str, grant_config: bool, update: bool = Fa
         "record_label": RECORD,
         "leave_label": LEAVE,
         "accept_label": ACCEPT,
+        "protected_question": PROTECTED_QUESTION.format(path="<path>"),
+        "open_label": OPEN_FOR_FIX.format(path="<path>"),
+        "keep_label": KEEP_CLOSED,
+        "stop_label": STOP_WORK,
     }
     scope = PROMPT_SCOPE[stage]
     if update:

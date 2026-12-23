@@ -24,6 +24,7 @@ SECURITY_QUESTION = "security question"
 CLOSED = "closed"
 STOP_ACCEPTED = "accepted by the owner"
 LIMIT_ACCEPTED = f"{CLOSED}: {STOP_ACCEPTED}"
+OWNER_KEPT = "the owner kept "
 FIXED = "fixed"
 CLASS_STOP = "class stop"
 OPEN_AFTER_CAP = "open after cap"
@@ -128,6 +129,13 @@ def reopened(text: str, places: set[tuple[str, str]]) -> str:
         if (values["Title"], values.get("Where", "")) in places:
             entries[i] = re.sub(rf"(?m)^- {STAGE_ANSWER}: ", f"- {EARLIER_ANSWER}: ", entry)
     return "".join(entries)
+
+
+def closed_places(text: str) -> set[tuple[str, str]]:
+    """Return the title and place of each entry that stays undone because the owner kept a file closed."""
+    entries = [entry_values(entry) for entry in split_entries(text)[1:]]
+    return {(values["Title"], values.get("Where", "")) for values in entries
+            if values.get("Status") == STOP_ACCEPTED and values.get("Reason", "").startswith(OWNER_KEPT)}
 
 
 def followed_entry(text: str, item: dict, source: str) -> str | None:

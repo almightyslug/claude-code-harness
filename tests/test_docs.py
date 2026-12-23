@@ -7,7 +7,7 @@ from pathlib import Path
 from tests.helpers import TOOLS
 
 sys.path.insert(0, str(TOOLS))
-from _stage_questions import KEEP_CLOSED, OPEN_FOR_TASK, STOP_WORK  # noqa: E402
+from _stage_questions import KEEP_CLOSED, OPEN_FOR_FIX, OPEN_FOR_TASK, PROTECTED_QUESTION, STOP_WORK  # noqa: E402
 
 CLAUDE = Path(__file__).resolve().parent.parent / "claude"
 STAGE_FILES = ("spec.md", "plan.md", "common.md", "execution.md", "stages.md")
@@ -154,6 +154,19 @@ class DocsTest(unittest.TestCase):
                       joined(text("workflow/common.md").split("### 5. Decisions")[1].split("\n### ")[0])):
             with self.subTest(place[:40]):
                 self.assertIn("`stage.py` decides who answers", place)
+
+    def test_a_protected_file_in_the_final_review(self):
+        part = execution_part("**A protected file.**", "After the code comes a scoped re-review")
+        for needle in ("`protected file: <path>`", "fix the finding without the file",
+                       "`protected file: ask with the id file:<path>`", PROTECTED_QUESTION.format(path="<path>"),
+                       f'"{OPEN_FOR_FIX.format(path="<path>")}"', f'"{KEEP_CLOSED}"', f'"{STOP_WORK}"',
+                       "level critical or high", "the words of the owner verbatim", "the prompt of the re-reviewer",
+                       "report.py keep-closed --plan <plan> --path <path>", "`--finding <id>`", "`--entry F<n>`",
+                       "the status `blocked`"):
+            with self.subTest(needle):
+                self.assertIn(needle, part)
+        self.assertIn("report.py proposal check <report> --plan <plan> --round <r> --agent <id>",
+                      joined(text("workflow/execution.md")))
 
     def test_only_questions_for_the_owner_reach_the_main_session(self):
         questions = joined(text("workflow/stages.md").split("## Questions")[1].split("\n## ")[0])

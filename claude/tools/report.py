@@ -7,12 +7,16 @@ Usage:
   report.py rule <fix-round file> --class <label> --option close|accept|drop --ruling <text> --cost <text> --plan <plan> [--task <N>] [--owner-answer <label> | --stage-answer <label>]
   report.py fixed --plan <plan> --entry F<n> --base <commit> --changed <text>
   report.py answer --plan <plan> --entry F<n> --option fix|record|accept|reject|leave (--owner-answer <text> | --stage-answer <label>) [--name <name> --text <text>]
+  report.py keep-closed --plan <plan> --path <path> (--finding <id> | --entry F<n>)
   report.py record-debt --plan <plan> [--unanswered]
   report.py proposal start --plan <plan> --round <r> [--task <N>]
-  report.py proposal check <report> --plan <plan> --round <r> [--task <N>]
+  report.py proposal check <report> --plan <plan> --round <r> [--task <N>] [--agent <id>]
   report.py proposal answer <report>|--saved --plan <plan> --round <r> [--task <N>]
 
 check prints one "defect:" or "warning:" line per finding, then the decisions the report asks for.
+check without --task, and proposal check with --agent and without --task, print "protected file: <path>" for the first
+request of an agent for a protected file. For its second request, or when it then hands back blocked, they print
+"protected file: ask with the id file:<path>".
 route writes reviewer findings to the findings log and to a fix-round file.
 route checks the assessment of each security finding against the code and the profile, and decides its place.
 route --head names the commit that the review package ends with; an agent of the type plan-reviewer has none.
@@ -41,6 +45,9 @@ record makes it technical debt. leave keeps its Status and orders no fix. accept
 stage can only choose fix. An entry with no Status, or a question for the owner, takes fix, leave and reject, and its
 Status then says who decided. An answer of the owner replaces an answer of the stage: after fix the entry is open after
 the cap until report.py fixed.
+keep-closed gives a finding of final-fix-round.md, or an entry of the log, the Status "accepted by the owner" after the
+owner chose in the final review to keep the protected file closed. A path of the level critical or high is refused.
+route puts a finding that stays undone this way into no fix round and adds no entry.
 record-debt writes the technical debt of the findings log into docs/superpowers/tech-debt.md of the main checkout,
 which git ignores. --unanswered also writes each security finding that waits for an answer.
 check --fix-round demands one fixes item and one accepted proposal per block of the fix-round file; the block of a
@@ -88,18 +95,20 @@ from _assessment import (  # noqa: E402
 from _debt_list import NotIgnored, debt_path, find_recorded, keep_out_of_git, record  # noqa: E402
 from _findings_log import (  # noqa: E402
     CLASS_STOP, CLOSED, EARLIER_ANSWER, ENTRY, FINAL_REVIEW, FIXED, FOLLOWS, LIMIT_ACCEPTED, NEEDS_ANSWER,
-    OPEN_AFTER_CAP, OWNER_ANSWER, OWNER_DECIDED, OWNER_QUESTION, SECURITY_QUESTION, STAGE_ANSWER, STAGE_DECIDED,
-    TECH_DEBT, assessed_entries, entry_assessment, entry_value, entry_values, followed_entry, has_answer, is_stop_of,
-    log_entry, log_lock, log_path, one_line, open_entry, read_log, refused_entries, refused_places, reopened,
-    replace_entry, split_entries, split_entry, stopped_assessments, title_and_place, with_entries, write_log,
+    OPEN_AFTER_CAP, OWNER_ANSWER, OWNER_DECIDED, OWNER_KEPT, OWNER_QUESTION, SECURITY_QUESTION, STAGE_ANSWER,
+    STAGE_DECIDED, STOP_ACCEPTED, TECH_DEBT, assessed_entries, closed_places, entry_assessment, entry_value,
+    entry_values, followed_entry, has_answer, is_stop_of, log_entry, log_lock, log_path, one_line, open_entry, read_log,
+    refused_entries, refused_places, reopened, replace_entry, shown_path, split_entries, split_entry,
+    stopped_assessments, title_and_place, with_entries, write_log,
 )
-from _paths import entry_matches, marker_root  # noqa: E402
+from _paths import entry_matches, marker_root, owner_path, request_rel  # noqa: E402
 from _plan_files import SPEC_LINE  # noqa: E402
 from _proposals import (  # noqa: E402
-    MAX_PROPOSALS, Outcome, Refused as RefusedFix, Round, answer_defects, answers_file, has_answers, is_current,
+    MAX_PROPOSALS, Outcome, Refused as RefusedFix, Round, answer_defects, answers_file, blocks, has_answers, is_current,
     next_try, proposal_defects, refused_line, repository_changes, reviewed_findings, round_of, round_outcome,
     save_answers, settle_round, start_file, start_round, step_line, unaccepted, with_lines, write_package,
 )
+from _stage_questions import FILE_PREFIX, KEEP_CLOSED, file_matter, find_answer  # noqa: E402
 from _state import append_lines, load_json, replace_json  # noqa: E402
 from profile_check import HARNESS_SCHEMA, SCHEMA_NAME, check_profile, load_schema, parse_profile  # noqa: E402
 from threat_model import PROFILE_NAME, Model, NoModel, load_model  # noqa: E402
@@ -236,6 +245,30 @@ def decision_lines(report: dict) -> list[str]:
     return ["Decisions:"] + [
         one_line(f"- {item['question']} [{item['topic']}] ({item['where']}): " + " | ".join(item["options"]))
         for item in items]
+
+
+def protected_lines(report: dict, agent: str, root: str) -> list[str]:
+    """Return a line for each protected file that the agent requests for the first time, or that the owner decides.
+
+    The owner decides after a second request of the file, and when the agent is blocked after the first one.
+    Raises ValueError when a requested path names no file of the repository; the request then does not count.
+    """
+    record = _reports.gate_dir() / f"{agent}.protected"
+    before = load_json(record)[0] or []
+    requested = dict.fromkeys(request_rel(root, item["path"]) for item in report.get("focus_requests", []))
+    protected = [path for path in requested if owner_path(root, path)]
+    asked = before if report["status"] == "blocked" else [path for path in protected if path in before]
+    first = [path for path in protected if path not in before]
+    if asked or first:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        replace_json(record, [path for path in before if path not in asked] + first)
+    return [f"protected file: ask with the id {FILE_PREFIX}{path}" for path in asked] + [
+        f"protected file: {path}" for path in first]
+
+
+def repo_root() -> str:
+    """Return the resolved root of the checkout."""
+    return os.path.realpath(git("rev-parse", "--show-toplevel").stdout.strip())
 
 
 def check_against_git(report: dict, args: argparse.Namespace) -> tuple[list[str], list[str]]:
@@ -408,6 +441,11 @@ def cmd_check(args: argparse.Namespace) -> int:
                 defects += fix_round_defects(report, args.fix_round)
                 defects += [f"{label} has no accepted proposal" for label in unaccepted(Path(args.fix_round))]
             decisions = decision_lines(report)
+            if not args.task and not defects:
+                try:
+                    decisions = protected_lines(report, args.agent, repo_root()) + decisions
+                except ValueError as error:
+                    defects.append(f"focus_requests: {error}")
     red: list[str] = []
     if args.red and report is not None and not defects and report.get("status") in COMPLETED:
         red = red_check(report, args.plan, args.task, args.base)
@@ -749,10 +787,11 @@ def reopen_entries(log: Path, places: set[tuple[str, str]]) -> str:
 
 
 def route_findings(report: dict, facts: Facts | None, labels: dict[str, list[str]], rnd: int,
-                   waiting: dict[tuple[str, str], str]) -> Routed:
+                   waiting: dict[tuple[str, str], str], closed: set[tuple[str, str]]) -> Routed:
     """Give each open finding its place; facts is None when no finding needs an assessment.
 
-    waiting has the reason of the last refusal for each title and place that waits for an answer.
+    waiting has the reason of the last refusal for each title and place that waits for an answer. closed has the
+    title and place of each finding that the owner left undone; a path of the level critical or high stays open there.
     """
     rows, fixes, joins, stopped = [], [], [], []
     for item in report["findings"]:
@@ -762,10 +801,13 @@ def route_findings(report: dict, facts: Facts | None, labels: dict[str, list[str
             continue
         earlier = labels.get(item["class"])
         because = waiting.get(title_and_place(item))
+        is_undone = title_and_place(item) in closed
         if _reports.needs_assessment(item, report["scope"]):
             found = finding_level(item, facts.model)
             if outside:
                 rows.append(assessed_row(outside, found, place(outside, found, rnd), facts))
+            if is_undone and not (item["assessment"]["result"] == "path" and found in DANGEROUS):
+                continue
             if because is not None and item["assessment"]["result"] == "path":
                 rows.append(refused_row(item, found, because, facts))
                 continue
@@ -784,7 +826,7 @@ def route_findings(report: dict, facts: Facts | None, labels: dict[str, list[str
         blocking = item["in_task"] is True and item["severity"] in ("critical", "important")
         if outside:
             rows.append(LogRow(outside))
-        if because is not None:
+        if because is not None or is_undone:
             continue
         if blocking and rnd == LAST_ROUND:
             rows.append(LogRow(item, OPEN_AFTER_CAP, earlier))
@@ -902,7 +944,8 @@ def route_report(args: argparse.Namespace) -> int:
     rnd = args.round or 0
     keep_findings(workspace, args.task, rnd, report)
     log_text = reopen_entries(log, open_places(report["findings"]))
-    rows, fixes, stopped = route_findings(report, facts, labels, rnd, refused_places(log_text))
+    rows, fixes, stopped = route_findings(report, facts, labels, rnd, refused_places(log_text),
+                                         closed_places(log_text))
     entries = refused_entries(log_text)
     rows = [kept for row in rows if (kept := with_refusal(row, entries))]
     if fixed:
@@ -1171,6 +1214,64 @@ def set_answer(args: argparse.Namespace) -> None:
     change_entry(root, args, answered)
 
 
+def owner_kept_closed(root: str, plan: str, path: str) -> bool:
+    """Tell whether the owner chose in the final review of the plan to keep the file closed."""
+    state, _ = load_json(Path(marker_root(root), ".superpowers", "stages", Path(plan).stem, "final-review.json"))
+    answers = state.get("answers", []) if isinstance(state, dict) else []
+    record = find_answer(answers, file_matter(path), None)
+    return record is not None and (record["by"], record["label"]) == ("owner", KEEP_CLOSED)
+
+
+def refuse_dangerous(text: str, name: str) -> None:
+    """Raise Refused when the block or the entry has a path of the level critical or high."""
+    if is_dangerous_path(entry_assessment(text)):
+        raise Refused(f"{name} is a path of the level critical or high, which cannot stay undone; fix it, or end the "
+                      "stage with blocked")
+
+
+def final_finding(workspace: Path, fid: str) -> dict:
+    """Return the finding of a block of final-fix-round.md from the newest findings file of the final review."""
+    fix_text = (workspace / "final-fix-round.md").read_text(encoding="utf-8")
+    block = next((block for block in blocks(fix_text) if block.label == fid), None)
+    if block is None:
+        raise Refused(f"final-fix-round.md has no finding {fid}; name its entry of the findings log with --entry")
+    refuse_dangerous(block.text, fid)
+    newest = max(workspace.glob("final-findings-*.json"), key=lambda path: int(path.stem.rpartition("-")[2]))
+    values = entry_values(block.text)
+    for item in load_json(newest)[0]["findings"]:
+        if item["id"] == fid and title_and_place(item) == (values["Title"], values.get("Where")):
+            return item
+    raise Refused(f"{newest.name} has another finding {fid} than final-fix-round.md; name its entry of the findings "
+                  "log with --entry")
+
+
+def set_kept_closed(args: argparse.Namespace) -> None:
+    """Record that a finding or an entry stays undone because the owner kept the file closed; raise Refused if not."""
+    root = repo_root()
+    try:
+        path = request_rel(root, args.path)
+    except ValueError as error:
+        raise Refused(f"--path: {error}") from error
+    if not owner_kept_closed(root, args.plan, path):
+        raise Refused(f"no answer of the owner keeps {shown_path(path)} closed; ask with the id {file_matter(path)}")
+    reason = f"{OWNER_KEPT}{shown_path(path)} closed"
+
+    def kept(entry: str) -> str:
+        refuse_dangerous(entry, args.entry)
+        return with_status(without_lines(entry, ("Reason",)), STOP_ACCEPTED, f"- Reason: {reason}")
+
+    if args.entry is not None:
+        change_entry(root, args, kept)
+        return
+    item = final_finding(proposal_folders(args.plan)[0], args.finding)
+    log = log_path(root, args.plan)
+    with log_lock(log):
+        text, highest, _ = read_log(str(log))
+        if title_and_place(item) not in closed_places(text):
+            entry = log_entry(highest + 1, item, FINAL_REVIEW, STOP_ACCEPTED, extra={"Reason": reason})
+            write_log(log, with_entries(log, text, [entry]))
+
+
 def run_change(change: Callable[[argparse.Namespace], None], args: argparse.Namespace) -> int:
     """Run a command that changes one entry of the log; print why it is refused, and return the exit code."""
     try:
@@ -1191,6 +1292,10 @@ def cmd_fixed(args: argparse.Namespace) -> int:
 
 def cmd_answer(args: argparse.Namespace) -> int:
     return run_change(set_answer, args)
+
+
+def cmd_keep_closed(args: argparse.Namespace) -> int:
+    return run_change(set_kept_closed, args)
 
 
 def cmd_record_debt(args: argparse.Namespace) -> int:
@@ -1354,13 +1459,19 @@ def proposal_check(args: argparse.Namespace) -> int:
     if report is not None:
         defects += proposal_report_defects(rnd, report)
     asks = report is not None and report.get("status") in ASKING
+    protected: list[str] = []
+    if asks and args.agent is not None and not args.task and not defects:
+        try:
+            protected = protected_lines(report, args.agent, os.path.realpath(root))
+        except ValueError as error:
+            defects.append(f"focus_requests: {error}")
     changes, new_files = ([], []) if asks else repository_changes(rnd, root)
     defects += changes
     if defects:
         print("\n".join(f"defect: {defect}" for defect in defects))
         return 1
     if asks:
-        print("\n".join(["package: none", *decision_lines(report)]))
+        print("\n".join(["package: none", *protected, *decision_lines(report)]))
         return 0
     package = write_package(rnd, report, new_files, proposal_brief(rnd, args))
     final_step(args, rnd, CHECK_STEP)
@@ -1450,6 +1561,13 @@ def build_parser() -> argparse.ArgumentParser:
     answer.add_argument("--name")
     answer.add_argument("--text")
     answer.set_defaults(run=cmd_answer)
+    keep_closed = commands.add_parser("keep-closed")
+    keep_closed.add_argument("--plan", required=True)
+    keep_closed.add_argument("--path", required=True)
+    target = keep_closed.add_mutually_exclusive_group(required=True)
+    target.add_argument("--finding")
+    target.add_argument("--entry")
+    keep_closed.set_defaults(run=cmd_keep_closed)
     record_debt = commands.add_parser("record-debt")
     record_debt.add_argument("--plan", required=True)
     record_debt.add_argument("--unanswered", action="store_true")
@@ -1459,6 +1577,7 @@ def build_parser() -> argparse.ArgumentParser:
     start.set_defaults(step=proposal_start)
     checked = steps.add_parser("check")
     checked.add_argument("report")
+    checked.add_argument("--agent")
     checked.set_defaults(step=proposal_check)
     answered = steps.add_parser("answer")
     source = answered.add_mutually_exclusive_group(required=True)

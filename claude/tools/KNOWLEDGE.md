@@ -3,7 +3,7 @@
 - the level of a security finding and the table that decides its place: `claude/tools/_assessment.py`
 - counts of reviewer runs, verdicts and guard refusals in session logs: `claude/tools/_dead_weight.py`
 - the local list of technical debt: `claude/tools/_debt_list.py`
-- the findings log of a plan: its path in the main checkout, its lock, its entries, the counts and the choices of the decisions and who answered an entry: `claude/tools/_findings_log.py`
+- the findings log of a plan: its path in the main checkout, its lock, its entries, the counts and the choices of the decisions, who answered an entry and the findings that the owner left undone: `claude/tools/_findings_log.py`
 - the languages that the practice checks know, and the path to language rule: `claude/tools/_languages.py`
 - the files that a plan task block lists, and the line that names the spec of a plan: `claude/tools/_plan_files.py`
 - the update of a plan after a changed spec: the tasks that stay and the comparison: `claude/tools/_plan_update.py`
@@ -15,6 +15,7 @@
 - the command `stage.py task settle`, which writes these records: `claude/tools/_task_settle.py`
 - the questions of a stage: their format, who answers them, why the owner is asked, and their record: `claude/tools/_stage_questions.py`
 - the calls of a stage session: the prompts, the order of the writes, the message with the answers, the one correction of an output file, the step of a running stage, the version of the spec that a plan was written for, and how a stage goes on after an update of the plan: `claude/tools/stage.py`
+- the checks of a sub-agent report, the way of its findings into the log and the fix round, the lines about a protected file in the final review, and the command `report.py keep-closed`: `claude/tools/report.py`
 - format of a design spec and of its section of numbers: `claude/tools/spec-check.py`
 - the steps of the spec stage and the approvals of the owner: `claude/tools/spec_steps.py`
 - format of the session logs: `claude/tools/_transcripts.py`

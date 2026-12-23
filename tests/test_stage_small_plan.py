@@ -4,12 +4,16 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import GIT_ENV, git_repo
+from tests.helpers import GIT_ENV, TOOLS, git_repo
 from tests.stage_helpers import PLAN_REL, SPEC_REL, load_stage_module
+
+sys.path.insert(0, str(TOOLS))
+from _stage_questions import KEEP_CLOSED, OPEN_FOR_FIX, PROTECTED_QUESTION, STOP_WORK  # noqa: E402
 
 SKIP = ("The whole-branch review did not run: the plan has 3 tasks (at most 4), no task is marked as risky, "
         "and the branch changes no protected file (hooks, settings, the stage tools).")
@@ -34,6 +38,12 @@ REFUSED = (
     'An entry with a "- Refused proposals:" line is the second case there, also when it has both lines.',
     '--option fix for "Close the class" and --option leave for "Defer to TODO.md" and "Accept the gap"',
     'Leave each class-stop entry with a "- Refused proposals:" line out of "Decided without you".',
+)
+PROTECTED = (
+    '"protected file: <path>"', '"protected file: ask with the id file:<path>"',
+    PROTECTED_QUESTION.format(path="<path>"), f'"{OPEN_FOR_FIX.format(path="<path>")}"', f'"{KEEP_CLOSED}"',
+    f'"{STOP_WORK}"', f"report.py keep-closed --plan {PLAN_REL} --path <path>",
+    '"A protected file" in end of cycle step 2 of execution.md',
 )
 MODEL = "threat_model.py --out"
 ACCEPTED = "stop accepted by the owner, the cause is still open: check it before the merge"
@@ -146,6 +156,12 @@ class SmallPlanTest(unittest.TestCase):
     def test_refused_fixes_in_the_prompt(self):
         for name, text in self.both_prompts():
             for needle in REFUSED:
+                with self.subTest(name, needle=needle):
+                    self.assertIn(needle, text)
+
+    def test_a_protected_file_in_the_prompt(self):
+        for name, text in self.both_prompts():
+            for needle in PROTECTED:
                 with self.subTest(name, needle=needle):
                     self.assertIn(needle, text)
 
