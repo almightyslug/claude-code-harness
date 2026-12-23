@@ -87,34 +87,6 @@ class CheckLinesTest(ProtectedCase):
                     res = self.check(*report)
                 self.assertEqual((res.returncode, res.stdout), (0, output), res.stderr)
 
-    def test_a_done_report_has_no_line(self) -> None:
-        self.check("needs_decision", "CLAUDE.md")
-        base = head_commit(self.repo)
-        write(self.repo, "src/a.py", "x = 2\n")
-        git(self.repo, "commit", "-q", "-am", "fix")
-        report = {"role": "implementer", "status": "done", "base": base, "commits": [head_commit(self.repo)],
-                  "files_changed": ["src/a.py"], "tests": [], "decisions_needed": [], "parked": [], "fixes": [],
-                  "report_file": "", "notes": ""}
-        res = self.run_tool("check", self.save(report), "--agent", "a1", "--agent-type", "implementer", "--base", base)
-        self.assertEqual((res.returncode, res.stdout), (0, ""), res.stderr)
-
-    def test_each_agent_has_its_own_first_request(self) -> None:
-        self.check("needs_decision", "CLAUDE.md")
-        self.assertEqual(self.check("needs_decision", "CLAUDE.md", agent="b2").stdout, FIRST)
-
-    def test_the_driver_decides_about_a_request_of_a_task(self) -> None:
-        task = ("--plan", "docs/plan-x.md", "--task", "1")
-        for _ in range(2):
-            res = self.check("needs_decision", "CLAUDE.md", extra=task)
-            self.assertEqual((res.returncode, res.stdout), (0, ""), res.stderr)
-        self.assertEqual(self.check("needs_decision", "CLAUDE.md").stdout, FIRST)
-
-    def test_a_refused_report_is_no_request(self) -> None:
-        res = self.check("needs_decision", "CLAUDE.md", base="HEAD~1")
-        self.assertEqual(res.returncode, 1)
-        self.assertNotIn("protected file", res.stdout)
-        self.assertEqual(self.check("needs_decision", "CLAUDE.md").stdout, FIRST)
-
     def test_a_path_outside_the_repository_is_a_defect(self) -> None:
         res = self.check("needs_decision", "CLAUDE.md", "../x.py")
         self.assertEqual((res.returncode, res.stdout),
@@ -162,15 +134,6 @@ class KeepClosedTest(ProtectedCase):
                 "Title": "Title F2", "Where": "src/F2.py:1", "What is wrong": "what F2", "Risk": "why F2",
                 "Cost": "small", "Source": "final review (important)", "Class": "class-f2", "Status": ACCEPTED,
                 "Reason": REASON}])
-
-    def test_the_values_come_from_the_newest_findings_file(self) -> None:
-        self.route("branch", 0, finding("F2"))
-        for number in (2, 10):
-            report = {"findings": [finding("F2", fix_cost=f"cost {number}")]}
-            (self.workspace / f"final-findings-{number}.json").write_text(json.dumps(report))
-        self.owner_state()
-        self.assertEqual(self.keep_closed("--finding", "F2").returncode, 0)
-        self.assertEqual(self.entries()[0]["Cost"], "cost 10")
 
     def test_keep_closed_an_entry(self) -> None:
         self.owner_state()

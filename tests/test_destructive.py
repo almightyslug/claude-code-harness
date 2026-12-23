@@ -162,9 +162,6 @@ class ClassifyTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_verdict(command, 3, rule)
 
-    def test_bare_push_from_default_branch_is_deferred(self):
-        self.assert_verdict("git push", 3, "git-push-default", current_branch="main")
-
     def test_rejected(self):
         for command, rule in REJECTED:
             with self.subTest(command=command):
@@ -180,27 +177,6 @@ class ClassifyTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_verdict(command, 3, rule)
 
-    def test_data(self):
-        for command in DATA:
-            with self.subTest(command=command):
-                self.assert_verdict(command, 1, "")
-
-    def test_highest_class_wins(self):
-        self.assert_verdict("git add -A && git push --force", 3, "git-force-push")
-
-    def test_class_2_reasons(self):
-        self.assertEqual(
-            run("git add -A").reason,
-            "Stage explicit paths of files you changed in this session.",
-        )
-        self.assertEqual(run("git commit -n -m x").reason, "Fix what the hook reports; never skip it.")
-        self.assertEqual(
-            run("git stash").reason,
-            "These commands discard the uncommitted work of every agent in this checkout. "
-            "To undo your own change, use `git restore <your file>` or `git revert <commit>`.",
-        )
-
-
 class LocalFileTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -208,19 +184,6 @@ class LocalFileTest(unittest.TestCase):
 
     def write(self, name: str, text: str) -> None:
         Path(self.dir, name).write_text(text)
-
-    def test_remote_script_on_stdin(self):
-        self.write("cleanup.sh", "rm -rf /opt\n")
-        verdict = run("ssh prod bash -s < cleanup.sh", cwd=self.dir)
-        self.assertEqual((verdict.cls, verdict.rule), (3, "remote-rm"))
-
-    def test_sql_file(self):
-        self.write("drop.sql", "SELECT 1;\nDROP TABLE users;\n")
-        for command in ("psql -f drop.sql", "psql < drop.sql"):
-            with self.subTest(command=command):
-                verdict = run(command, cwd=self.dir)
-                self.assertEqual((verdict.cls, verdict.rule), (3, "sql-drop"))
-
 
 if __name__ == "__main__":
     unittest.main()

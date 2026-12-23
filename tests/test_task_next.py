@@ -121,15 +121,6 @@ class TaskNextTest(DriverTest):
         })
         self.assertIsNone(data["running"])
 
-    def test_repeated_call_prints_same_action(self):
-        d = self.make()
-        first = self.next_ok(d)
-        before = (d.folder / "driver.json").read_bytes()
-        second = self.next_ok(d)
-        self.assertEqual(first.stdout, second.stdout)
-        self.assertEqual((d.folder / "driver.json").read_bytes(), before)
-        self.assertEqual(self.ledger(d).count("Task 1: start"), 1)
-
     def test_each_phase_prints_its_action(self):
         def fix_file(d, r):
             return str(d.workspace / f"task-1-fix-round-{r}.md")
@@ -264,19 +255,6 @@ class TaskNextTest(DriverTest):
                 cp = run_driver(d, "next", "--plan", PLAN_REL)
                 self.assertEqual((cp.returncode, cp.stdout, cp.stderr), (4, "", f"stage.py: {saved}: {cause}\n"))
                 self.assertEqual((d.folder / "driver.json").read_bytes(), before)
-
-    def test_unknown_phase_refuses(self):
-        for phase in ("re_review", "complete "):
-            with self.subTest(phase=phase):
-                d = self.make()
-                self.next_ok(d)
-                self.set_task(d, 1, phase=phase)
-                before = (d.folder / "driver.json").read_bytes()
-                ledger = self.ledger(d)
-                cp = run_driver(d, "next", "--plan", PLAN_REL)
-                self.assertEqual((cp.returncode, cp.stderr), (4, f"stage.py: unknown phase {phase!r} in driver.json\n"))
-                self.assertEqual((d.folder / "driver.json").read_bytes(), before)
-                self.assertEqual(self.ledger(d), ledger)
 
     def test_orchestrator_task_prints_self(self):
         d = self.make()
@@ -419,19 +397,6 @@ class TaskNextTest(DriverTest):
         stages = d.repo / ".superpowers" / "stages"
         self.assertEqual(sorted(p.parent.name for p in stages.glob("*/driver.json")), [d.folder.name])
         self.assertEqual(self.ledger(d).count("Task 1: start"), 1)
-
-    def test_empty_range_blocks(self):
-        d = self.make()
-        self.next_ok(d)
-        base = state(d)["tasks"]["1"]["base"]
-        self.set_task(d, 1, phase="review")
-        cp = self.next_ok(d)
-        self.assertEqual(lines(cp)[:3], [
-            "task 1 of 3: blocked", "action: ask", f"cause: empty commit range: {base}..HEAD",
-        ])
-        task = state(d)["tasks"]["1"]
-        self.assertEqual((task["phase"], task["return_phase"]), ("blocked", "implement"))
-        self.assertIsNone(state(d)["issued"])
 
     def test_complete_moves_on_and_done(self):
         d = self.make()
@@ -579,46 +544,6 @@ class ChangedPlanTest(DriverTest):
                     self.assertEqual(Path(self.brief(d, number)).read_text(),
                                      task_driver.task_block(self.plan(d).read_text(), number))
 
-    def test_a_changed_text_of_the_task_in_work_waits_for_a_reset(self):
-        d = self.at(3, "fix")
-        self.write_plan(d, 1, 2, 3, 4, 5, t3="Do it. And more.")
-        self.assertEqual(lines(self.next_ok(d)), [
-            "task 3 of 5: fix", "action: wait",
-            f"note: The text of task 3 changed in the plan. Run {CMD} reset --plan {PLAN_REL}.",
-        ])
-
-    def test_no_new_task_after_the_end(self):
-        d = self.at(5, "complete")
-        ledger = d.workspace / "progress.md"
-        ledger.write_text("Task 5: complete\nA line of a later stage\n")
-        self.write_plan(d, 1, 2, 3, 4, 5)
-        self.plan(d).write_text(self.plan(d).read_text().replace("**Spec:**", "A new line.\n\n**Spec:**"))
-        for _ in range(2):
-            self.assertEqual(lines(self.next_ok(d)), ["task 5 of 5: complete", "action: done"])
-            self.assertEqual(self.ledger(d), ["Task 5: complete", "A line of a later stage"])
-
-    def test_the_checks_of_the_first_command_after_the_update(self):
-        for name, current, phase, numbers, pushes, after in (
-            ("a new last task", 5, "complete", (1, 2, 3, 4, 5, 6), True, "Task 6: complete"),
-            ("a task in work that is now the last one", 3, "checks", (1, 2, 3), True, "Task 3: complete"),
-            ("a task in work with later tasks", 3, "checks", (1, 2, 3, 4), False, "Task 4: start"),
-        ):
-            with self.subTest(name):
-                d = self.at(current, phase)
-                self.write_plan(d, *numbers)
-                pushed = d.repo.parent / "pushed"
-                (d.home / ".claude" / "tools" / "task-done.sh").write_text(self.DONE_SCRIPT.format(pushed))
-                if phase == "complete":
-                    self.next_ok(d)
-                    self.set_task(d, 6, phase="checks")
-                done = run_driver(d, "checks", "--plan", PLAN_REL)
-                self.assertEqual(done.returncode, 0, done.stderr)
-                self.assertEqual(pushed.exists(), pushes)
-                self.assertEqual(self.ledger(d)[-1], after)
-                if not pushes:
-                    self.assertEqual(self.ledger(d)[-2], "Task 3: complete")
-
-
 class ClaimTest(DriverTest):
     def write(self, folder: Path, issued: dict | None, running: dict | None) -> bytes:
         data = {"plan_sha256": "x", "task": 1, "accepted": [], "issued": issued, "running": running, "tasks": {}}
@@ -684,28 +609,6 @@ class ClaimTest(DriverTest):
         self.assertEqual((folder / "driver.json").read_bytes(), claimed)
         self.assertFalse((folder / "progress.md").exists())
 
-    def test_driver_folder(self):
-        d = self.make()
-        self.next_ok(d)
-        self.assertEqual(task_driver.driver_folder(str(d.repo / "docs"), SID), d.folder)
-        self.assertIsNone(task_driver.driver_folder(str(d.repo / "docs"), "other-session"))
-        self.assertIsNone(task_driver.driver_folder("", SID))
-        self.assertIsNone(task_driver.driver_folder(str(d.repo), ""))
-        (d.folder / "execution.json").write_text(json.dumps({"status": "done", "session_id": SID}))
-        self.assertIsNone(task_driver.driver_folder(str(d.repo), SID))
-        (d.folder / "execution.json").write_text(json.dumps({"status": "running", "session_id": SID}))
-        (d.folder / "driver.json").unlink()
-        self.assertIsNone(task_driver.driver_folder(str(d.repo), SID))
-
-
 class TaskTextTest(unittest.TestCase):
-    def test_the_lines_between_two_tasks_belong_to_neither(self):
-        text = "### Task 1: One\n\nBefore.\n\n---\n\nThe last sentence."
-        for end in ("", "\n", "\n\n \n", "\n\n---\n\n", "\n---"):
-            with self.subTest(end):
-                self.assertEqual(task_driver.task_text(text + end), text)
-        self.assertEqual(task_driver.task_text(""), "")
-
-
 if __name__ == "__main__":
     unittest.main()

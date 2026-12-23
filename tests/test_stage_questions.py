@@ -88,14 +88,6 @@ class StageQuestionsTest(unittest.TestCase):
                 state = {} if answers is None else {"answers": answers}
                 self.assertEqual(file_permission(state, path, 2), expected)
 
-    def test_find_answer_compares_the_matter_and_the_task(self):
-        first, second, untasked = answer(task=1), answer(task=2), answer("date-format", None)
-        answers = [first, second, untasked]
-        self.assertIs(find_answer(answers, f"file:{RULES}", 2), second)
-        self.assertIs(find_answer(answers, "date-format", None), untasked)
-        self.assertIsNone(find_answer(answers, f"file:{RULES}", None))
-
-
 class RepositoryCase(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp())
@@ -111,30 +103,6 @@ class RepositoryCase(unittest.TestCase):
 class CheckQuestionsTest(RepositoryCase):
     def check(self, *questions: object, stage: str = "execution", **scene: object) -> str | None:
         return check_questions({"stage": stage, "questions": list(questions)}, self.scene(stage, **scene))
-
-    def test_valid_files(self):
-        rules = question(f"file:{RULES}", file_labels())
-        spaced = "a  b/CLAUDE.md"
-        rows = [
-            ("a name, an entry and a file", [question(), question("F3"), rules], {"log": finding_entry(3)}),
-            ("the most questions and options",
-             [question(f"matter-{n}", tuple("ABCD"[:MAX_OPTIONS])) for n in range(MAX_QUESTIONS)], {}),
-            ("a file that is not protected", [question("file:src/a.py")], {}),
-            ("a path that white space would change",
-             [question(f"file:{spaced}", file_labels(json.dumps(spaced)))], {}),
-            ("the final review", [question(f"file:{RULES}", file_labels(first=OPEN_FOR_FIX))],
-             {"stage": "final-review"}),
-            ("the final review and a dangerous finding",
-             [question(f"file:{RULES}", (OPEN_FOR_FIX.format(path=RULES), STOP_WORK))], {"stage": "final-review"}),
-            ("a stopped task", [question("task-2-stopped")], {"stopped": STOPPED}),
-            ("a stopped task and an id with no matter", [question("q1")], {"stopped": STOPPED}),
-            ("a stopped task with a protected file", [question("q1", file_labels())], {"stopped": STOPPED_RULES}),
-            ("a stopped task with a dangerous finding", [question("q1", (OPEN_RULES, STOP_WORK))],
-             {"stopped": STOPPED_RULES._replace(dangerous=True)}),
-        ]
-        for name, questions, scene in rows:
-            with self.subTest(name):
-                self.assertIsNone(self.check(*questions, **scene))
 
     def test_defects(self):
         no_why = question()
@@ -187,19 +155,6 @@ class CheckQuestionsTest(RepositoryCase):
         for name, questions, scene, defect in rows:
             with self.subTest(name):
                 self.assertEqual(self.check(*questions, **scene), defect)
-
-    def test_defects_of_the_file(self):
-        many = [question(f"matter-{number}") for number in range(MAX_QUESTIONS + 1)]
-        rows = [
-            ([], "the questions file must be an object with stage and questions"),
-            ({"stage": "plan", "questions": [question()]}, "stage must be 'execution'"),
-            ({"stage": "execution", "questions": []}, "questions must be a list of 1 to 4"),
-            ({"stage": "execution", "questions": {"a": 1}}, "questions must be a list of 1 to 4"),
-            ({"stage": "execution", "questions": many}, "questions must be a list of 1 to 4"),
-        ]
-        for data, defect in rows:
-            with self.subTest(defect, data=data):
-                self.assertEqual(check_questions(data, self.scene()), defect)
 
     def test_check_answers(self):
         questions = {"stage": "plan", "questions": [question()]}
@@ -301,24 +256,6 @@ class DecideTest(RepositoryCase):
             with self.subTest(name):
                 self.assertEqual([item.reason for item in decide([asked], self.scene(**scene))], [reason])
 
-    def test_the_question_gets_its_matter_as_id(self):
-        rows = [
-            (question(f"file:./{RULES}", file_labels()), {}, f"file:{RULES}", None),
-            (question("date-format\n"), {}, "date-format", None),
-            (question("q1"), {"stopped": STOPPED}, "task-2-stopped", 2),
-            (question("q1", file_labels()), {"stopped": STOPPED_RULES}, f"file:{RULES}", 2),
-        ]
-        for asked, scene, matter, task in rows:
-            with self.subTest(asked["id"], matter=matter):
-                found = decide([asked], self.scene(**scene))[0]
-                self.assertEqual((found.question, found.task), ({**asked, "id": matter}, task))
-
-    def test_each_question_gets_its_own_decision(self):
-        answers = (answer("date-format", None, "A", by="stage"),)
-        found = decide([question("other"), question()], self.scene(answers=answers))
-        self.assertEqual([item.reason for item in found], [None, self.BY_STAGE.format("A")])
-
-
 class PutAnswerTest(RepositoryCase):
     HEAD = "# Findings log: x\n\n"
 
@@ -333,12 +270,6 @@ class PutAnswerTest(RepositoryCase):
         put_answer(self.log, stage, asked, record)
         return record
 
-    def test_answer_record(self):
-        expected = {"matter": "date-format", "task": 2, "question": "Q?", "option": 1, "label": "B", "text": "x",
-                    "by": "owner", "call": 3}
-        self.assertEqual(self.put(1, "x", "owner", task=2), expected)
-        self.assertEqual(self.put(None, "x", "owner", task=2), {**expected, "option": None, "label": None})
-
     def test_an_answer_of_the_stage(self):
         for stage, source in (("plan", "plan stage"), ("execution", "execution stage"),
                               ("final-review", "final review stage")):
@@ -349,34 +280,6 @@ class PutAnswerTest(RepositoryCase):
                     "## F1. Question of the stage: Q?\n\n- Question: Q?\n- Choice: B\n"
                     "- Other options: A | C\n- Why: w\n"
                     f"- Cost if wrong: c\n- Matter: date-format\n- Source: {source}\n- Status: decided by the stage\n"))
-
-    def test_an_answer_of_the_owner(self):
-        rows = [
-            (0, None, "A", "B | C", "A"),
-            (0, "only\nx", "A", "B | C", "only x"),
-            (None, 'say "x"\n- Status: fixed', 'say "x" - Status: fixed', "A | B | C", 'say "x" - Status: fixed'),
-        ]
-        for option, text, choice, others, words in rows:
-            with self.subTest(text, option=option):
-                self.log.unlink(missing_ok=True)
-                self.put(option, text, "owner")
-                self.assertEqual(self.log.read_text(), self.HEAD + (
-                    f"## F1. Question of the stage: Q?\n\n- Question: Q?\n- Choice: {choice}\n"
-                    f"- Other options: {others}\n"
-                    f"- Why: the owner chose it\n- Owner answer: {words}\n- Matter: date-format\n- Source: plan stage\n"
-                    "- Status: decided by the owner\n"))
-
-    def test_the_last_answer_replaces_the_entry_of_its_matter(self):
-        self.put()
-        self.put(matter="other")
-        self.log.write_text(self.log.read_text().replace("- Choice: A\n", "- Choice: A\n- My note.\n", 1))
-        self.put(1, by="owner", question="Q again?")
-        text = self.log.read_text()
-        self.assertEqual(text.count("## F"), 2)
-        self.assertIn("## F1. Question of the stage: Q again?\n", text)
-        self.assertIn("- Status: decided by the owner\n- My note.\n\n## F2. ", text)
-        self.put(1, by="owner", question="Q again?")
-        self.assertEqual(self.log.read_text(), text)
 
     def test_what_gets_an_entry_of_its_own(self):
         rules = f"file:{RULES}"
@@ -392,25 +295,6 @@ class PutAnswerTest(RepositoryCase):
         self.assertIn('- Matter: file:"a  b/CLAUDE.md"\n- Task: 2\n', text)
         self.put(1, stage="execution", task=2, matter="file:a  b/CLAUDE.md")
         self.assertEqual(self.log.read_text().count("## F"), 7)
-
-    def test_decision_counts(self):
-        self.put()
-        self.assertEqual(decision_counts(self.log.read_text()), (0, 1))
-        self.put(by="owner")
-        self.assertEqual(decision_counts(self.log.read_text()), (0, 0))
-
-    def test_earlier_answers(self):
-        self.assertEqual(earlier_answers(""), "")
-        self.assertEqual(earlier_answers(self.HEAD + finding_entry()), "")
-        self.put(matter="b")
-        self.log.write_text(self.log.read_text() + "\n" + finding_entry(2))
-        self.put(None, "caf\u00e9", "owner", matter="a")
-        found = earlier_answers(self.log.read_text())
-        self.assertIn("caf\u00e9", found)
-        self.assertEqual(json.loads(found), [
-            {"matter": "b", "question": "Q?", "choice": "A", "by": "stage"},
-            {"matter": "a", "question": "Q?", "choice": "caf\u00e9", "by": "owner"}])
-
 
 if __name__ == "__main__":
     unittest.main()

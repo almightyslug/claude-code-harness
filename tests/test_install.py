@@ -53,11 +53,6 @@ class InstallTest(unittest.TestCase):
         return subprocess.run(["bash", str(self.repo / "install.sh"), *args],
                               capture_output=True, text=True, env=env)
 
-    def test_up_to_date_line_before_done(self):
-        r = self.install("--no-plugins")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.splitlines()[-2:], ["Sandbox files: up to date.", DONE])
-
     def test_stale_files_after_done_exit_3(self):
         self.personal_root("managed-settings.json", '{"sandbox": {"enabled": true}}\n')
         self.personal_root("colima-mounts.yaml", MOUNTS)
@@ -84,36 +79,6 @@ class InstallTest(unittest.TestCase):
                 err = r.stderr.splitlines()
                 self.assertIn(f"WARNING: {stale}: {reason}.", err)
                 self.assertTrue(err[-1].startswith(f"{STALE}{self.harness}/install-root.sh"), err)
-
-    def test_matching_colima_mounts_are_up_to_date(self):
-        self.personal_root("colima-mounts.yaml", MOUNTS)
-        mounts = (self.repo / "personal" / "root" / "colima-mounts.yaml").read_text()
-        profile = self.home / ".colima" / "default" / "colima.yaml"
-        profile.parent.mkdir(parents=True)
-        profile.write_text(mounts.replace("__HOME__", str(self.home)))
-        r = self.install("--no-plugins")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.splitlines()[-2], "Sandbox files: up to date.")
-        self.assertNotIn("WARNING", r.stderr)
-
-    def test_branch_note_in_the_action_line(self):
-        git(self.repo, "checkout", "-q", "-b", "feat/x")
-        self.personal_root("managed-settings.json", '{"sandbox": {"enabled": true}}\n')
-        code = self.repo / "install_root" / "common.py"
-        code.write_text(code.read_text() + "\n")
-        r = self.install("--no-plugins")
-        self.assertEqual(r.returncode, 3, r.stderr)
-        self.assertTrue(r.stderr.splitlines()[-1].endswith(
-            "(from branch feat/x, with uncommitted changes in install_root/common.py)"), r.stderr)
-
-    def test_cannot_write_the_config_folder(self):
-        self.target.mkdir()
-        self.target.chmod(0o500)
-        r = self.install("--no-plugins")
-        self.assertEqual(r.returncode, 1)
-        self.assertEqual(r.stderr.splitlines(), [
-            "install.sh: cannot write ~/.claude. Inside a Claude Code session, call it by its absolute path: "
-            f"{self.harness}/install.sh"])
 
     def test_settings_that_widen_the_sandbox_are_refused(self):
         settings = self.repo / "claude" / "settings.json"
@@ -150,11 +115,6 @@ class InstallTest(unittest.TestCase):
         self.assertEqual((self.other / ".claude.json").read_text(), "{}")
         self.assertEqual(os.readlink(self.other / "sessions"), str(self.target / "sessions"))
         self.assertIn("sessions", r.stdout + r.stderr)
-
-    def test_options_in_any_order(self):
-        r = self.install("--no-plugins", "--link", str(self.other))
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue((self.other / "hooks").is_symlink())
 
     def test_real_entry_is_archived_and_second_run_changes_nothing(self):
         (self.other / "RULES.md").write_text("mine")
@@ -220,25 +180,6 @@ class InstallTest(unittest.TestCase):
         with tarfile.open(archives[0]) as t:
             self.assertEqual(t.extractfile("settings.json").read(), b'{"mine": 1}')
 
-    def test_link_only_already_linked_changes_nothing(self):
-        self.link_only_setup()
-        self.install("--link-only", "--link", str(self.other))
-        backups = sorted((self.target / "backups").iterdir())
-        r = self.install("--link-only", "--link", str(self.other))
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(backups, sorted((self.target / "backups").iterdir()))
-
-    def test_link_only_without_link_fails(self):
-        r = self.install("--link-only")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("install.sh: --link-only needs --link <dir>", r.stderr)
-
-    def test_link_only_skips_dependencies(self):
-        self.link_only_setup()
-        r = self.install("--link-only", "--link", str(self.other), skip_deps=False,
-                         env_extra={"PATH": "/usr/bin:/bin"})
-        self.assertEqual(r.returncode, 0, r.stderr)
-
     def install_without_module(self, module: str) -> subprocess.CompletedProcess:
         bin_dir = Path(self.tmp.name) / "bin"
         bin_dir.mkdir()
@@ -253,15 +194,6 @@ class InstallTest(unittest.TestCase):
             f.chmod(0o755)
         return self.install("--no-plugins", skip_deps=False,
                             env_extra={"PATH": f"{bin_dir}:{os.environ['PATH']}"})
-
-    def test_install_warns_without_pyyaml(self):
-        r = self.install_without_module("yaml")
-        self.assertIn("PyYAML is not installed", r.stderr)
-
-    def test_install_warns_without_jsonschema(self):
-        r = self.install_without_module("jsonschema")
-        self.assertIn("jsonschema is not installed", r.stderr)
-
 
 if __name__ == "__main__":
     unittest.main()

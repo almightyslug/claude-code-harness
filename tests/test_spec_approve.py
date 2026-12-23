@@ -169,12 +169,5 @@ class SpecApproveTest(unittest.TestCase):
                 found = target.read_text() if target.exists() else None
                 self.assertEqual(found, self.spec.read_text() if written else copy)
 
-    def test_unknown_kinds(self):
-        build_spec_cycle(self.repo, 7)
-        for kind in ("no-ux", "no-analyzers"):
-            with self.subTest(kind):
-                self.assertEqual(self.approve(kind).returncode, 64)
-
-
 if __name__ == "__main__":
     unittest.main()

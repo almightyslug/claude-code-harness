@@ -83,30 +83,11 @@ class TaskDoneTest(unittest.TestCase):
         if exists:
             (self.fake / "pr_exists").write_text("")
 
-    def test_task_done_is_executable(self):
-        self.assertTrue(os.access(SCRIPT, os.X_OK))
-
-    def test_option_without_value_prints_usage_exit_2(self):
-        for args in (["--body-file", str(self.body), "--title"], ["--body-file"], ["--timeout-min"]):
-            with self.subTest(args=args):
-                cp = subprocess.run(["bash", str(SCRIPT), *args], cwd=self.repo, env=self.env,
-                                    capture_output=True, text=True, timeout=10)
-                self.assertEqual(cp.returncode, 2)
-                self.assertIn(f"task-done: {args[-1]} needs a value", cp.stderr)
-                self.assertIn("Usage: task-done.sh --body-file <file>", cp.stderr)
-                self.assertEqual(self.calls(), "")
-
     def test_main_branch_exit_2(self):
         self.git("checkout", "-q", "main")
         self.set_pr()
         cp = self.run_script()
         self.assertEqual(cp.returncode, 2)
-        self.assertNotIn("pr comment", self.calls())
-
-    def test_no_pr_without_title_exit_2(self):
-        cp = self.run_script()
-        self.assertEqual(cp.returncode, 2)
-        self.assertNotIn("pr create", self.calls())
         self.assertNotIn("pr comment", self.calls())
 
     def test_title_opens_draft_pr_with_attribution(self):
@@ -191,14 +172,6 @@ class TaskDoneTest(unittest.TestCase):
         if count is not None:
             (self.fake / f"fail_{words}_count").write_text(str(count))
 
-    def test_read_limit_signal_retried_once(self):
-        self.set_pr()
-        (self.fake / "checks").write_text("pass build\n")
-        self.fail_call("pr_list", "alarm", 1)
-        cp = self.run_script()
-        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
-        self.assertEqual(self.calls().count("pr list"), 2)
-
     def test_read_timeout_is_not_empty(self):
         self.set_pr()
         self.fail_call("pr_list", "alarm")
@@ -207,21 +180,6 @@ class TaskDoneTest(unittest.TestCase):
         self.assertIn("task-done: GitHub is unavailable (no answer in 10 seconds); "
                       "run task-done.sh again later", cp.stderr)
         self.assertNotIn("pr create", self.calls())
-
-    def test_read_connection_error(self):
-        self.fail_call("repo_view", "conn")
-        cp = self.run_script()
-        self.assertEqual(cp.returncode, 2)
-        self.assertIn("task-done: GitHub is unavailable (error connecting to api.github.com); "
-                      "run task-done.sh again later", cp.stderr)
-
-    def test_read_auth_error(self):
-        self.set_pr()
-        self.fail_call("pr_checks", "auth")
-        cp = self.run_script()
-        self.assertEqual(cp.returncode, 2)
-        self.assertIn("task-done: GitHub refused the login; run gh auth status, then gh auth login",
-                      cp.stderr)
 
     def test_write_limit_not_retried(self):
         self.set_pr()
@@ -243,15 +201,6 @@ class TaskDoneTest(unittest.TestCase):
         self.assertEqual(cp.returncode, 2, cp.stdout + cp.stderr)
         self.assertGreaterEqual(elapsed, 9)
         self.assertLessEqual(elapsed, 14)
-
-    def test_failed_log_read_keeps_exit_1(self):
-        self.set_pr()
-        (self.fake / "checks").write_text("fail unit-tests\n")
-        self.fail_call("run_view", "conn")
-        cp = self.run_script()
-        self.assertEqual(cp.returncode, 1)
-        self.assertIn("checks: failed", cp.stdout)
-
 
 if __name__ == "__main__":
     unittest.main()

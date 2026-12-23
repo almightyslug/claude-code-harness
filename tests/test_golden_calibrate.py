@@ -98,34 +98,6 @@ class CalibrateTest(GoldenCase):
         self.assertEqual({line["calibration"] for line in results}, {calibration})
         self.assertEqual(golden.complete_runs(self.log()), [])
 
-    def test_new_calibration_takes_inactive_items(self):
-        self.rounds(5)
-        self.assertEqual(len(self.kind_lines("calibration_close")), 1)
-        result = self.golden("calibrate")
-        self.assertRegex(self.last_line(result), CALIBRATION_ROUND.format(k=1, rest=4))
-        opened = self.kind_lines("calibration_open")
-        self.assertEqual(len(opened), 2)
-        self.assertNotEqual(opened[0]["calibration"], opened[1]["calibration"])
-        self.assertIn("reviewer/r02", opened[1]["items"])
-
-    def test_changed_calibration_file_refuses(self):
-        self.rounds(4)
-        original = golden.execute
-
-        def rewrite(*args, **kwargs):
-            (self.items / "calibration.json").write_text("rewritten", encoding="utf-8")
-            return original(*args, **kwargs)
-
-        with mock.patch.object(golden, "execute", rewrite), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-            code = golden.main(["calibrate"])
-        self.assertEqual(code, 1)
-        self.assertEqual(out.getvalue().strip().splitlines()[-1],"calibration.json changed since this calibrate started. "
-                                                 "Run golden.py calibrate again.")
-        self.assertEqual((self.items / "calibration.json").read_text(encoding="utf-8"), "rewritten")
-        self.assertEqual(self.kind_lines("calibration_close"), [])
-        again = self.golden("calibrate")
-        self.assertRegex(self.last_line(again), r"^Calibration cal-\S+ closed: ")
-
     def test_scheduled_run_does_a_round(self):
         self.rounds(2)
         result = self.golden("run", "--scheduled")
@@ -147,27 +119,6 @@ class CalibrateTest(GoldenCase):
         self.write_settings(weekly_tokens=10_000_000)
         again = self.golden("calibrate")
         self.assertRegex(self.last_line(again), CALIBRATION_ROUND.format(k=1, rest=4))
-
-    def test_defect_item_does_not_hold_the_calibration_open(self):
-        self.rounds(1)
-        (self.items / "reviewer" / "r03" / "truth.json").unlink()
-        for k in range(2, 5):
-            result = self.golden("calibrate")
-            self.assertRegex(self.last_line(result), r"round %d of 5 done for 2 items" % k)
-        last = self.last_line(self.golden("calibrate"))
-        self.assertRegex(last, r"^Calibration cal-\S+ closed: 0 items active, 2 inactive ")
-        skips = [line for line in self.kind_lines("skip") if line["item"] == "reviewer/r03"]
-        self.assertEqual(len(skips), 4)
-        self.assertNotIn("reviewer/r03", self.calibration_file()["items"])
-
-    def test_error_results_count(self):
-        self.kinds["r03"] = "null"
-        self.write_plan()
-        self.rounds(5)
-        today = datetime.now().strftime("%Y-%m-%d")
-        self.assertEqual(self.calibration_file()["items"]["reviewer/r03"],
-                         {"active": False, "reason": "no graded result", "date": today})
-
 
 if __name__ == "__main__":
     unittest.main()

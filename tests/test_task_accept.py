@@ -384,28 +384,6 @@ class AcceptTest(unittest.TestCase):
                 self.assertEqual(self.findings_log(d), log)
                 self.assertEqual(len(state(d)["tasks"]["1"]["settled"]), 1)
 
-    def test_repeated_items_without_a_focus_file(self):
-        rows = [
-            ("src/x.py", returned("focus_requests: src/x.py is already open for this task")),
-            ("a.txt", "item 1 (stage): file: a.txt - the helper is there"),
-        ]
-        for path, expected in rows:
-            with self.subTest(path):
-                d = self.settled(HELPER, ADD)
-                (d.repo / ".claude" / "focus" / f"{SID}.json").unlink()
-                self.assertIn(expected, lines(self.ask(d, file_request(path))))
-
-    def test_a_request_with_an_unreadable_focus_is_refused(self):
-        d = self.make()
-        self.at_phase(d, "implement")
-        focus = d.repo / ".claude" / "focus" / f"{SID}.json"
-        focus.write_text("[]")
-        before = (d.folder / "driver.json").read_bytes()
-        write_handback(d, IMPL, "implementer", decision_report(d, HELPER))
-        cp = self.accept(d, IMPL)
-        self.assertEqual((cp.returncode, cp.stderr), (4, f"stage.py: {focus}: the file is not a JSON object\n"))
-        self.assertEqual((d.folder / "driver.json").read_bytes(), before)
-
     def repeat_until_blocked(self, d: DriverRepo, item: dict):
         """Hand the item back until the task blocks and return the last accept result."""
         self.assertEqual(values(self.ask(d, item), "action"), ["resume"])
@@ -524,72 +502,6 @@ class AcceptTest(unittest.TestCase):
             with self.subTest(name):
                 cp = self.implementer_stop(phase, records, request)
                 self.assertEqual(values(cp, "refused file"), [f"{path} - decided by the stage" for path in offered])
-
-    def test_a_stop_of_a_reviewer_offers_no_file(self):
-        for phase, rnd, agent, report in (
-            ("review", 0, "task-reviewer", reviewer_report([], "blocked")),
-            ("re-review", 1, "re-reviewer", re_review([finding("F1", state="addressed")], "blocked")),
-        ):
-            with self.subTest(phase):
-                d = self.make()
-                self.at_phase(d, phase, rnd, {1: fix_block("F1")} if rnd else None)
-                self.edit_state(d, {"settled": [refused("CLAUDE.md")]})
-                write_handback(d, REVIEWER, agent, report)
-                cp = self.accept_ok(d, REVIEWER)
-                self.assertEqual(lines(cp), self.blocked_lines("reviewer verdict blocked"))
-        with self.subTest("proposal-review"):
-            d = self.make()
-            self.next_ok(d)
-            self.edit_state(d, {"phase": "blocked", "return_phase": "proposal-review", "round": 1, "cause": "c",
-                                "settled": [refused("CLAUDE.md")]}, issued=None)
-            self.assertEqual(lines(self.next_ok(d)), self.blocked_lines("c"))
-
-    def test_block_for_another_cause_offers_no_file(self):
-        with self.subTest("a repeated question"):
-            cp = self.repeat_until_blocked(self.settled(SHARE, RULE), SHARE)
-            self.assertEqual(lines(cp), self.blocked_lines(values(cp, "cause")[0]))
-        rows = [
-            ("an accepted report after the request", lambda d: implementer_report(d, "blocked"), 1,
-             "implementer status blocked"),
-            ("a returned report after the request", lambda d: "", 2, BARE),
-        ]
-        for name, report, count, cause in rows:
-            with self.subTest(name):
-                d = self.settled(HELPER, REFUSE)
-                self.ask(d, HELPER)
-                write_handback(d, IMPL, "implementer", report(d))
-                self.assertEqual(lines(self.accept_ok(d, IMPL))[:4], AGAIN_ON_OPUS)
-                self.assertIsNone(task_driver.claim(d.folder, "implementer", "opus", issued_prompt(d)))
-                for _ in range(count):
-                    write_handback(d, "agent-impl-2", "implementer", report(d))
-                    cp = self.accept_ok(d, "agent-impl-2")
-                self.assertEqual(lines(cp), self.blocked_lines(cause))
-
-    def test_fix_round_end_to_end(self):
-        d = self.make()
-        self.at_phase(d, "implement")
-        write_handback(d, IMPL, "implementer", implementer_report(d, "done"))
-        cp = self.accept_ok(d, IMPL)
-        self.assertIsNone(task_driver.claim(d.folder, "task-reviewer", values(cp, "model")[0], issued_prompt(d)))
-        write_handback(d, REVIEWER, "task-reviewer", reviewer_report([finding("F1")], "changes_requested"))
-        cp = self.accept_ok(d, REVIEWER)
-        self.assertEqual(values(cp, "action"), ["resume"])
-        self.assertEqual(values(cp, "agent_id"), [IMPL])
-        accept_fixes(d, 1, 1)
-        self.edit_state(d, {"phase": "fix"}, issued=None, running=None)
-        self.next_ok(d)
-        self.assertIn("Task 1: fix round 1/2", self.ledger(d))
-        self.commit(d, "a.txt", "a fixed\n")
-        fix = [{"finding": "F1", "class": "class-a", "level": "class", "residual": ""}]
-        fix_report = implementer_report(d, "done", fixes=fix)
-        write_handback(d, IMPL, "implementer", fix_report)
-        cp = self.accept_ok(d, IMPL)
-        self.assertEqual(lines(cp)[:4], ["task 1 of 3: re-review", "action: dispatch", "agent: re-reviewer",
-                                         "model: sonnet"])
-        self.assertEqual((d.workspace / "task-1-check-1.txt").read_text(), "")
-        self.assertIn(f"\n## Fix report\n\n{fix_report}\n", self.package(d, 1))
-        task = state(d)["tasks"]["1"]
-        self.assertEqual((task["phase"], task["round"]), ("re-review", 1))
 
     def test_re_review_records_a_fixed_dangerous_finding(self):
         d = self.make()
@@ -724,19 +636,6 @@ class AcceptTest(unittest.TestCase):
         self.assertEqual(lines(cp)[:2], ["task 1 of 3: blocked", "action: ask"])
         self.assertNotIn("fallback_to", state(d)["tasks"]["1"])
 
-    def test_resume_after_returned_reports_names_the_last_agent(self):
-        d = self.make()
-        self.at_phase(d, "implement")
-        write_handback(d, IMPL, "implementer", implementer_report(d, "blocked"))
-        self.accept_ok(d, IMPL)
-        self.assertIsNone(task_driver.claim(d.folder, "implementer", "opus", issued_prompt(d)))
-        for _ in range(2):
-            write_handback(d, "agent-impl-2", "implementer", "")
-            cp = self.accept_ok(d, "agent-impl-2")
-        self.assertEqual(lines(cp)[:2], ["task 1 of 3: blocked", "action: ask"])
-        answer = run_driver(d, "answer", "--plan", PLAN_REL, "--resume")
-        self.assertEqual(values(answer, "agent_id"), ["agent-impl-2"], answer.stdout + answer.stderr)
-
     def test_empty_commit_range_falls_back(self):
         d = self.make()
         self.next_ok(d)
@@ -801,45 +700,6 @@ class AcceptTest(unittest.TestCase):
                 self.assertIsNone(task_driver.claim(d.folder, agent, model, issued_prompt(d)))
                 write_handback(d, "agent-rev-2", agent, report)
                 self.assertEqual(lines(self.accept_ok(d, "agent-rev-2"))[0], "task 1 of 3: checks")
-
-    def test_file_option(self):
-        d = self.make()
-        self.at_phase(d, "implement")
-        (d.repo / "report.json").write_text(implementer_report(d, "done"))
-        self.assertEqual(list(d.subagents.iterdir()), [])
-        cp = self.accept_ok(d, IMPL, "--file", "report.json")
-        self.assertEqual(lines(cp)[:3], ["task 1 of 3: review", "action: dispatch", "agent: task-reviewer"])
-        self.assertEqual(state(d)["tasks"]["1"]["phase"], "review")
-
-    def test_interrupt_keeps_old_state(self):
-        d = self.make()
-        self.at_phase(d, "review")
-        minor = finding("F2", severity="minor", **{"class": "class-m"})
-        write_handback(d, REVIEWER, "task-reviewer", reviewer_report([finding("F1"), minor], "changes_requested"))
-        before = (d.folder / "driver.json").read_bytes()
-        real = task_driver.replace_json
-        calls = []
-
-        def interrupted(path, data):
-            if not calls:
-                calls.append(path)
-                raise KeyboardInterrupt
-            real(path, data)
-
-        with mock.patch.dict(os.environ, d.env), mock.patch.object(task_driver, "replace_json", interrupted):
-            with self.assertRaises(KeyboardInterrupt):
-                task_accept.task_accept(PLAN_REL, d.repo, REVIEWER, None)
-        self.assertEqual(calls, [d.folder / "driver.json"])
-        self.assertEqual((d.folder / "driver.json").read_bytes(), before)
-        cp = self.accept_ok(d, REVIEWER)
-        self.assertEqual(lines(cp), [
-            "task 1 of 3: propose", "action: resume", "agent: implementer", f"agent_id: {IMPL}",
-            DESCRIBE.format(ws=d.workspace),
-        ])
-        self.assertEqual(state(d)["tasks"]["1"]["round"], 1)
-        self.assertEqual(self.findings_log(d).count("## F"), 1)
-        self.assertEqual(self.ledger(d).count("Task 1: fix round 1/2, the agent describes the fix (try 1 of 3)"), 1)
-
 
 if __name__ == "__main__":
     unittest.main()

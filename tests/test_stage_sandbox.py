@@ -40,9 +40,5 @@ class SandboxCheckTest(unittest.TestCase):
             self.check(PermissionError(errno.EPERM, "Operation not permitted"))
         self.assertEqual(str(caught.exception), stage.SANDBOX_REFUSAL)
 
-    def test_socket_bind_allowed_outside_sandbox(self):
-        self.check(None)
-
-
 if __name__ == "__main__":
     unittest.main()

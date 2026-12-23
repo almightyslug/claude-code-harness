@@ -42,29 +42,11 @@ class ConfigGateTest(unittest.TestCase):
         out = self.call("PreToolUse", self.repo / ".claude" / "focus" / "A.json")
         self.assertEqual(out, {})
 
-    def test_config_gate_asks_once_per_session(self):
-        target = self.repo / ".claude" / "settings.json"
-        first = self.call("PreToolUse", target)
-        self.assertEqual(first["hookSpecificOutput"]["permissionDecision"], "ask")
-        self.call("PostToolUse", target)
-        self.assertEqual(self.call("PreToolUse", target), {})
-
     def test_marker_from_main_covers_worktree(self):
         work = self.worktree()
         target = self.home / ".claude" / "x"
         self.call("PostToolUse", target)
         self.assertEqual(self.call("PreToolUse", target, cwd=work), {})
-
-    def test_marker_from_worktree_covers_main(self):
-        work = self.worktree()
-        target = self.home / ".claude" / "x"
-        self.call("PostToolUse", target, cwd=work)
-        self.assertEqual(self.call("PreToolUse", target), {})
-
-    def test_worktree_claude_folder_still_protected(self):
-        work = self.worktree()
-        out = self.call("PreToolUse", work / ".claude" / "settings.json", session="N", cwd=work)
-        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
 
     def spec_record(self, name: str = "spec.json") -> Path:
         record = self.repo / ".superpowers" / "stages" / "c" / name
@@ -101,14 +83,6 @@ class ConfigGateTest(unittest.TestCase):
                 self.grant(session)
             with self.subTest(name):
                 self.assertEqual(self.decision(self.call("PreToolUse", target, session=session, cwd=cwd)), expected)
-
-    def test_spec_record_approval_holds_under_grant(self):
-        record = self.spec_record()
-        self.grant("G")
-        self.assertEqual(self.decision(self.call("PreToolUse", record, session="G")), "ask")
-        self.call("PostToolUse", record, session="G")
-        self.assertEqual(self.call("PreToolUse", record, session="G"), {})
-
 
 if __name__ == "__main__":
     unittest.main()

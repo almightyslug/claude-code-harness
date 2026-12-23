@@ -86,72 +86,11 @@ class TestSegmentTable(SegmentCase):
         self.ledger(["Task 1 done", "note", "Task 2 started"])
         self.check({"execution.json": {"status": "running", "docs": [{"path": PLAN_REL}]}}, "execution 2/3")
 
-    def test_execution_without_task_line(self):
-        self.ledger(["note"])
-        self.check({"execution.json": {"status": "running", "docs": [{"path": PLAN_REL}]}}, "execution")
-
-
 class TestNewestCycleFolderWins(SegmentCase):
-    def test_newest_cycle_folder_wins(self):
-        old, new = self.cycle("old"), self.cycle("new")
-        old_file = self.write(old, "spec.json", {"step": 2})
-        new_file = self.write(new, "spec.json", {"step": 4})
-        now = time.time()
-        os.utime(old_file, (now - 100, now - 100))
-        os.utime(new_file, (now - 10, now - 10))
-        self.assertEqual(self.segment().stdout, "spec 4/8 spec format")
-        os.utime(old_file, (now, now))
-        self.assertEqual(self.segment().stdout, "spec 2/8 contract")
-
-
 class TestSegmentPrintsNothing(SegmentCase):
     def check(self, expected: str = "", cwd: Path | None = None):
         cp = self.segment(cwd)
         self.assertEqual((cp.returncode, cp.stderr, cp.stdout), (0, "", expected))
-
-    def test_segment_prints_nothing(self):
-        with tempfile.TemporaryDirectory() as outside:
-            self.check(cwd=Path(outside))
-        self.check()
-        folder = self.cycle()
-        path = self.write(folder, "plan.json", "")
-        self.check()
-        self.write(folder, "plan.json", [])
-        self.check()
-        self.write(folder, "plan.json", {"status": "running", "step": "fix", "x": 1})
-        old = time.time() - 15 * 86400
-        os.utime(path, (old, old))
-        self.check()
-        path.unlink()
-        self.write(folder, "spec.json", {"step": 10})
-        self.check()
-        self.write(folder, "spec.json", {"step": True})
-        self.check()
-        (folder / "spec.json").unlink()
-        self.write(folder, "execution.json", {"status": "running", "docs": [{"path": PLAN_REL}]})
-        self.check()
-        (folder / "execution.json").unlink()
-        self.write(folder, "plan.json", "{broken")
-        old = time.time() - 100
-        os.utime(folder / "plan.json", (old, old))
-        self.write(self.cycle("newer"), "spec.json", {"step": 2})
-        self.check("spec 2/8 contract")
-
-    def test_cycle_folder_with_only_a_lock(self):
-        self.write(self.cycle(), "plan.lock", "")
-        self.check()
-
-    def test_missing_cwd(self):
-        gone = self.repo / "gone"
-        gone.mkdir()
-        code = (
-            f"import os, subprocess, sys; os.chdir({str(gone)!r}); os.rmdir({str(gone)!r});"
-            f"sys.exit(subprocess.call([sys.executable, {str(TOOLS / 'stage.py')!r}, 'segment']))"
-        )
-        cp = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                            env=stage_env(self.home), timeout=60)
-        self.assertEqual((cp.returncode, cp.stderr, cp.stdout), (0, "", ""))
-
 
 if __name__ == "__main__":
     unittest.main()

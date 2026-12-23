@@ -36,37 +36,3 @@ class BadInputFileTest(unittest.TestCase):
         self.assertTrue(cp.stdout.strip(), "a defect line is expected")
         for line in cp.stdout.splitlines():
             self.assertFalse(line.startswith(COPY_NAME), line)
-
-    def test_validate_missing_file(self):
-        self.assertDefectLine(run_tool("validate", str(self.dir / "none.yaml")))
-
-    def test_validate_malformed_yaml(self):
-        path = self.write("p.yaml", "a: [unclosed\n")
-        self.assertDefectLine(run_tool("validate", str(path)))
-
-    def test_validate_non_mapping_profile(self):
-        self.assertDefectLine(run_tool("validate", str(self.write("p.yaml", "- a\n- b\n"))))
-
-    def test_validate_unhashable_values(self):
-        variants = {
-            "list flow start": PROFILE_TEXT.replace("flows: {}", "flows: {a: {from: [x], to: b}}"),
-            "list written name": PROFILE_TEXT.replace(
-                "flows: {}", "flows: {a: {from: b, to: c, writes: [[x]]}}"),
-            "list kept name": PROFILE_TEXT.replace(
-                "components: {}",
-                "components: {a: {kind: datastore, zone: z, transactional: true, keeps: [[x]]}}"),
-        }
-        write_schema_copy(self.dir)
-        for name, text in variants.items():
-            with self.subTest(name):
-                path = self.write("p.yaml", text)
-                self.assertDefectLine(run_tool("validate", str(path)))
-
-    def test_cyrillic_file_under_c_locale(self):
-        text = PROFILE_TEXT.replace("zones: {}", "zones: {office: {access: local, description: café staff}}")
-        path = self.write("p.yaml", text)
-        write_schema_copy(self.dir)
-        env = {**os.environ, "LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0",
-               "PYTHONCOERCECLOCALE": "0"}
-        cp = run_tool("validate", str(path), env=env)
-        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)

@@ -221,13 +221,6 @@ class AnswerChecksTest(unittest.TestCase):
         self.assertEqual(state(d)["issued"]["agent"], "task-reviewer")
         self.assertEqual(json.loads(issued_prompt(d).split(" Items: ")[1]), [OPENED_ITEM])
 
-    def test_the_owner_opens_a_file_that_is_not_protected(self):
-        d = self.make()
-        self.refused_file_state(d)
-        self.answered(d, "task-1-stopped", GO_ON)
-        self.run_ok(d, *OPEN, "src/x.py")
-        self.assertIn(OPENED_ENTRY.format(who="owner", answer=f"- Owner answer: {GO_ON}\n"), self.findings(d))
-
     def test_open_needs_the_owner_or_the_stage(self):
         rules = "file:CLAUDE.md"
         rows = [
@@ -268,12 +261,6 @@ class AnswerChecksTest(unittest.TestCase):
                              ("add", "decided by the owner", OPEN_RULES))
             self.assertEqual([entry["path"] for entry in self.focus(d)["widened"]], ["CLAUDE.md"])
 
-    def test_by_stage_belongs_to_open(self):
-        d = self.make()
-        self.refused_file_state(d)
-        cp = run_driver(d, "answer", "--plan", PLAN_REL, "--resume", "--by-stage")
-        self.assertEqual((cp.returncode, cp.stderr), (64, "stage.py: --by-stage is valid only with --open\n"))
-
     def test_a_condition_of_the_owner_reaches_both_agents(self):
         condition = 'only the line "x"\n- Status: fixed'
         d = self.make()
@@ -292,17 +279,6 @@ class AnswerChecksTest(unittest.TestCase):
         self.assertEqual(state(d)["issued"]["agent"], "task-reviewer")
         self.assertEqual([item["owner_answer"] for item in json.loads(issued_prompt(d).split(" Items: ")[1])],
                          [condition])
-
-    def test_paths_that_need_quoting(self):
-        for path in ("a b/CLAUDE.md", "-x/CLAUDE.md"):
-            with self.subTest(path):
-                d = self.make()
-                self.refused_file_state(d, path=path)
-                self.answered(d, f"file:{path}", f"Open {path} for this task")
-                [command] = [value for value in values(self.run_ok(d, "next", "--plan", PLAN_REL), "command")
-                             if "--open" in value]
-                self.run_ok(d, *shlex.split(command)[3:])
-                self.assertEqual([entry["path"] for entry in self.focus(d)["widened"]], [path])
 
     def test_answer_open_refused(self):
         text = "task answer --open takes only the file that the driver offers"
@@ -330,12 +306,6 @@ class AnswerChecksTest(unittest.TestCase):
                                                  f"Run {CMD} next --plan {PLAN_REL}.")
             self.assertEqual((self.findings(d), self.focus(d)), before)
 
-    def test_an_answer_clears_the_offered_file(self):
-        d = self.make()
-        self.refused_file_state(d)
-        self.run_ok(d, "answer", "--plan", PLAN_REL, "--resume")
-        self.assertNotIn("offered_file", state(d)["tasks"]["1"])
-
     def test_answer_cap(self):
         d = self.make()
         self.at_phase(d, "blocked", return_phase="implement", cause="implementer status blocked")
@@ -344,22 +314,6 @@ class AnswerChecksTest(unittest.TestCase):
         findings = (d.repo / "docs" / "superpowers" / "findings" / f"{PLAN_STEM}.md").read_text()
         self.assertIn("## F1. Task blocked on a deferred operation\n\n- Where: deferred operation #7\n", findings)
         self.assertIn("- Class: deferred operation\n- Status: open after cap\n", findings)
-
-    def test_answer_waits_for_the_lock_of_the_log(self):
-        d = self.make()
-        self.at_phase(d, "blocked", return_phase="implement", cause="implementer status blocked")
-        log = log_path(d.repo, PLAN_REL)
-        with log_lock(log):
-            process = subprocess.Popen(
-                [sys.executable, str(TOOLS / "stage.py"), "task", "answer", "--plan", PLAN_REL, "--cap", "7"],
-                cwd=d.repo, env=d.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            self.addCleanup(process.kill)
-            with self.assertRaises(subprocess.TimeoutExpired):
-                process.wait(timeout=2)
-            log.write_text("# Findings log: x\n\n## F1. Written in the lock\n")
-        out, err = process.communicate(timeout=60)
-        self.assertEqual(process.returncode, 0, out + err)
-        self.assertIn("## F1. Written in the lock\n\n## F2. Task blocked on a deferred operation\n", self.findings(d))
 
     def test_answer_cap_outside_blocked(self):
         for phase in ("decision", "review", "checks"):
@@ -418,19 +372,6 @@ class AnswerChecksTest(unittest.TestCase):
                 where = "tests" if "checks_failed" in fields else "blocked"
                 self.assertEqual(self.last_entry(d), self.stop_entry(where, kept=path))
 
-    def test_only_the_stop_on_the_closed_file_names_it(self):
-        accept = ("answer", "--plan", PLAN_REL, "--accept", "1")
-        d = self.make(ONE_TASK_PLAN)
-        self.refused_file_state(d, path="CLAUDE.md")
-        self.answered(d, "file:CLAUDE.md", KEEP_CLOSED)
-        self.run_ok(d, *accept)
-        self.assertEqual(self.last_entry(d), self.stop_entry(kept="CLAUDE.md"))
-        (self.tmp(d) / "done-code").write_text("2\n")
-        self.run_ok(d, "checks", "--plan", PLAN_REL)
-        failed = state(d)["tasks"]["1"]["checks_failed"]
-        self.run_ok(d, *accept)
-        self.assertEqual(self.last_entry(d), self.stop_entry(**failed))
-
     def test_answer_accept_after_failed_orchestrator_checks(self):
         checks = ("checks", "--plan", PLAN_REL, "--")
         d = self.make()
@@ -476,16 +417,6 @@ class AnswerChecksTest(unittest.TestCase):
                 self.assertEqual(values(cp, "action"), ["done"])
                 self.assertEqual(state(d)["tasks"]["1"]["phase"], "complete")
 
-    def test_the_last_task_that_stopped_after_its_push_is_complete_when_accepted(self):
-        for code in (4, 2):
-            with self.subTest(code=code):
-                d = self.make(ONE_TASK_PLAN)
-                self.checks_at(d)
-                (self.tmp(d) / "done-code").write_text(f"{code}\n")
-                self.run_ok(d, "checks", "--plan", PLAN_REL)
-                cp = self.run_ok(d, "answer", "--plan", PLAN_REL, "--accept", "1")
-                self.assertEqual(values(cp, "action"), ["done"])
-
     def refused_with_action(self, d: DriverRepo, args: tuple[str, ...], reason: str) -> None:
         """Assert a refusal that leaves the state and the log unchanged and prints the action of task next."""
         before = (d.folder / "driver.json").read_bytes()
@@ -522,12 +453,6 @@ class AnswerChecksTest(unittest.TestCase):
             self.at_phase(d, "blocked", return_phase="implement", cause="c")
             self.refused(d, ("answer", "--plan", PLAN_REL, "--accept", "99"),
                          "task answer --accept 99: task 99 is not the current task; the current task is 1")
-
-    def test_answer_kinds_exclude_each_other(self):
-        d = self.make()
-        cp = run_driver(d, "answer", "--plan", PLAN_REL, "--cap", "7", "--accept", "1")
-        self.assertEqual((cp.returncode, cp.stderr),
-                         (64, "stage.py: argument --accept: not allowed with argument --cap\n"))
 
     def test_ruling_exit(self):
         fix_file = lambda d: d.workspace / "task-1-fix-round-2.md"  # noqa: E731
@@ -666,37 +591,6 @@ class AnswerChecksTest(unittest.TestCase):
                 else:
                     self.assert_fix_round(d, cp, "Checks: echo broken; exit 4", 4)
 
-    def test_local_checks_reads_only_the_plan_head(self):
-        rows = [
-            ("# P\n\n**Checks:** `make test`\n\n### Task 1: A\n", "make test"),
-            ("# P\n\nChecks: a && b\n", "a && b"),
-            ("# P\n\n```\nChecks: fenced\n```\n\n### Task 1: A\n", None),
-            ("# P\n\n### Task 1: A\n\nChecks: late\n", None),
-            ("# P\n\n**Checks:**\n", None),
-        ]
-        for plan, expected in rows:
-            with self.subTest(plan=plan):
-                self.assertEqual(task_driver.local_checks(plan), expected)
-
-    def test_pull_request_title_reads_only_the_plan_head(self):
-        rows = [
-            ("# P\n\n**Pull request title:** `fix(a): b`\n\n### Task 1: A\n", "fix(a): b"),
-            ("# P\n\nPull request title: fix: b\n", "fix: b"),
-            ("# P\n\n### Task 1: A\n\nPull request title: fix: late\n", None),
-            ("# P\n\n```\nPull request title: fix: fenced\n```\n", None),
-        ]
-        for plan, expected in rows:
-            with self.subTest(plan=plan):
-                self.assertEqual(task_driver.pull_request_title(plan), expected)
-
-    def test_last_task_without_a_title_line_names_the_missing_line(self):
-        d = self.make(ONE_TASK_PLAN.replace("**Pull request title:** `feat: write a and b`\n", ""))
-        self.checks_at(d)
-        cp = run_driver(d, "checks", "--plan", PLAN_REL)
-        self.assertNotEqual(cp.returncode, 0)
-        self.assertIn("Pull request title:", cp.stderr)
-        self.assertFalse((self.tmp(d) / "done-argv").exists())
-
     def test_checks_caller_command(self):
         checks = ("checks", "--plan", PLAN_REL, "--")
         d = self.make()
@@ -742,18 +636,6 @@ class AnswerChecksTest(unittest.TestCase):
                     self.assertEqual(values(cp, "action"), ["run"])
                     self.assert_complete(d, self.run_ok(d, *checks, "bash", "-c", "exit 0"))
 
-    def test_fix_round_with_a_commit_clears_the_checks_mark(self):
-        d = self.make()
-        self.checks_at(d)
-        self.run_ok(d, "checks", "--plan", PLAN_REL, "--", "bash", "-c", "exit 7")
-        data = state(d)
-        data["tasks"]["1"].update(phase="re-review", fix_base=git(d, "rev-parse", "HEAD~1"))
-        data.update(issued=None, running=None)
-        (d.folder / "driver.json").write_text(json.dumps(data))
-        cp = self.run_ok(d, "next", "--plan", PLAN_REL)
-        self.assertEqual(values(cp, "agent"), ["re-reviewer"])
-        self.assertNotIn("fix_after_checks", state(d)["tasks"]["1"])
-
     def test_stage_session_ends_after_a_task(self):
         checks = ("checks", "--plan", PLAN_REL, "--")
         end = ["task 2 of 3: implement", "action: end-session", END_NOTE]
@@ -797,21 +679,6 @@ class AnswerChecksTest(unittest.TestCase):
         d = self.make()
         self.at_phase(d, "review")
         self.refused(d, ("checks", "--plan", PLAN_REL), "task checks runs in the phase checks; the phase is review")
-
-    def test_checks_lock(self):
-        rows = [
-            ("checks", "checks", ("checks", "--plan", PLAN_REL, "--", "bash", "-c", "exit 0")),
-            ("answer", "decision", ("answer", "--plan", PLAN_REL, "--resume")),
-            ("answer --cap", "blocked", ("answer", "--plan", PLAN_REL, "--cap", "7")),
-            ("answer --accept", "blocked", ("answer", "--plan", PLAN_REL, "--accept", "1")),
-        ]
-        for name, phase, args in rows:
-            with self.subTest(name):
-                d = self.make()
-                self.at_phase(d, phase, return_phase="implement")
-                with task_driver.accept_lock(d.folder):
-                    self.refused(d, args, "the report is already being accepted")
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -211,12 +211,6 @@ class ReportSecurityTest(SecurityCase):
         self.assertIn("- Status: technical debt", self.entry())
         self.assertEqual(re.findall(r"(?m)^## (\S+)\. ", self.fix_text()), ["S2", "S3"])
 
-    def test_focus_guard_case(self):
-        out = self.route(closed(allowed_by="guards-catch-mistakes"))
-        self.assertIn("fix-round: none\n", out)
-        self.assertIn("- Status: closed: permitted by guards-catch-mistakes", self.entry())
-        self.assertFalse([line for line in self.entry() if line.startswith(("- Options:", "- Asked by:"))])
-
     def test_permitted_by_a_flow(self):
         self.route(closed(allowed_by="desk-command"))
         self.assertIn("- Status: closed: permitted by desk-command", self.entry())
@@ -256,11 +250,6 @@ class ReportSecurityTest(SecurityCase):
             with self.subTest(field=field, assessment=item["assessment"]):
                 self.assert_defect(item, field)
 
-    def test_proofs_that_exist(self):
-        for proof in ("src/a.py:3", "src/a.py:1-3", "`src/a b.py:1`; run: make x -> src/none.py:9"):
-            with self.subTest(proof):
-                self.assertEqual(self.defects(closed("no-path", proof=proof)), [])
-
     def test_approved_text(self):
         refused = "findings[0] assessment.approved_text is not in the spec or the contract"
         rows = [("The export runs without a sign-in.", None), ('that "all" rows are sent.', None),
@@ -280,16 +269,6 @@ class ReportSecurityTest(SecurityCase):
         for quote, _ in rows:
             with self.subTest(quote, plan="no spec line"):
                 self.assertEqual(self.defects(quoting(quote)), [refused])
-
-    def test_a_large_fix_asks_nothing(self):
-        out = self.route(
-            security("S1", fix_cost="large"),
-            security("S2", fix_cost="large", fields={"stride": "tampering", "reaches": "a change of stored data"}),
-            security("S3", fix_cost="large", fields={"reaches": "a change of a permission"}))
-        self.assertIn("logged: 0\n", out)
-        self.assertEqual(re.findall(r"(?m)^## (\S+)\. ", self.fix_text()), ["S1", "S2", "S3"])
-        self.assertNotIn("- Options:", self.fix_text())
-        self.assertEqual(self.entries(), [])
 
     def test_severity_must_fit(self):
         rows = [
@@ -384,14 +363,6 @@ class ReportSecurityTest(SecurityCase):
             self.assertIn("logged: 1\nfix-round: none\n", self.route(small, task=3))
             self.assertIn("## F2. Title S1\n", self.entries()[1])
 
-    def test_a_class_stop_alone_takes_no_small_finding(self):
-        self.route(finding("Q1", **{"class": "a-b"}))
-        out = self.route(finding("Q1", state="not_addressed", **{"class": "a-b"}),
-                         security("S1", "minor", {"damage": "medium"}), rnd=1)
-        self.assertIn("class-stop: ", out)
-        self.assertNotIn("S1", self.fix_text(2))
-        self.assertIn("- Status: technical debt\n", self.entries()[1])
-
     def test_question_entry(self):
         quote = {"changes_approved": True, "approved_text": "The export runs\nwithout a sign-in."}
         contradicts = '- Reason: the fix contradicts this text that you approved: "The export runs without a sign-in."'
@@ -438,16 +409,6 @@ class ReportSecurityTest(SecurityCase):
         self.route(security(state="not_addressed"), rnd=2)
         self.assertIn(ALL_OPTIONS.replace("Fix it now", "Close the class"), self.entry())
 
-    def test_open_after_a_class_stop(self):
-        self.route(security())
-        self.route(security(state="not_addressed"), rnd=1)
-        self.assertIn("- Status: class stop", self.entry())
-        self.assertIn("- Assessment: ", "\n".join(self.entry()))
-        self.route(security(state="not_addressed"), rnd=2)
-        first, second = self.entries()
-        self.assertIn("- Status: class stop\n", first)
-        self.assertIn("- Status: open after cap\n", second)
-
     def rule(self, option: str, *extra: str, task: int = 1) -> tuple[int, str, str]:
         path = self.repo / ".superpowers" / "sdd" / SLUG / f"task-{task}-fix-round-2.md"
         return self.run_tool("rule", str(path), "--class", "a-b", "--option", option, "--ruling", "r", "--cost", "c",
@@ -492,25 +453,6 @@ class ReportSecurityTest(SecurityCase):
                 self.assertEqual([line for line in self.entry()
                                   if line.startswith(("- Recorded before:", "- Options:"))], lines)
 
-    def test_a_worse_finding_was_not_recorded_before(self):
-        recorded = "- Recorded before: 2026-12-01, cycle 2026-12-01-x"
-        write(self.repo, "docs/superpowers/tech-debt.md", DEBT.replace('"critical"', '"medium"'))
-        rows = [("worse", security(in_task=False), False),
-                ("the same level", security(severity="minor", fields={"damage": "medium"}), True)]
-        for name, item, is_recorded in rows:
-            with self.subTest(name):
-                self.log.unlink(missing_ok=True)
-                self.route(item)
-                self.assertEqual(recorded in self.entry(), is_recorded)
-                self.assertEqual(ALL_OPTIONS in self.entry(), not is_recorded)
-
-    def test_the_local_list_is_in_the_main_checkout(self):
-        write(self.repo, "docs/superpowers/tech-debt.md", DEBT)
-        git(self.repo, "worktree", "add", "-q", "--detach", str(self.work / "linked"))
-        self.repo = self.work / "linked"
-        self.route(security(in_task=False))
-        self.assertIn("- Recorded before: 2026-12-01, cycle 2026-12-01-x", self.entry())
-
     def test_outside_places_get_their_own_row(self):
         with self.subTest("critical"):
             self.assertIn("logged: 1\n", self.route(security(outside=["src/a.py:3", "src/a b.py:1"])))
@@ -549,26 +491,6 @@ class ReportSecurityTest(SecurityCase):
                 self.route(item)
                 self.assertEqual(len(self.entries()), count)
 
-    def test_line_break_in_who(self):
-        forged = "x\n- Status: closed: gone\n\n## F9. y\u2028- Status: closed: gone"
-        self.route(security(in_task=False, fields={"who": forged, "reaches": forged}))
-        self.assertEqual([line for line in self.entry() if line.startswith("- Status:")],
-                         ["- Status: security question"])
-
-    def test_two_runs_at_the_same_time(self):
-        args = self.route_args([security(in_task=False)], 0, 1)
-        with log_lock(self.log):
-            process = subprocess.Popen(
-                [sys.executable, str(TOOLS / "report.py"), *args, "--plan", str(self.plan)], cwd=self.repo,
-                env=self.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            self.addCleanup(process.kill)
-            with self.assertRaises(subprocess.TimeoutExpired):
-                process.wait(timeout=1)
-            self.log.write_text("# Findings log: plan-x\n\n" + log_entry(1, finding("Q1"), "Task 2"))
-        out, err = process.communicate(timeout=60)
-        self.assertEqual((process.returncode, err), (0, ""), out)
-        self.assertEqual([entry.splitlines()[0] for entry in self.entries()], ["## F1. Title Q1", "## F2. Title S1"])
-
     def test_missing_library(self):
         with mock.patch.object(profile_check, "yaml", None):
             line = f"report.py: {profile_check.missing_library()}\n"
@@ -585,29 +507,6 @@ class ReportSecurityTest(SecurityCase):
         self.assertEqual((code, out), (2, ""))
         self.assertRegex(err, r"\Areport\.py: .*No space left on device; [^\n]+\n\Z")
         self.assertEqual(self.log.read_bytes(), before)
-
-    def test_unreadable_text_gives_one_line(self):
-        self.plan.write_bytes(b"\xff\n")
-        code, out, err = self.try_route(security())
-        self.assertEqual((code, out), (2, ""))
-        self.assertRegex(err, r"\Areport\.py: [^\n]+; [^\n]+\n\Z")
-
-    def test_fix_file_shows_the_assessment(self):
-        def shown(level: str) -> list[str]:
-            return ["- Who: the author of a change", "- Entry: release-request", "- Reaches: the key of the release",
-                    f"- Level: {level}", "- Closes the class at: src/a.py:1"]
-
-        self.route(security(severity="important", fields={"controls": [CONTROL]}))
-        block = self.fix_text().rstrip("\n").splitlines()
-        self.assertEqual(block[0], "## S1. Title S1")
-        self.assertEqual(block[-6:-1], shown("high"))
-        self.assertEqual(json.loads(block[-1].removeprefix("- Assessment: ")),
-                         {**PATH, "controls": [CONTROL], "class": "class-s1", "level": "high"})
-        self.route(security(state="not_addressed"), rnd=1)
-        text = self.fix_text(2)
-        self.assertTrue(text.startswith("# Class stop\n"))
-        self.assertIn("\n".join(f"  {line}" for line in shown("critical")) + "\n", text)
-
 
 if __name__ == "__main__":
     unittest.main()

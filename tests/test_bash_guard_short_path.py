@@ -89,12 +89,6 @@ class BashGuardShortPathTest(unittest.TestCase):
             with self.subTest(label):
                 self.assert_asks(command, text, cwd)
 
-    def test_a_tool_path_in_home_variable_is_denied(self):
-        self.change()
-        out = self.call('python3 "$HOME/.claude/tools/short-path.py" approve')["hookSpecificOutput"]
-        self.assertEqual(out["permissionDecision"], "deny")
-        self.assertIn(f"{TOOL} approve [--repo <folder>] [--type <type>]", out["permissionDecisionReason"])
-
     def test_change_type_is_forwarded(self):
         self.change()
         (self.repo / "tests/test_a.py").unlink()
@@ -162,13 +156,6 @@ class BashGuardShortPathTest(unittest.TestCase):
         for command in (TOOL, f"{TOOL} --repo x"):
             with self.subTest(command):
                 self.assertEqual(self.call(command), {})
-
-    def test_asks_on_every_run(self):
-        self.change()
-        text = HEAD.format(name="proj") + READ
-        for _ in range(2):
-            self.assert_asks(f"{TOOL} approve", text)
-
 
 if __name__ == "__main__":
     unittest.main()

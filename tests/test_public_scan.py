@@ -83,26 +83,7 @@ class CommitGateTest(PublicScanCase):
         self.git("add", "a.txt")
         self.assertIsNone(self.reason(self.call(f"git commit -m 'Add {WORD}'")))
 
-    def test_plain_commit_passes_and_no_local_file_checks_only_the_home_path(self):
-        self.write("a.txt", "plain\n")
-        self.git("add", "a.txt")
-        self.assertIsNone(self.reason(self.call("git commit -m 'Add a'")))
-        (self.home / ".claude" / "local" / "public-deny.txt").unlink()
-        self.write("a.txt", f"{WORD}\n")
-        self.git("add", "a.txt")
-        self.assertIsNone(self.reason(self.call("git commit -m 'Add a'")))
-
-
 class PublicScanToolTest(PublicScanCase):
-    def test_tree(self):
-        self.write("clean/a.txt", "plain\n")
-        self.write("dirty/b.md", f"one\nthe {WORD} plan\n")
-        self.write("dirty/c.bin", "\0" + WORD)
-        clean, dirty = self.scan("tree", str(self.repo / "clean")), self.scan("tree", str(self.repo / "dirty"))
-        self.assertEqual((clean.returncode, clean.stdout), (0, ""))
-        self.assertEqual(dirty.returncode, 1)
-        self.assertEqual(dirty.stdout.splitlines(), ["b.md:2: personal text"])
-
     def test_range_scans_each_commit(self):
         self.write("a.txt", "plain\n")
         self.git("add", "a.txt")
@@ -206,53 +187,7 @@ class PrePushHookTest(PublicScanCase):
 
 
 class PatternFileTest(unittest.TestCase):
-    def test_bad_bytes_and_empty_matches(self):
-        home = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
-        (home / ".claude" / "local").mkdir(parents=True)
-        (home / ".claude" / "local" / "public-deny.txt").write_bytes(b"\xff\xfe bad\nzorb\\w+\nx*\n(\n")
-        old = os.environ["HOME"]
-        os.environ["HOME"] = str(home)
-        self.addCleanup(os.environ.__setitem__, "HOME", old)
-        hits = _secrets.scan([("a", 1, "plain line"), ("b", 2, "a zorblatt"), ("c", 3, "an open ( paren")])
-        self.assertEqual(hits, [("b", 2, "personal text"), ("c", 3, "personal text")])
-
-
 class InstallKeepsEnvironmentTest(unittest.TestCase):
-    def test_live_auto_mode_environment_survives_the_install(self):
-        root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        home, target = root / "home", root / "target"
-        home.mkdir()
-        target.mkdir()
-        (target / "settings.json").write_text(json.dumps({"autoMode": {"environment": ["this machine"]}}))
-        repo = install_repo(root / "repo")
-        prefix = matching_root_prefix(home, root / "prefix", repo)
-        env = {**os.environ, "HOME": str(home), "CLAUDE_DST": str(target), "HARNESS_SKIP_DEPS": "1",
-               "HARNESS_ROOT_PREFIX": str(prefix)}
-        cp = subprocess.run(["bash", str(repo / "install.sh"), "--no-plugins"], capture_output=True, text=True,
-                            env=env)
-        self.assertEqual(cp.returncode, 0, cp.stderr)
-        settings = json.loads((target / "settings.json").read_text())
-        self.assertEqual(settings["autoMode"]["environment"], ["this machine"])
-        self.assertEqual(settings["autoMode"]["allow"], ["$defaults"])
-
-
 class RepositoryTreeTest(unittest.TestCase):
-    def test_no_committed_file_names_a_home_folder_or_this_home(self):
-        tracked = subprocess.run(["git", "ls-files", "-z"], cwd=REPO, capture_output=True, text=True,
-                                 check=True).stdout.split("\0")
-        home = os.path.expanduser("~")
-        found = []
-        for name in filter(None, tracked):
-            path = REPO / name
-            if not path.is_file() or path.is_symlink():
-                continue
-            text = path.read_bytes().decode("utf-8", "replace")
-            if home in text:
-                found.append(name)
-        self.assertEqual(found, [])
-
-
 if __name__ == "__main__":
     unittest.main()

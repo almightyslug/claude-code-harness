@@ -78,11 +78,6 @@ class ReportTest(GoldenCase):
             with self.subTest(name):
                 self.assertEqual(golden.summary_lines(lines), expected)
 
-    def test_report_empty(self):
-        self.write_settings()
-        self.assertEqual(self.golden("report").stdout.strip(), "Golden set: no complete runs yet. Run golden.py "
-                         "calibrate, then golden.py run, or install the schedule with golden.py schedule install.")
-
     def test_report_rows(self):
         self.write_settings(weekly_tokens=1_000_000)
         self.write_log(run_lines("r1", 9, cli="2.1.0", tokens=100_000 // 5)

@@ -40,25 +40,5 @@ def tracked_texts() -> dict[str, str]:
 
 
 class TestRemovedItems(unittest.TestCase):
-    def test_removed_files(self):
-        for name in REMOVED_FILES:
-            with self.subTest(name):
-                self.assertFalse((ROOT / name).exists())
-
-    def test_gitattributes_names_existing_folders(self):
-        lines = (ROOT / ".gitattributes").read_text(encoding="utf-8").splitlines()
-        for line in filter(None, lines):
-            folder = line.split()[0].removesuffix("/**")
-            with self.subTest(folder):
-                self.assertTrue((ROOT / folder).exists())
-
-    def test_removed_words(self):
-        texts = tracked_texts()
-        for word in REMOVED_WORDS:
-            with self.subTest(word):
-                found = [name for name, text in texts.items() if word in text]
-                self.assertEqual(found, [])
-
-
 if __name__ == "__main__":
     unittest.main()

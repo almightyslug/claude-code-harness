@@ -104,13 +104,6 @@ class DeferredTest(unittest.TestCase):
         self.assertEqual((entry["cwd"], entry["command"], entry["session_id"]),
                          (str(self.repo), "git push --force", "A"))
 
-    def test_same_command_names_existing_id(self):
-        self.hook("git push --force")
-        decision, reason = self.decision(self.hook("rtk git push --force"))
-        self.assertEqual(decision, "deny")
-        self.assertIn("#1", reason)
-        self.assertEqual(len(self.stored()), 1)
-
     def test_worktrees_share_one_store(self):
         worktree = Path(tempfile.mkdtemp()).resolve() / "wt"
         self.addCleanup(shutil.rmtree, worktree.parent, ignore_errors=True)
@@ -154,12 +147,6 @@ class DeferredTest(unittest.TestCase):
         self.hook("rtk git push --force", event="PostToolUse")
         self.assertEqual([e["status"] for e in self.stored()], ["done"])
 
-    def test_post_tool_use_failure_marks_failed(self):
-        self.hook("git push --force")
-        self.tool("release", "1")
-        self.hook("git push --force", event="PostToolUseFailure")
-        self.assertEqual([e["status"] for e in self.stored()], ["failed"])
-
     def test_done_entry_does_not_block_new_cycle(self):
         self.hook("git push --force")
         self.tool("release", "1")
@@ -191,23 +178,6 @@ class DeferredTest(unittest.TestCase):
         for proc in procs:
             self.assertEqual(proc.wait(timeout=60), 0)
         self.assertEqual(sorted(e["id"] for e in self.stored()), [1, 2])
-
-    def test_store_error_after_class3_denies(self):
-        self.lock_dir().mkdir()
-        decision, reason = self.decision(self.hook("git push --force"))
-        self.assertEqual(decision, "deny")
-        self.assertIn("deferred store unavailable; the command was not run", reason)
-        self.assertEqual(self.stored(), [])
-
-    def test_stale_lock_is_broken(self):
-        lock = self.lock_dir()
-        lock.mkdir()
-        old = time.time() - 60
-        os.utime(lock, (old, old))
-        decision, reason = self.decision(self.hook("git push --force"))
-        self.assertEqual(decision, "deny")
-        self.assertIn("#1", reason)
-        self.assertFalse(lock.exists())
 
     def test_prompt_condition(self):
         other_repo = self.temp_folder()

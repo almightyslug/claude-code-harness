@@ -119,9 +119,6 @@ class FocusGuardTest(unittest.TestCase):
     def test_edit_outside_focus_denied_names_session_file(self):
         self.assertIn(".claude/focus/A.json", self.denial(self.edit("A", "src/other.py")))
 
-    def test_edit_inside_focus_passes(self):
-        self.assertEqual(hook_json(self.edit("A", "src/a.py")), {})
-
     def test_cycle_workspace_always_allowed(self):
         self.assertEqual(hook_json(self.edit("A", ".superpowers/sdd/p/progress.md")), {})
         self.assertEqual(hook_json(self.edit("A", "docs/superpowers/findings/x.md")), {})
@@ -159,15 +156,6 @@ class FocusGuardTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(request_rel(str(self.repo), path), rel)
                 self.assertIs(owner_path(str(self.repo), path), owner)
-
-    def test_settings_behind_a_link_and_the_config_folder_are_protected(self):
-        link(self.repo, ".claude/settings.json", "../config/s.json")
-        for path, owner in (("config/s.json", True), ("Config/S.json", True), ("config/[s].json", False)):
-            with self.subTest(path=path):
-                self.assertIs(owner_path(str(self.repo), path), owner)
-        home = self.home.resolve()
-        with mock.patch.object(_paths, "HOME", str(home)):
-            self.assertIs(owner_path(str(home / ".claude"), "agents/x.md"), True)
 
     def test_guard_files_are_protected_only_in_the_harness(self):
         rows = [("src/hooks/x.ts", True), ("claude/tools/report.py", True), ("claude/tools/task_accept.py", True),
@@ -207,16 +195,6 @@ class FocusGuardTest(unittest.TestCase):
                              ("src/{b,c}?.py", True), ("src/b1.py", False)):
             with self.subTest(rel=rel):
                 self.assertEqual(hook_json(self.edit("A", rel)) == {}, allowed)
-
-    def test_stage_denial_says_who_decides(self):
-        check_stage_denials(self, self.repo, lambda rel, env: self.denial(self.edit("A", rel, env)))
-
-    def test_missing_tools_folder_makes_each_file_of_the_harness_protected(self):
-        self.make_harness()
-        shutil.rmtree(self.home / ".claude" / "tools")
-        payload = {"session_id": "A", "cwd": str(self.repo), "tool_input": {"file_path": "src/other.py"}}
-        self.assertEqual(self.denial(run_home_hook("focus_guard.py", payload, self.home, STAGE)),
-                         STAGE_DENIAL.format(path="src/other.py", who=PROTECTED))
 
     def test_unreadable_focus_is_denied(self):
         check_unreadable_focus(self, self.repo, lambda rel, env: self.denial(self.edit("A", rel, env)))

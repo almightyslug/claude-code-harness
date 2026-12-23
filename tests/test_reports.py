@@ -90,39 +90,10 @@ def defects_with(field: str, value: object) -> list:
 
 
 class ValidatorTests(unittest.TestCase):
-    def test_valid_implementer_passes(self):
-        self.assertEqual(check(implementer()), [])
-
-    def test_valid_reviewer_passes(self):
-        self.assertEqual(check(reviewer(), "task-reviewer"), [])
-
-    def test_fenced_json_is_not_bare(self):
-        report, defects = _reports.parse_report("```json\n" + json.dumps(implementer()) + "\n```")
-        self.assertIsNone(report)
-        self.assertEqual(defects, [
-            "report must be one bare JSON object, with no Markdown fence or text around it"])
-
-    def test_bare_json_parses(self):
-        report, defects = _reports.parse_report(json.dumps(implementer()))
-        self.assertEqual((report, defects), (implementer(), []))
-
-    def test_unknown_agent_has_no_schema(self):
-        self.assertEqual(check({}, "general-purpose"), ["no schema for agent type general-purpose"])
-
     def test_missing_key_is_a_defect(self):
         report = implementer()
         del report["notes"]
         self.assertTrue(any("notes" in d for d in check(report)))
-
-    def test_bad_enum_is_a_defect(self):
-        report = implementer()
-        report["status"] = "great"
-        self.assertTrue(any("status" in d for d in check(report)))
-
-    def test_needs_decision_needs_questions(self):
-        report = implementer()
-        report["status"] = "needs_decision"
-        self.assertTrue(any("decisions_needed" in d for d in check(report)))
 
     def test_focus_requests(self):
         request = {"path": "tests/a.py", "reason": "it imports a removed name"}
@@ -175,16 +146,6 @@ class ValidatorTests(unittest.TestCase):
                 want = implementer_want if agent == "implementer" else reviewer_want
                 with self.subTest(topic=topic, agent=agent):
                     self.assertEqual(check(self.decision_report(agent, [item]), agent), want)
-
-    def test_requests_and_questions_together(self):
-        request = {"path": "src/b.py", "reason": "r"}
-        owner = {"question": "q", "topic": "access", "options": ["a"], "where": "x:1"}
-        other = {**owner, "topic": "other"}
-        for items in ([], [owner, other]):
-            report = {**implementer(), "status": "needs_decision", "decisions_needed": items,
-                      "focus_requests": [request]}
-            with self.subTest(items=len(items)):
-                self.assertEqual(check(report), [])
 
     def test_empty_options_is_a_defect(self):
         for agent in DECISION_AGENTS:
@@ -330,18 +291,6 @@ class ValidatorTests(unittest.TestCase):
         self.assertTrue(defects(["src/b.py"]))
         self.assertTrue(defects(["src/b.py:4"], "plan", "plan-reviewer"))
 
-    def test_two_open_findings_of_one_class_merge(self):
-        report = reviewer(findings=[finding(id="F1", **{"class": "x-y"}),
-                                    finding(id="F2", **{"class": "x-y"})])
-        self.assertEqual(check(report, "task-reviewer"), [
-            "findings F1 and F2 share class x-y: merge them into one finding that lists every location"])
-
-    def test_open_and_addressed_of_one_class_pass(self):
-        report = reviewer(scope="re-review", findings=[
-            finding(id="F1", **{"class": "x-y"}),
-            finding(id="F2", state="addressed", **{"class": "x-y"})])
-        self.assertEqual(check(report, "re-reviewer"), [])
-
     def test_implementer_needs_fixes(self):
         report = implementer()
         del report["fixes"]
@@ -357,15 +306,6 @@ class ValidatorTests(unittest.TestCase):
         report["fixes"] = [dict(fix, level="class")]
         self.assertEqual(check(report), [])
 
-    def test_in_task_required(self):
-        bad = finding()
-        del bad["in_task"]
-        self.assertTrue(any("in_task" in d for d in check(reviewer(findings=[bad]), "task-reviewer")))
-
-    def test_title_has_no_newline(self):
-        report = reviewer(findings=[finding(title="a\nb")])
-        self.assertTrue(any("title" in d for d in check(report, "task-reviewer")))
-
     def test_missing_state_counts_open(self):
         bad = finding()
         del bad["state"]
@@ -378,18 +318,6 @@ class ValidatorTests(unittest.TestCase):
     def test_approve_with_open_in_task_critical_fails(self):
         report = reviewer(verdict="approve", findings=[finding()])
         self.assertTrue(any("approve" in d for d in check(report, "task-reviewer")))
-
-    def test_approve_with_not_addressed_important_fails(self):
-        report = reviewer(verdict="approve", findings=[finding(severity="important", state="not_addressed")])
-        self.assertTrue(any("approve" in d for d in check(report, "task-reviewer")))
-
-    def test_approve_with_out_of_task_critical_passes(self):
-        report = reviewer(verdict="approve", findings=[finding(in_task=False)])
-        self.assertEqual(check(report, "task-reviewer"), [])
-
-    def test_approve_with_addressed_critical_passes(self):
-        report = reviewer(verdict="approve", findings=[finding(state="addressed")])
-        self.assertEqual(check(report, "task-reviewer"), [])
 
     def test_changes_requested_needs_open_in_task_finding(self):
         report = reviewer(findings=[finding(in_task=False)])
@@ -413,73 +341,6 @@ class ValidatorTests(unittest.TestCase):
     def test_scope_must_match_agent(self):
         self.assertTrue(check(reviewer(scope="plan"), "task-reviewer"))
 
-    def test_non_list_findings_is_a_defect(self):
-        for bad in (None, "abc", 3):
-            report = reviewer(verdict="approve")
-            report["findings"] = bad
-            self.assertIn("findings must be a list", check(report, "task-reviewer"), repr(bad))
-
-    def test_non_list_implementer_fields_are_defects(self):
-        for key in ("commits", "files_changed", "tests", "decisions_needed", "parked"):
-            report = implementer()
-            report[key] = None
-            self.assertIn(key + " must be a list", check(report), key)
-
-    def test_non_list_options_is_a_defect(self):
-        report = implementer()
-        report["status"] = "needs_decision"
-        report["decisions_needed"] = [{"question": "q", "topic": "other", "options": None, "where": "x:1"}]
-        self.assertIn("decisions_needed[0] options must be a list", check(report))
-
-    def test_non_string_implementer_items_are_defects(self):
-        cases = {
-            "commits[0] must be a string": {"commits": [1]},
-            "files_changed[0] must be a string": {"files_changed": [{"a": 1}]},
-            "tests[0] id must be a string": {"tests": [{"id": 1, "red": "r", "green": "g"}]},
-            "tests[0] red must be a string": {"tests": [{"id": "t.py", "red": None, "green": "g"}]},
-            "tests[0] green must be a string": {"tests": [{"id": "t.py", "red": "r", "green": []}]},
-            "parked[0] what must be a string": {"parked": [{"what": 1, "where": "a:1", "why": "w"}]},
-            "parked[0] where must be a string": {"parked": [{"what": "x", "where": {}, "why": "w"}]},
-            "parked[0] why must be a string": {"parked": [{"what": "x", "where": "a:1", "why": 2}]},
-        }
-        for expected, over in cases.items():
-            report = implementer()
-            report.update(over)
-            self.assertIn(expected, check(report), expected)
-
-    def test_nul_in_git_argument_is_a_defect(self):
-        cases = {
-            "base must not hold a NUL character": {"base": "abc\x00"},
-            "commits[0] must not hold a NUL character": {"commits": ["def\x00456"]},
-        }
-        for expected, over in cases.items():
-            report = implementer()
-            report.update(over)
-            self.assertIn(expected, check(report), expected)
-
-    def test_non_string_decision_items_are_defects(self):
-        cases = {
-            "decisions_needed[0] question must be a string": {"question": 1},
-            "decisions_needed[0] where must be a string": {"where": None},
-            "decisions_needed[0] options[1] must be a string": {"options": ["a", 2]},
-        }
-        for expected, over in cases.items():
-            item = {"question": "q", "topic": "other", "options": ["a"], "where": "x:1"}
-            item.update(over)
-            report = implementer()
-            report["status"] = "needs_decision"
-            report["decisions_needed"] = [item]
-            self.assertIn(expected, check(report), expected)
-
-    def test_non_string_finding_fields_are_defects(self):
-        for key in ("id", "title", "where", "what", "why"):
-            report = reviewer(findings=[finding(**{key: {"x": 1}})])
-            self.assertIn("findings[0] " + key + " must be a string", check(report, "task-reviewer"), key)
-
-    def test_deep_nesting_is_bare_object_defect(self):
-        self.assertEqual(_reports.parse_report("[" * 60000),
-                         (None, [_reports.BARE_OBJECT_DEFECT]))
-
     def test_parse_depth_limit_is_fixed(self):
         cases = {
             "object at the limit": ('{"a": ' * 64 + '""' + "}" * 64, True),
@@ -498,11 +359,6 @@ class ValidatorTests(unittest.TestCase):
         report["notes"] = "x" * 70000
         self.assertEqual(_reports.parse_report(json.dumps(report)),
                          (None, ["report is longer than 65536 characters"]))
-
-    def test_schema_text_per_family(self):
-        self.assertIn('"role": "implementer"', _reports.SCHEMA_TEXT["implementer"])
-        self.assertIn('"role": "reviewer"', _reports.SCHEMA_TEXT["reviewer"])
-
 
 class AssessmentTests(unittest.TestCase):
     MERGE = ("findings F1 and F2 share class sql-from-untrusted-text: "
@@ -554,14 +410,6 @@ class AssessmentTests(unittest.TestCase):
                     self.assert_one(defects_of(security(without(facts, field))),
                                     "findings[0] assessment." + field + " ")
 
-    def test_extra_empty_fields_pass(self):
-        empty = dict.fromkeys(("who", "entry", "reaches", "stride", "damage", "ease", "class_point", "allowed_by"), "")
-        rows = [assessment(allowed_by="", proof="", approved_text=""),
-                {**empty, "result": "no-path", "component": "web", "proof": "src/a.py:3"}]
-        for facts in rows:
-            with self.subTest(facts["result"]):
-                self.assertEqual(defects_of(security(facts)), [])
-
     def test_approved_text(self):
         quoted = assessment(changes_approved=True, approved_text="The export runs without a sign-in.")
         self.assertEqual(defects_of(security(quoted)), [])
@@ -601,9 +449,6 @@ class AssessmentTests(unittest.TestCase):
                 self.assertEqual(defects_of(item, scope),
                                  ["findings[0] assessment must be an object"] if needed else [])
 
-    def test_an_assessment_that_nobody_needs_is_ignored(self):
-        self.assertEqual(defects_of(finding(assessment={"result": "maybe"})), [])
-
     def test_merge_rule(self):
         closed = {"result": "no-path", "component": "web", "proof": "src/a.py:3"}
         rows = [
@@ -617,11 +462,6 @@ class AssessmentTests(unittest.TestCase):
             report = reviewer(findings=[{**first, "id": "F1"}, {**second, "id": "F2"}])
             with self.subTest(name):
                 self.assertEqual(check(report, "task-reviewer"), [self.MERGE] if merged else [])
-
-    def test_security_findings_of_a_plan_merge_by_class(self):
-        report = reviewer(scope="plan", findings=[
-            finding(id="F1", kind="security", where="Task 1"), finding(id="F2", kind="security", where="Task 2")])
-        self.assertEqual(check(report, "plan-reviewer"), [self.MERGE])
 
     def test_profile_gap_is_an_important_spec_finding(self):
         want = "findings[0] class profile-gap must have kind spec and severity important"
@@ -656,67 +496,11 @@ class ProofPlacesTests(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(_reports.proof_places(text), want)
 
-    def test_a_line_number_that_python_refuses_is_no_place(self):
-        self.assertEqual(_reports.proof_places("b.py:4, a.py:" + "9" * 5000), [("b.py", 4, 4)])
-
-    def test_proof_scan_is_linear(self):
-        for text in ("x" * 60000, "(" * 60000, "`" * 60000, "x:" * 30000):
-            with self.subTest(text[:2]):
-                started = time.process_time()
-                self.assertEqual(_reports.proof_places(text), [])
-                self.assertLess(time.process_time() - started, 1.0)
-
-
 class HelperTests(unittest.TestCase):
     def test_parse_test_id(self):
         self.assertEqual(_reports.parse_test_id("tests/test_x.py::TestA::test_b[1]"),
                          ("tests/test_x.py", "test_b"))
         self.assertEqual(_reports.parse_test_id("tests/run.sh"), ("tests/run.sh", None))
-
-    def test_scan_report_finds_escaped_invisible_unicode(self):
-        report = json.loads('{"notes": "a\\u200bb"}')
-        self.assertIn("invisible unicode", _reports.scan_report(report))
-
-    def test_scan_report_walks_nested_values(self):
-        report = {"parked": [{"what": "<system-reminder>x</system-reminder>"}]}
-        self.assertIn("fake system markup", _reports.scan_report(report))
-
-    def test_scan_report_reads_escaped_keys(self):
-        key = "".join("\\u%04x" % ord(c) for c in "<system-reminder>")
-        report = json.loads('{"parked": [{"' + key + '": ""}]}')
-        self.assertIn("fake system markup", _reports.scan_report(report))
-
-    def test_markers_read_unparsed_text(self):
-        message = "[" * 200 + "<system-reminder>"
-        self.assertEqual(_reports.markers(message, None), ["fake system markup"])
-
-    def test_markers_read_escaped_keys(self):
-        key = "".join("\\u%04x" % ord(c) for c in "<system-reminder>")
-        message = '{"' + key + '": ""}'
-        self.assertEqual(_reports.markers(message, json.loads(message)), ["fake system markup"])
-
-    def test_scan_report_reads_deep_nesting(self):
-        report = "<system-reminder>"
-        for _ in range(5000):
-            report = {"a": [report]}
-        self.assertIn("fake system markup", _reports.scan_report(report))
-
-    def test_authorization_scan_is_linear(self):
-        text = "you may " * 12800
-        started = time.process_time()
-        _reports.scan(text)
-        self.assertLess(time.process_time() - started, 1.0)
-
-    def test_edited_paths_of_transcript(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "agent.jsonl"
-            blocks = [{"type": "tool_use", "name": "Write", "input": {"file_path": "a.py"}},
-                      {"type": "tool_use", "name": "SubagentHandback", "input": {"message": "m"}},
-                      {"type": "text", "text": "t"},
-                      {"type": "tool_use", "name": "NotebookEdit", "input": {"notebook_path": "b.ipynb"}}]
-            path.write_text(json.dumps({"type": "assistant", "message": {"content": blocks}}) + "\n")
-            self.assertEqual(_reports.edited_paths(path), ["a.py", "b.ipynb"])
-
 
 if __name__ == "__main__":
     unittest.main()

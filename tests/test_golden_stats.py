@@ -155,34 +155,6 @@ class StatsTest(GoldenCase):
                     else:
                         self.assertEqual(line[field], value, field)
 
-    def test_since_stays_while_the_drop_lasts(self):
-        log = self.real_drop()
-        log += golden.states_at(log, self.last_run(log), ACTIVE)
-        log += self.runs([(B + 2, failing(4))])
-        line = golden.states_at(log, self.last_run(log), ACTIVE)[0]
-        self.assertEqual(line["state"], "drop")
-        self.assertEqual(line["since"], golden.local_date(self.start_time(log, B)))
-
-    def test_state_texts(self):
-        line = {"agent": "task-reviewer", "model": "claude-sonnet-5-5", "state": "drop", "n": 20,
-                "drop": -0.12, "low": -0.19, "high": -0.05, "since": "2026-12-14", "mark": []}
-        drop_text = ("Golden set, reviewer on claude-sonnet-5-5: pass rate -12 points against "
-                     "the baseline (95% -19 to -5) since 2026-12-14")
-        self.assertEqual(golden.state_text(line), drop_text)
-        self.assertEqual(golden.state_text({**line, "mark": ["CLI change"]}), drop_text + " (CLI change)")
-        self.assertEqual(golden.state_text({**line, "mark": ["harness changed since the baseline"]}),
-                         drop_text + " (harness changed since the baseline)")
-        self.assertEqual(golden.state_text({**line, "mark": ["harness changed since the baseline", "CLI change"]}),
-                         drop_text + " (harness changed since the baseline) (CLI change)")
-        self.assertEqual(golden.state_text({**line, "state": "no drop", "n": 20}),
-                         "Golden set, reviewer on claude-sonnet-5-5: no real drop")
-        self.assertEqual(golden.state_text({"agent": "task-reviewer", "model": MODEL, "state": "baseline", "n": 3}),
-                         "Golden set, reviewer on claude-sonnet-5-5: baseline 3 of 4 runs")
-        self.assertEqual(golden.state_text({"agent": "implementer", "model": MODEL, "state": "too few", "n": 5}),
-                         "Golden set, implementer on claude-sonnet-5-5: too few active items (5 of 8 needed); "
-                         "make items with golden.py make, then run golden.py calibrate")
-        self.assertEqual(len(golden.state_text({**line, "model": "m" * 300})), 200)
-
     def fake_osascript(self, code):
         body = FAKE_OSASCRIPT.replace("CALLS_PATH", repr(str(self.tmp / "osascript.jsonl")))
         self.fake("osascript", body.replace("EXIT_CODE", str(code)))

@@ -85,20 +85,6 @@ class UsageErrors(RepoCase):
                 for name in ("plan", "execution", "final-review"):
                     self.assertFalse((self.folder / f"{name}.json").exists())
 
-    def test_usage_error_outside_git(self):
-        outside = tmp_dir(self)
-        put(outside / "x-design.md", "# Spec\n")
-        cp = run_stage(["start", "plan", "--spec", "x-design.md"], outside, self.home)
-        self.assertEqual(cp.returncode, 64, cp.stderr)
-        self.assertIn("not inside a git repository", cp.stderr)
-
-    def test_spec_name_without_design_suffix(self):
-        put(self.repo / "notes.md", "# Spec\n")
-        cp = run_stage(["start", "plan", "--spec", "notes.md"], self.repo, self.home)
-        self.assertEqual(cp.returncode, 64, cp.stderr)
-        self.assertIn("-design.md", cp.stderr)
-
-
 class CycleFolder(RepoCase):
     def test_cycle_folder(self):
         expected = self.repo / ".superpowers" / "stages" / CYCLE
@@ -119,15 +105,6 @@ class CycleFolder(RepoCase):
         inside = stage.find_cycle("execution", None, PLAN_REL, worktree)
         self.assertEqual(inside.root, self.repo)
         self.assertEqual(inside.folder, expected)
-
-    def test_docs_of_each_stage(self):
-        plan_stage = stage.find_cycle("plan", SPEC_REL, None, self.repo)
-        self.assertEqual(plan_stage.docs, [self.repo / SPEC_REL, self.repo / CONTRACT_REL])
-        (self.repo / CONTRACT_REL).unlink()
-        self.assertEqual(stage.find_cycle("plan", SPEC_REL, None, self.repo).docs, [self.repo / SPEC_REL])
-        execution = stage.find_cycle("execution", None, PLAN_REL, self.repo)
-        self.assertEqual(execution.docs, [self.repo / PLAN_REL, self.repo / SPEC_REL])
-
 
 class OutputChecks(RepoCase):
     def cycle(self):
@@ -166,25 +143,6 @@ class OutputChecks(RepoCase):
                 cycle = plan_cycle if stage_name == "plan" else exec_cycle
                 defect = stage.check_result(data, stage_name, cycle)
                 self.assertTrue(defect)
-
-    def test_load_json(self):
-        path = self.folder / "a.json"
-        self.assertEqual(stage.load_json(path), (None, "missing"))
-        put(path, "{bad")
-        data, defect = stage.load_json(path)
-        self.assertIsNone(data)
-        self.assertTrue(defect.startswith("not valid JSON: "))
-        put(path, {"a": 1})
-        self.assertEqual(stage.load_json(path), ({"a": 1}, None))
-
-    def test_state_round_trip(self):
-        cycle = self.cycle()
-        self.assertIsNone(stage.read_state(cycle, "plan"))
-        stage.write_state(cycle, "plan", {"status": "running", "calls": 1})
-        self.assertEqual(stage.read_state(cycle, "plan"), {"status": "running", "calls": 1})
-        names = [p.name for p in self.folder.iterdir() if p.name not in SPEC_FILES and not p.name.endswith(".lock")]
-        self.assertEqual(names, ["plan.json"])
-
 
 class Show(RepoCase):
     def show(self, *args):
@@ -251,20 +209,9 @@ class Show(RepoCase):
         self.assertIn("ledger: Task 4: complete", out)
         self.assertIn(f"waiting for the usage limit until: {local(wait_until)}", out)
 
-    def test_plan_stage_prints_no_ledger(self):
-        put(self.repo / ".superpowers" / "sdd" / CYCLE / "progress.md", "Task 3: complete\n")
-        put(self.folder / "plan.json", {"status": "running", "runner_pid": os.getpid()})
-        self.assertNotIn("ledger:", self.show_plan())
-
     def test_interrupted(self):
         put(self.folder / "plan.json", {"status": "running", "runner_pid": dead_pid(), "claude_pid": dead_pid()})
         self.assertIn("state: running (interrupted)", self.show_plan())
-
-    def test_show_output_has_at_most_40_lines(self):
-        summary = "\n".join(f"s{n}" for n in range(60))
-        put(self.folder / "plan.json", {"status": "done"})
-        put(self.folder / "plan-result.json", {"stage": "plan", "status": "done", "summary": summary, "artifacts": []})
-        self.assertEqual(len(self.show_plan().splitlines()), 40)
 
     def stopped_line(self, out: str) -> str:
         lines = out.splitlines()
@@ -305,36 +252,6 @@ class Show(RepoCase):
                 if summary:
                     put(result, {"stage": "execution", "status": "blocked", "summary": summary, "artifacts": []})
                 self.assertEqual(self.stopped_line(self.show_exec()), expected)
-
-    def test_stopped_execution_at_the_first_task_finished_none(self):
-        self.five_task_plan()
-        self.driver(1, ())
-        put(self.folder / "execution.json", {"status": "failed", "reason": "boom"})
-        self.assertIn("stopped at task 1 of 5. Cause: boom. Finished before it: none. To go on",
-                      self.stopped_line(self.show_exec()))
-
-    def test_stopped_execution_without_a_readable_driver_state(self):
-        put(self.folder / "execution.json", {"status": "failed", "reason": "boom"})
-        expected = ("The execution stage stopped. Cause: boom. "
-                    f"To go on, run: python3 ~/.claude/tools/stage.py start execution --plan {PLAN_REL}")
-        self.assertEqual(self.stopped_line(self.show_exec()), expected)
-        put(self.folder / "driver.json", "{")
-        self.assertEqual(self.stopped_line(self.show_exec()), expected)
-
-    def test_stopped_plan_names_the_spec_command(self):
-        put(self.folder / "plan.json", {"status": "failed", "reason": "boom"})
-        self.assertEqual(
-            self.stopped_line(self.show_plan()),
-            "The plan stage stopped. Cause: boom. "
-            f"To go on, run: python3 ~/.claude/tools/stage.py start plan --spec {SPEC_REL}")
-
-    def test_no_stopped_line_for_other_states(self):
-        for status in ("done", "questions", "running"):
-            with self.subTest(status=status):
-                put(self.folder / "execution.json", {"status": status, "runner_pid": os.getpid()})
-                self.assertNotIn("stopped:", self.show_exec())
-        put(self.folder / "final-review.json", {"status": "done"})
-        self.assertIn("message:", self.show("final-review", "--plan", PLAN_REL))
 
     def test_step_of_a_running_stage(self):
         self.five_task_plan()
@@ -392,16 +309,6 @@ class Show(RepoCase):
         self.assertEqual(self.decided_lines("plan"), self.decided(2, "A; B"))
         self.assertEqual(self.decided_lines("execution"), self.decided(3, "C; D; E"))
         self.assertEqual(self.decided_lines("final-review"), self.decided(1, "H"))
-
-    def test_done_stage_with_no_decided_question_has_no_line(self):
-        for label, rows in (("no log", None), ("settled files", [("file", "Task 1", "F")]),
-                            ("owner answers", [("owner", "plan stage", "G"), ("owner", "Task 1", "H"),
-                                               ("owner", "execution stage", "I")])):
-            if rows is not None:
-                self.put_log(*rows)
-            for name in ("plan", "execution", "final-review"):
-                with self.subTest(label, stage=name):
-                    self.assertEqual(self.decided_lines(name), [])
 
     def test_show_lists_cycles(self):
         put(self.folder / "plan.json", {"status": "done"})

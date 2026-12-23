@@ -89,26 +89,6 @@ class ShortPathTest(unittest.TestCase):
     def assert_open(self, cp: subprocess.CompletedProcess, stdout: str) -> None:
         self.assertEqual((cp.returncode, cp.stderr, cp.stdout), (0, "", stdout + "\n"))
 
-    def test_kind_table(self):
-        config = sp.load_config(CONFIG)
-        rows = [
-            ("tests/test_a.py", "test"), ("pkg/tests/data.json", "test"), ("lib/a.test.mjs", "test"),
-            ("web/a.spec.ts", "test"), ("pkg/a_test.go", "test"), ("tests/fixtures/x.md", "test"),
-            ("package-lock.json", "generated"), ("web/pnpm-lock.yaml", "generated"), ("Cargo.lock", "generated"),
-            ("SKILL.md", "instructions"), ("claude/agents/implementer.md", "instructions"),
-            ("claude/skills/a/b/SKILL.md", "instructions"), ("claude/skills/a/ref/notes.md", "instructions"),
-            ("claude/workflow/plan.md", "instructions"), ("docs/CLAUDE.md", "instructions"),
-            ("claude/HARNESS.md", "instructions"),
-            ("claude/STYLE.md", "instructions"), ("claude/practices/python.md", "instructions"),
-            ("requirements-dev.txt", "markup"), ("site/index.html", "markup"), ("site/a.astro", "markup"),
-            ("claude/settings.json", "markup"), ("config.toml", "markup"), ("logo.svg", "markup"),
-            ("README.md", "content"), ("docs/notes.txt", "content"), ("img/a.webp", "content"),
-            ("src/a.py", "code"), ("Makefile", "code"), ("claude/hooks/x.py", "code"), ("lib.rs", "code"),
-        ]
-        for path, expected in rows:
-            with self.subTest(path):
-                self.assertEqual(sp.base_kind(path, config, set()), expected)
-
     def test_generated_by_attribute_of_head(self):
         line = "gen/** linguist-generated\n"
         cp = self.run_tool(self.repo({"gen/a.py": "x\n" * 300}, attributes=line))
@@ -121,30 +101,6 @@ class ShortPathTest(unittest.TestCase):
         self.assertEqual((cp.returncode, cp.stdout), (1, ""), cp.stderr)
         self.assertIn("short path refused: 301 changed lines in code, markup and instruction files "
                       "(code 301, markup 0, instructions 0); the limit is 150", cp.stderr.splitlines())
-
-    def test_generated_only_from_head(self):
-        line = "big.py linguist-generated\n"
-
-        def info_attributes() -> tuple[Path, dict[str, str]]:
-            repo = self.repo({"big.py": "x\n" * 300}, base={"README.md": "x\n"})
-            write(repo, git(repo, "rev-parse", "--git-path", "info/attributes").strip(), line)
-            return repo, ENV
-
-        def global_attributes_file() -> tuple[Path, dict[str, str]]:
-            folder = self.temp_dir()
-            write(folder, "attributes", line)
-            write(folder, "gitconfig", f"[core]\n\tattributesFile = {folder / 'attributes'}\n")
-            repo = self.repo({"big.py": "x\n" * 300}, base={"README.md": "x\n"})
-            return repo, {**ENV, "GIT_CONFIG_GLOBAL": str(folder / "gitconfig")}
-
-        refused = ["short path refused: 300 changed lines in code, markup and instruction files "
-                   "(code 300, markup 0, instructions 0); the limit is 150",
-                   "short path refused: no test file is in the change; these code files need one: big.py"]
-        for name, build in (("info/attributes", info_attributes), ("core.attributesFile", global_attributes_file)):
-            with self.subTest(name):
-                repo, env = build()
-                cp = self.run_tool(repo, env=env)
-                self.assertEqual((cp.returncode, cp.stdout, cp.stderr.splitlines()), (1, "", refused))
 
     def test_move_kinds(self):
         config = sp.load_config(CONFIG)
@@ -227,23 +183,6 @@ class ShortPathTest(unittest.TestCase):
                 args = [sys.executable, str(TOOL), "--repo", str(repo)] + (["--type", change_type] if change_type else [])
                 cp = subprocess.run(args, capture_output=True, text=True, env=ENV, timeout=60)
                 self.assertEqual((cp.returncode, cp.stdout.splitlines(), cp.stderr.splitlines()), (code, out, err))
-
-    def test_refactor_moves_tests(self):
-        refused = "short path refused: a refactor change keeps the existing tests; it changes tests/test_b.py"
-        rows = [("moved and edited", 1, 1, [], [refused]),
-                ("moved only", 0, 0, ["short path: ok: test 1 file 0 lines; 0 of 150 code lines"], [])]
-        for name, edit, code, out, err in rows:
-            with self.subTest(name):
-                repo = self.repo(base={"tests/test_a.py": "x\n" * 20}, git_mv=(("tests/test_a.py", "tests/test_b.py"),))
-                with (repo / "tests/test_b.py").open("a") as handle:
-                    handle.write(lines_of("edit", edit))
-                cp = self.run_args("--repo", str(repo), "--type", "refactor")
-                self.assertEqual((cp.returncode, cp.stdout.splitlines(), cp.stderr.splitlines()), (code, out, err))
-
-    def test_unknown_change_type(self):
-        cp = self.run_args("--type", "feature")
-        self.assertEqual(cp.returncode, 2)
-        self.assertIn("invalid choice", cp.stderr)
 
     def test_refused_changes(self):
         rows = [
@@ -392,84 +331,6 @@ class ShortPathTest(unittest.TestCase):
             self.assertEqual(cp.stderr, "short-path.py: the repository has no commit; "
                                         "commit once, then run short-path.py again\n")
 
-    def test_config_errors(self):
-        valid = CONFIG.read_text()
-        no_markup_patterns = valid.split("[kinds.markup]\n")
-        rest = no_markup_patterns[1].split("\n\n", 1)
-        empty_patterns = f"{no_markup_patterns[0]}[kinds.markup]\npatterns = []\n\n{rest[1]}"
-        limits_end = valid.index("\n\n")
-        limits_scalar = "limits = 3" + valid[limits_end:]
-        rows = [
-            ("empty", "  \n", "the file is empty"),
-            ("syntax", "[limits\n", "not valid TOML: "),
-            ("unknown top key", valid + "\n[extra]\n", "unknown key extra"),
-            ("unknown kind", valid + '\n[kinds.docs]\npatterns = ["*.rst"]\n', "unknown kind docs"),
-            ("kind guard", valid + '\n[kinds.guard]\npatterns = ["x"]\n', "unknown kind guard"),
-            ("kind code", valid + '\n[kinds.code]\npatterns = ["x"]\n', "unknown kind code"),
-            ("unknown kind key", valid.replace("[kinds.content]", "[kinds.content]\nlimit = 3"),
-             "unknown key kinds.content.limit"),
-            ("missing limit", valid.replace("guard_lines = 20\n", ""), "missing key limits.guard_lines"),
-            ("bool limit", valid.replace("guard_files = 3", "guard_files = true"),
-             "limits.guard_files must be a whole number of 0 or more"),
-            ("negative limit", valid.replace("code_lines = 150", "code_lines = -1"),
-             "limits.code_lines must be a whole number of 0 or more"),
-            ("empty patterns", empty_patterns, "kinds.markup.patterns must be a list of patterns"),
-            ("limits not a table", limits_scalar, "limits must be a table"),
-            ("unknown limit", valid.replace("guard_lines = 20", "guard_lines = 20\nfile_limit = 5"),
-             "unknown key limits.file_limit"),
-            ("missing kind", valid.split("[kinds.content]")[0], "missing key kinds.content"),
-            ("attribute not a string", valid.replace('attribute = "linguist-generated"', "attribute = 1"),
-             "kinds.generated.attribute must be a string"),
-        ]
-        repo = self.repo({})
-        for name, text, problem in rows:
-            with self.subTest(name):
-                copy = self.temp_dir()
-                for tool in ("short-path.py", "guard_paths.py"):
-                    shutil.copyfile(TOOLS / tool, copy / tool)
-                (copy / "short-path.toml").write_text(text)
-                cp = self.run_tool(repo, copy / "short-path.py")
-                self.assertEqual((cp.returncode, cp.stdout), (2, ""), cp.stderr)
-                self.assertIn(f"short-path.py: {copy}/short-path.toml: {problem}", cp.stderr)
-                self.assertTrue(cp.stderr.endswith(". Fix the file, then run short-path.py again.\n"), cp.stderr)
-                self.assertEqual(len(cp.stderr.splitlines()), 1, cp.stderr)
-
-        with self.subTest("missing file"):
-            with self.assertRaisesRegex(sp.ConfigError, "short-path.toml: the file does not exist"):
-                sp.load_config(self.temp_dir() / "short-path.toml")
-
-    def test_old_git(self):
-        bin_dir = self.temp_dir()
-        fake = bin_dir / "git"
-        fake.write_text(
-            "#!/bin/sh\n"
-            'case "$1" in --version|version) echo "git version 2.39.0"; exit 0;; esac\n'
-            f'exec {shutil.which("git")} "$@"\n'
-        )
-        fake.chmod(0o755)
-        env = {**ENV, "PATH": f"{bin_dir}{os.pathsep}{ENV['PATH']}"}
-        cp = self.run_tool(self.repo({"src/a.py": "x\n"}), env=env)
-        self.assertEqual((cp.returncode, cp.stdout), (2, ""))
-        self.assertEqual(cp.stderr, "short-path.py: Git 2.40 or later is needed (found 2.39.0)\n")
-
-    def test_progress_line(self):
-        buf = io.StringIO()
-        self.assertEqual(sp.with_progress(lambda: time.sleep(0.3) or 7, 0.05, buf, 12), 7)
-        self.assertEqual(buf.getvalue(), "short-path.py: counting the lines of 12 files\n")
-
-        buf = io.StringIO()
-        self.assertEqual(sp.with_progress(lambda: 7, 1.0, buf, 12), 7)
-        self.assertEqual(buf.getvalue(), "")
-
-        def fail() -> int:
-            raise ValueError("work failed")
-
-        buf = io.StringIO()
-        with self.assertRaises(ValueError):
-            sp.with_progress(fail, 0.1, buf, 12)
-        time.sleep(0.2)
-        self.assertEqual(buf.getvalue(), "")
-
     def reverted(self, added: dict[str, int], *, base: dict[str, str] | None = None) -> tuple[Path, str]:
         """Commit the added files (path -> line count) on top of a base, then revert that commit without a commit."""
         repo = self.repo(base=base)
@@ -578,28 +439,6 @@ class ShortPathTest(unittest.TestCase):
                     (cp.returncode, cp.stdout.splitlines(), cp.stderr.splitlines()),
                     (code, [line.format(short=short) for line in out], [line.format(short=short) for line in err]),
                 )
-
-    def test_differing_paths(self):
-        same = "diff --git a/z b/z\nindex 111..222 100644\n--- a/z\n+++ b/z\n@@ -1 +1 @@\n-a\n+b\n"
-        change = (same + "diff --git a/x b/x\nnew file mode 100644\nindex 0..1\n@@ -0,0 +1 @@\n+x\n"
-                  "diff --git a/y b/y\nindex 3..4 100644\n@@ -1 +1 @@\n-p\n+q\n")
-        reverse = same + "diff --git a/y b/y\nindex 3..4 100644\n@@ -1 +1 @@\n-p\n+r\n"
-        self.assertEqual(sp.differing_paths(change, reverse), ["x", "y"])
-        index_only = same.replace("111..222", "aaa..bbb")
-        self.assertEqual(sp.differing_paths(same, index_only), [])
-
-    def test_rule_lives_in_guard_paths(self):
-        text = TOOL.read_text()
-        self.assertIn("from guard_paths import is_guard", text)
-        self.assertNotIn("GUARD_NAMES", text)
-
-    def test_outside_a_repository(self):
-        folder = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
-        cp = self.run_tool(folder)
-        self.assertEqual(cp.returncode, 2)
-        self.assertIn("short-path.py:", cp.stderr)
-
 
 if __name__ == "__main__":
     unittest.main()

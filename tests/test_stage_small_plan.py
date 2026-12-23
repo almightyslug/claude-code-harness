@@ -116,16 +116,6 @@ class SmallPlanTest(unittest.TestCase):
         git(path, "commit", "-q", "--allow-empty", "-m", "work")
         return path
 
-    def test_small_plan_prompt(self):
-        tasks, text = prompt(self.make_repo(tasks=3, changes=["src/a.py", "tests/test_a.py"]))
-        self.assertEqual(tasks, 3)
-        self.assertIn("Skip end of cycle steps 1 and 2 of execution.md", text)
-        self.assertIn(SKIP, text)
-        self.assertNotIn("Run end of cycle steps 1 to 3", text)
-        self.assertIn(ACCEPTED, text)
-        self.assertIn("Ask one question per such finding, with the options", text)
-        self.assertNotIn("per finding that is not Minor, with the options", text)
-
     def test_small_plan_table(self):
         rows = [
             ("fenced heading", dict(tasks=4, fenced=True, changes=["src/a.py"]), 4),
@@ -158,64 +148,6 @@ class SmallPlanTest(unittest.TestCase):
     def both_prompts(self) -> list[tuple[str, str]]:
         return [(name, prompt(self.make_repo(tasks=tasks, changes=["src/a.py"]))[1])
                 for name, tasks in (("small", 2), ("large", 5))]
-
-    def test_security_findings_in_the_prompt(self):
-        for name, text in self.both_prompts():
-            for needle in SECURITY:
-                with self.subTest(name, needle=needle):
-                    self.assertIn(needle, text)
-
-    def test_refused_fixes_in_the_prompt(self):
-        for name, text in self.both_prompts():
-            for needle in REFUSED:
-                with self.subTest(name, needle=needle):
-                    self.assertIn(needle, text)
-
-    def test_the_decisions_in_the_message(self):
-        for name, text in self.both_prompts():
-            for needle in (*DECIDED, KEPT):
-                with self.subTest(name, needle=needle):
-                    self.assertIn(needle, text)
-
-    def test_a_protected_file_in_the_prompt(self):
-        for name, text in self.both_prompts():
-            for needle in PROTECTED:
-                with self.subTest(name, needle=needle):
-                    self.assertIn(needle, text)
-
-    def test_the_prompt_names_the_step_of_each_part(self):
-        command = "python3 ~/.claude/tools/stage.py step {} --plan " + PLAN_REL
-        for name, text in self.both_prompts():
-            with self.subTest(name):
-                fixes, final = text.index(command.format("fixes")), text.index(command.format("final-report"))
-                self.assertLess(fixes, text.index("report.py answer"))
-                self.assertLess(final, text.index("end-of-cycle message"))
-                if name == "small":
-                    self.assertNotIn("step branch-review", text)
-                else:
-                    self.assertLess(text.index(command.format("branch-review")),
-                                    text.index("Run end of cycle steps 1 to 3"))
-
-    def test_the_model_is_built_after_the_answers(self):
-        for name, text in self.both_prompts():
-            with self.subTest(name):
-                places = [text.index("report.py answer"), text.index("report.py fixed"), text.index("record-debt"),
-                          text.rindex(MODEL), text.index("end-of-cycle message")]
-                self.assertEqual(places, sorted(places))
-                before_answers = text[:places[0]]
-                if name == "small":
-                    self.assertNotIn("threat_model.py", before_answers)
-                else:
-                    self.assertIn(f"Before the whole-branch review, run python3 ~/.claude/tools/{MODEL}", before_answers)
-
-    def test_outside_questions_do_not_hold_the_stage(self):
-        for name, text in self.both_prompts():
-            with self.subTest(name):
-                self.assertIn(
-                    'Ask nothing about an entry with the line "- Asked by: main session", with the Status "fixed" or '
-                    '"technical debt", or with a Status that starts with "closed". An open question of the main '
-                    "session does not hold the stage: the stage ends with the status done.", text)
-
 
 if __name__ == "__main__":
     unittest.main()

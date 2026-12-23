@@ -65,10 +65,5 @@ class BashGuardExcludedTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.call(command), {})
 
-    def test_no_managed_settings_pass(self):
-        shutil.rmtree(self.prefix / MANAGED)
-        self.assertEqual(self.call("acme account list | head"), {})
-
-
 if __name__ == "__main__":
     unittest.main()

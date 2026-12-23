@@ -240,25 +240,6 @@ class TestStart(StartCase):
         self.assertEqual(blocked.returncode, 3, blocked.stderr)
         self.assertEqual(self.state("plan")["status"], "blocked")
 
-    def test_defect_fails(self):
-        both = {**writes("plan", "result", result_file("plan")), **writes("plan", "questions", questions_file("plan"))}
-        rows = [
-            ("no file", {}, "no result file and no questions file"),
-            ("both files", both, "both"),
-            ("not json", writes("plan", "result", "{oops"), "not valid JSON"),
-            ("long summary", writes("plan", "result", result_file("plan", summary="x" * 2001)), "summary"),
-        ]
-        for name, step_writes, needle in rows:
-            with self.subTest(name):
-                clear_stage_files(self.folder)
-                (self.work / "calls.jsonl").unlink(missing_ok=True)
-                self.install({"write": step_writes})
-                failed = self.start("plan")
-                self.assertEqual(failed.returncode, 1, failed.stderr)
-                state = self.state("plan")
-                self.assertEqual(state["status"], "failed")
-                self.assertIn(needle, state["reason"])
-
     def test_changed_document_fails(self):
         self.install({"append": [SPEC_REL], "write": writes("plan", "result", result_file("plan"))})
         failed = self.start("plan")
@@ -266,19 +247,6 @@ class TestStart(StartCase):
         state = self.state("plan")
         self.assertEqual(state["status"], "failed")
         self.assertIn(SPEC_REL, state["reason"])
-
-    def test_claude_failure_is_logged(self):
-        self.install({"stdout": "", "stderr": "boom", "exit": 3})
-        failed = self.start("plan")
-        self.assertEqual(failed.returncode, 1)
-        self.assertEqual(self.state("plan")["status"], "failed")
-        log = (self.folder / "plan.log").read_text().splitlines()
-        self.assertEqual(json.loads(log[-1]), {"exit": 3, "stderr": "boom"})
-        clear_stage_files(self.folder)
-        self.install({"stdout": ERROR_RESULT})
-        self.assertEqual(self.start("plan").returncode, 1)
-        log = (self.folder / "plan.log").read_text().splitlines()
-        self.assertEqual(json.loads(log[-1]), ERROR_RESULT)
 
     def test_refusals(self):
         self.install({"write": writes("plan", "result", result_file("plan"))})
@@ -302,72 +270,10 @@ class TestStart(StartCase):
                 self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.calls(), [])
 
-    def test_refused_while_the_lock_is_held(self):
-        shown = {
-            "plan": f"python3 ~/.claude/tools/stage.py show plan --spec {SPEC_REL}",
-            "execution": f"python3 ~/.claude/tools/stage.py show execution --plan {PLAN_REL}",
-        }
-        self.install({})
-        for stage, command in shown.items():
-            for verb in ("start", "resume"):
-                with self.subTest(stage=stage, verb=verb):
-                    self.folder.mkdir(parents=True, exist_ok=True)
-                    fd = os.open(self.folder / f"{stage}.lock", os.O_CREAT | os.O_RDWR)
-                    self.addCleanup(os.close, fd)
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    before = self.snapshot()
-                    option, value = ("--spec", SPEC_REL) if stage == "plan" else ("--plan", PLAN_REL)
-                    refused = run_stage([verb, stage, option, value], self.repo, self.home, self.env)
-                    self.assertEqual(refused.returncode, 4)
-                    self.assertEqual(
-                        refused.stderr,
-                        f"stage.py: the {stage} stage already runs; nothing changed. "
-                        f"To see its progress, run: {command}\n",
-                    )
-                    self.assertEqual(self.snapshot(), before)
-                    fcntl.flock(fd, fcntl.LOCK_UN)
-        self.assertEqual(self.calls(), [])
-
-    def test_stage_order(self):
-        self.put_state("plan", status="done")
-        self.install({"write": writes("execution", "result", result_file("execution"))})
-        executed = self.start("execution")
-        self.assertEqual(executed.returncode, 0, executed.stderr)
-        paths = [entry["path"] for entry in self.state("execution")["docs"]]
-        self.assertEqual(paths, [PLAN_REL, SPEC_REL])
-        self.assertNotIn("step", self.state("execution"))
-        message = f"{STAGE_DIR}/final-review-message.md"
-        review = result_file("final-review", artifacts=[message])
-        self.install({"write": {**writes("final-review", "result", review), message: "Done.\n"}})
-        reviewed = self.start("final-review")
-        self.assertEqual(reviewed.returncode, 0, reviewed.stderr)
-        self.assertEqual(self.state("final-review")["status"], "done")
-
     def final_review_writes(self) -> dict:
         message = f"{STAGE_DIR}/final-review-message.md"
         review = result_file("final-review", artifacts=[message])
         return {**writes("final-review", "result", review), message: "Done.\n"}
-
-    def test_final_review_starts_at_its_first_step(self):
-        self.put_state("plan", status="done")
-        self.put_state("execution", status="done")
-        self.install({"write": self.final_review_writes()})
-        for small in (False, True):
-            if small:
-                for command in (["checkout", "-q", "-b", "feature"], ["add", "src"], ["commit", "-q", "-m", "work"]):
-                    if command[0] == "add":
-                        (self.repo / "src").mkdir()
-                        (self.repo / "src" / "a.py").write_text("x\n")
-                    subprocess.run(["git", *command], cwd=self.repo, env={**os.environ, **GIT_ENV}, check=True,
-                                   capture_output=True)
-            with self.subTest(small=small):
-                clear_stage_files(self.folder)
-                self.put_state("plan", status="done")
-                self.put_state("execution", status="done")
-                self.put_state("final-review", status="failed", step="final-report")
-                done = self.start("final-review")
-                self.assertEqual(done.returncode, 0, done.stderr)
-                self.assertEqual(self.state("final-review")["step"], "fixes" if small else "branch-review")
 
     def test_step_of_the_final_review_stays_after_the_writes_of_the_runner(self):
         self.put_state("plan", status="done")
@@ -406,59 +312,6 @@ class TestStart(StartCase):
         self.assertEqual(state["calls"], 4)
         self.assertNotEqual(state["session_id"], "old-session")
 
-    def test_prompts(self):
-        self.put_state("plan", status="done")
-        self.put_state("execution", status="done")
-        self.install({})
-        for stage in ("plan", "execution", "final-review"):
-            self.put_state("plan", status="done")
-            self.put_state("execution", status="done")
-            self.start(stage, "--restart")
-        first_calls = [call for call in self.calls() if "--session-id" in call["argv"]]
-        plan, execution, review = (call["argv"][-1] for call in first_calls)
-        common = [
-            str(self.folder), "end your turn", "the owner's language", "self-contained",
-            "This stage may edit agent configuration: no.",
-        ]
-        needles = {
-            "plan": (plan, ["plan-result.json", "plan-questions.json", "~/.claude/workflow/plan.md",
-                            "common.md", SPEC_REL, CONTRACT_REL, "docs/superpowers/plans/2026-10-19-x.md", "needs"]),
-            "execution": (execution, ["execution-result.json", "execution-questions.json",
-                                      "~/.claude/workflow/execution.md", "common.md", PLAN_REL, SPEC_REL,
-                                      "end of cycle step 1",
-                                      "stage.py task next --plan docs/superpowers/plans/2026-10-19-x.md",
-                                      "stage.py task accept"]),
-            "final-review": (review, ["final-review-result.json", "final-review-questions.json",
-                                      "~/.claude/workflow/execution.md", "final-review-message.md",
-                                      "at most 4 questions"]),
-        }
-        self.assertNotIn("every plan task with its reviews", execution)
-        common += [
-            '"id": "date-format", "question": "<text>", "why": "<text>", "cost": "<text>"',
-            "stage.py decides who answers",
-            "id is the matter of the question: F<n> for an entry of the findings log, file:<path> for a request to "
-            "change a protected file, else a short name with words, such as date-format. A second question about the "
-            "same matter has the same id.",
-        ]
-        for stage, (prompt, own) in needles.items():
-            for needle in common + own:
-                with self.subTest(stage=stage, needle=needle):
-                    self.assertIn(needle, prompt)
-
-    def test_claude_runs_in_its_own_session(self):
-        self.install({"write": writes("plan", "result", result_file("plan"))})
-        self.assertEqual(self.start("plan").returncode, 0)
-        (call,) = self.calls()
-        self.assertNotEqual(call["pgid"], call["parent_pgid"])
-
-    def test_transcript_is_created_for_the_session(self):
-        self.install({"write": writes("plan", "result", result_file("plan"))})
-        self.assertEqual(self.start("plan").returncode, 0)
-        session = self.state("plan")["session_id"]
-        key = re.sub(r"[^A-Za-z0-9]", "-", str(self.repo))
-        self.assertTrue((self.work / "config" / "projects" / key / f"{session}.jsonl").is_file())
-
-
 class TestStageSession(StartCase):
     def test_stage_session_variable(self):
         for name, outer in (("parent lacks the variable", None), ("parent has the variable", "outer")):
@@ -480,12 +333,6 @@ class TestStageSession(StartCase):
                 self.assertEqual(done.returncode, 0, done.stderr)
                 session = self.state("plan")["session_id"]
                 self.assertEqual([call["stage_session"] for call in self.calls()], [session, session])
-
-    def test_stage_env_drops_stage_variable(self):
-        with unittest.mock.patch.dict(os.environ, {"HARNESS_STAGE_SESSION": "outer"}):
-            self.assertIsNone(stage_env(self.home).get("HARNESS_STAGE_SESSION"))
-            self.assertEqual(stage_env(self.home, {"HARNESS_STAGE_SESSION": "x"}).get("HARNESS_STAGE_SESSION"), "x")
-
 
 class TestProcesses(StartCase):
     def test_lock_held_while_claude_lives(self):

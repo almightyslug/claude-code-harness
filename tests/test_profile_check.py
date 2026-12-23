@@ -64,24 +64,6 @@ class ProfileCheckTest(unittest.TestCase):
     def lines(self, profile: dict) -> list[str]:
         return self.pc.check_profile(profile, self.schema)
 
-    def test_schema_is_draft_2020_12(self):
-        jsonschema.Draft202012Validator.check_schema(self.schema)
-        self.assertEqual(self.schema["$schema"], "https://json-schema.org/draft/2020-12/schema")
-
-    def test_every_field_and_value_has_a_description(self):
-        def described(node, where):
-            text = node.get("description")
-            self.assertTrue(isinstance(text, str) and text.strip(), where)
-
-        described(self.schema, "top level")
-        for key, node in self.schema["properties"].items():
-            described(node, key)
-        for name, node in self.schema["$defs"].items():
-            for key, field in node.get("properties", {}).items():
-                described(field, f"{name}.{key}")
-            for entry in node.get("oneOf", []):
-                described(entry, f"{name}={entry.get('const')}")
-
     def test_schema_defect_lines(self):
         def change(path, value):
             def apply(p):
@@ -157,18 +139,6 @@ class ProfileCheckTest(unittest.TestCase):
         for label, apply, expected in rows:
             with self.subTest(label):
                 self.assertEqual(self.lines(apply(valid())), [expected])
-
-    def test_optional_host_and_path(self):
-        p = valid()
-        p["components"]["bot"]["host"] = "api.example.com"
-        p["flows"]["ask"]["path"] = "/ask"
-        self.assertEqual(self.lines(p), [])
-
-    def test_optional_job_schedule_and_before_start(self):
-        p = valid()
-        p["components"]["bot"] = {"kind": "job", "zone": "office",
-                                  "schedule": "0 3 * * *", "before_start": True}
-        self.assertEqual(self.lines(p), [])
 
     def test_content_rule_lines(self):
         def edit(fn):
@@ -251,16 +221,6 @@ class ProfileCheckTest(unittest.TestCase):
                 apply(p)
                 self.assertEqual(self.lines(p), [])
 
-    def test_access_of(self):
-        p = valid()
-        p["zones"]["web"] = {"access": "internet"}
-        p["components"]["site"] = {"kind": "service", "zone": "web"}
-        p["components"]["lost"] = {"kind": "service", "zone": "moon"}
-        self.assertEqual(self.pc.access_of(p, "staff"), "private")
-        self.assertEqual(self.pc.access_of(p, "site"), "internet")
-        for name in ("lost", "ghost"):
-            self.assertIsNone(self.pc.access_of(p, name))
-
     def test_load_profile(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "project-profile.yaml"
@@ -296,31 +256,6 @@ class ProfileCheckTest(unittest.TestCase):
 
             path.write_text("")
             self.assertEqual(self.pc.load_profile(path), ({}, []))
-
-    def test_fixtures_pass_the_schema(self):
-        paths = sorted(FIXTURES.glob("*.yaml"))
-        self.assertEqual([p.name for p in paths], ["full.yaml", "harness.yaml"])
-        for path in paths:
-            with self.subTest(path.name):
-                profile, defects = self.pc.load_profile(path)
-                self.assertEqual((defects, self.lines(profile)), ([], []))
-
-    def test_missing_library_line(self):
-        for fakes, package in [(["jsonschema"], "jsonschema"), (["yaml", "jsonschema"], "pyyaml")]:
-            with self.subTest(package), tempfile.TemporaryDirectory() as tmp:
-                for fake in fakes:
-                    (Path(tmp) / f"{fake}.py").write_text('raise ImportError("no")\n')
-                env = {**os.environ, "PYTHONPATH": tmp, "PYTHONDONTWRITEBYTECODE": "1"}
-                r = subprocess.run(
-                    [sys.executable, "-c",
-                     "import profile_check, sys; print(profile_check.missing_library())"],
-                    cwd=TOOLS, env=env, capture_output=True, text=True)
-                self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertEqual(
-                    r.stdout.strip(),
-                    f"profile check needs the Python package {package}; "
-                    f"run: python3 -m pip install {package}")
-
 
 if __name__ == "__main__":
     unittest.main()

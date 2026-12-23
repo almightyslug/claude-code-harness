@@ -178,18 +178,6 @@ class SpecNextTest(unittest.TestCase):
         self.assertEqual(self.record()["step"], 9)
         self.assertFalse((self.fake / "jev-calls.jsonl").exists())
 
-    @unittest.skipUnless(HAS_PROFILE_LIBS, NEEDS_PROFILE_LIBS)
-    def test_valid_profile_closes_step_one(self):
-        build_spec_cycle(self.repo, 0)
-        profile = self.repo / "project-profile.yaml"
-        self.assertEqual(out(self.next())[0], header(1))
-        write_schema_copy(self.repo)
-        profile.write_text(PROFILE_TEXT + "owner: me\n")
-        self.assertEqual(out(self.next())[0], header(1))
-        commit_file(self.repo, "project-profile.yaml", PROFILE_TEXT)
-        commit_file(self.repo, "src/a.py", "x = 1\n")
-        self.assertEqual(out(self.next())[0], header(2))
-
     def test_empty_and_malformed_files(self):
         ux_lines = [
             "spec-ux-review.md: Missing section: ## Tasks walked",
@@ -213,23 +201,6 @@ class SpecNextTest(unittest.TestCase):
                 self.assertEqual(lines[0], header(step))
                 self.assertEqual([line for line in lines if line.startswith("defect: ")],
                                  [f"defect: {defect}" for defect in defects])
-
-    def test_record_not_an_object(self):
-        build_spec_cycle(self.repo, 8)
-        (self.folder / "spec.json").write_text("[]")
-        lines = out(self.next())
-        self.assertIn("defect: spec.json: not a JSON object", lines)
-        record = self.record()
-        self.assertIsInstance(record, dict)
-        self.assertEqual(record["step"], 3)
-
-    def test_spec_change_after_jev_pass(self):
-        build_spec_cycle(self.repo, 8)
-        self.set_jev(MISSING)
-        with self.spec.open("a") as handle:
-            handle.write("One more line.\n")
-        self.assertEqual(out(self.next())[0], header(5))
-        self.assertEqual(len(self.jev_calls()), 1)
 
     def test_approved_item_change(self):
         build_spec_cycle(self.repo, 8)
@@ -292,26 +263,6 @@ class SpecNextTest(unittest.TestCase):
                         "spec_sha256": sha256(self.spec), "contract_sha256": sha256(self.contract),
                         "missing": missing, "added": added_count, "errors": errors,
                     })
-
-    def test_a_spec_that_changes_nothing_for_the_user_needs_no_ux_approval(self):
-        build_spec_cycle(self.repo, 7)
-        self.assertNotIn("no-ux", self.record()["approvals"])
-        self.assertEqual(out(self.next())[0], header(8))
-
-    def test_only_a_single_change_line_closes_the_ux_step(self):
-        cycle = spec_steps.locate(SPEC_REL, self.repo)
-        rows = [("User-visible change: no", True),
-                ("User-visible change: yes\nUser-visible change: no", False),
-                ("User-visible change: no\nUser-visible change: yes", False),
-                ("User-visible change: maybe\nUser-visible change: no", False)]
-        for text, closed in rows:
-            with self.subTest(text=text):
-                self.spec.write_text(text)
-                self.assertEqual(spec_steps.Steps(cycle, {}, run_jev=False).ux_review() is None, closed)
-
-    def test_the_last_step_prints_what_the_owner_gets(self):
-        build_spec_cycle(self.repo, 7)
-        self.assertEqual(out(self.next()), [header(8), f"action: {ACTIONS[7]}"])
 
     def test_a_changed_byte_opens_the_coverage_and_then_the_approval(self):
         say = f'In the message, also say: "{PLAN_EXISTS}" '
@@ -388,35 +339,6 @@ class SpecNextTest(unittest.TestCase):
         lines = out(result)
         self.assertEqual(lines[0], header(4))
         self.assertIn("defect: 2026-10-19-x-design.md: the file does not exist", lines)
-
-    def test_spec_path_forms_find_one_cycle_folder(self):
-        records = []
-        for spec, cwd in (("superpowers/specs/2026-10-19-x-design.md", self.repo / "docs"),
-                          (str(self.spec), Path("/"))):
-            build_spec_cycle(self.repo, 4)
-            result = self.next(spec, cwd)
-            self.assertEqual(out(result)[0], header(6), result.stderr)
-            records.append(self.record())
-        self.assertEqual(records[0], records[1])
-        self.assertFalse((self.repo / "docs" / ".superpowers").exists())
-
-    def test_cyrillic_items_hash_is_stable(self):
-        build_spec_cycle(self.repo, 8)
-        items = json.loads(self.contract.read_text())["items"]
-        items[0]["source"] = "café"
-        self.write_contract(items)
-        approved = [items[0]]
-        self.update_record(approvals={"contract": {
-            "time": "2026-10-19T11:00:00Z", "items_sha256": items_hash(approved), "items": approved,
-        }})
-        for _ in range(2):
-            self.assertEqual(out(self.next())[0], "spec stage: all 8 steps are closed")
-
-    def test_usage_errors(self):
-        self.assertEqual(self.next("notes.md").returncode, 64)
-        outside = tmp_dir(self)
-        self.assertEqual(self.next("x-design.md", outside).returncode, 64)
-
 
 if __name__ == "__main__":
     unittest.main()

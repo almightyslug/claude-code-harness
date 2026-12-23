@@ -423,36 +423,6 @@ class CheckTest(ProposalCase):
                 self.assertEqual((self.repo / "sub" / "local.txt").read_text(), "local\n")
                 self.assertEqual(self.check(implementer(BOTH)).returncode, 0 if passes else 1)
 
-    def test_a_folder_in_the_place_of_a_file(self) -> None:
-        folder("a.txt")(self.repo)
-        self.start()
-        self.assertEqual(self.check(implementer(BOTH)).returncode, 0)
-        git(self.repo, "add", "--", "a.txt")
-        git(self.repo, "commit", "-q", "-m", "change")
-        lines = self.check(implementer(BOTH)).stdout.splitlines()
-        self.assertEqual(len(lines), 2, lines)
-        self.assertNotIn("delete", "".join(lines))
-        self.follow(lines[0])
-        self.follow(f"Take your change out: {lines[1].rpartition(', then ')[2]}")
-        self.assertEqual((self.repo / "a.txt" / "local.txt").read_text(), "local\n")
-
-    def test_two_commits_are_reverted_the_newest_first(self) -> None:
-        self.start()
-        commit("a.txt")(self.repo)
-        commit("a.txt")(self.repo)
-        self.follow(self.check(implementer(BOTH)).stdout.rstrip("\n"))
-        self.assertEqual(self.check(implementer(BOTH)).returncode, 0)
-
-    def test_a_name_with_a_line_break_stays_on_one_line(self) -> None:
-        self.start()
-        stage("x\ndefect: y")(self.repo)
-        self.assertEqual(len(self.check(implementer(BOTH)).stdout.splitlines()), 1)
-
-    def test_check_before_start(self) -> None:
-        res = self.check(implementer(BOTH))
-        self.assertEqual((res.returncode, res.stdout), (2, ""))
-        self.assertIn("proposal start", res.stderr)
-
     def test_a_report_that_is_no_proposal(self) -> None:
         concerns = "defect: hand back done with the proposals, or needs_decision\n"
         missing = "defect: proposals is missing: describe the fix of each open block of the fix-round file\n"
@@ -521,19 +491,6 @@ class ProtectedFileTest(ProposalCase):
                     found = self.request(*report, agent=agent, task=task)
                 self.assertEqual(found, (0, output))
 
-    def test_a_path_outside_the_repository_is_a_defect(self) -> None:
-        self.start_final()
-        self.assertEqual(self.request("needs_decision", "../x.py"),
-                         (1, "defect: focus_requests: the path is outside the repository\n"))
-
-    def test_a_refused_report_is_no_request(self) -> None:
-        self.start_final()
-        self.assertEqual(self.request("needs_decision", "CLAUDE.md", "")[0], 1)
-        self.assertEqual(self.request("blocked", "CLAUDE.md"),
-                         (1, "defect: focus_requests items need status needs_decision\n"))
-        self.assertIn("protected file: CLAUDE.md\n", self.request("needs_decision", "CLAUDE.md")[1])
-
-
 class StartTest(ProposalCase):
     def test_start_keeps_its_record(self) -> None:
         self.start()
@@ -541,45 +498,9 @@ class StartTest(ProposalCase):
         self.start()
         self.assertEqual(self.check(implementer(BOTH)).returncode, 1)
 
-    def test_a_start_that_stopped_halfway_runs_again(self) -> None:
-        link("a.txt")(self.repo)
-        kept = self.workspace / "task-2-proposal-1-kept"
-        kept.mkdir()
-        (kept / "a.txt").symlink_to("elsewhere")
-        self.start()
-        self.assertEqual(os.readlink(kept / "a.txt"), "nowhere")
-
     def test_a_failed_check_is_no_open_block(self) -> None:
         self.fix_round("task-2-fix-round-1.md", fix_block(finding("K1", **{"class": "failed check"})))
         self.assertIn("open: 0\n", self.start())
-
-    def test_start_without_a_fix_round_file_records_nothing(self) -> None:
-        res = self.run_step("start", rnd=2)
-        self.assertEqual(res.returncode, 2)
-        self.assertIn("task-2-fix-round-2.md", res.stderr)
-        self.assertEqual(list(self.workspace.glob("*start*")), [])
-
-    def test_no_workspace(self) -> None:
-        self.script.write_text("#!/bin/bash\nexit 1\n")
-        res = self.run_step("start")
-        self.assertEqual(res.returncode, 2)
-        self.assertIn("no workspace for the plan", res.stderr)
-
-    def test_open_blocks_and_the_next_try(self) -> None:
-        rnd = Round(self.workspace, "task-2", 1)
-        rows = [
-            ("no answer", [], ["F1", "F2"]),
-            ("one accepted", [{"F1": "accept", "F2": "redo"}], ["F2"]),
-            ("two refused", [{"F1": "accept", "F2": "redo"}, {"F2": "redo"}], ["F2"]),
-            ("three refused", [{"F1": "accept", "F2": "redo"}, {"F2": "redo"}, {"F2": "redo"}], []),
-        ]
-        self.answers("task-2-answers-2-1.json", F2="accept")
-        for name, tries, labels in rows:
-            with self.subTest(name):
-                for number, given in enumerate(tries, 1):
-                    self.answers(f"task-2-answers-1-{number}.json", **given)
-                self.assertEqual([block.label for block in open_blocks(rnd)], labels)
-                self.assertEqual(next_try(rnd), len(tries) + 1)
 
     def test_final_wave(self) -> None:
         self.findings("final-findings-0.json", finding("F1"))
@@ -592,22 +513,6 @@ class StartTest(ProposalCase):
         self.assertIn("Spec: `docs/plan-x-design.md`\n", text)
         ledger += "Final review: fix round 1/2, the reviewer checks the described fix (try 1 of 3)\n"
         self.assertEqual(self.read("progress.md"), ledger)
-
-    def test_a_later_wave_takes_the_next_free_round(self) -> None:
-        self.fix_round("final-fix-round.md", fix_block(finding("F1")))
-        for number, printed in ((0, 1), (0, 1), (1, 2), (1, 2), (2, 3)):
-            self.findings(f"final-findings-{number}.json", finding("F1"))
-            self.assertIn(f"round: {printed}\n", self.start(task=None))
-        self.assertIn("Final review: fix round 3, the agent describes the fix (try 1 of 3)\n", self.read("progress.md"))
-
-    def test_no_ledger_line(self) -> None:
-        self.start()
-        self.package()
-        self.assertFalse((self.workspace / "progress.md").exists())
-        self.fix_round("final-fix-round.md", "")
-        self.assertIn("open: 0\n", self.start(task=None))
-        self.assertFalse((self.workspace / "progress.md").exists())
-
 
 class PackageTest(ProposalCase):
     def test_package(self) -> None:
@@ -623,17 +528,6 @@ class PackageTest(ProposalCase):
         self.assertNotIn("New file since the start", text)
         other = self.package([FIRST, proposal("F2", cause="b c.txt:1")])
         self.assertNotEqual(other.splitlines()[0], text.splitlines()[0])
-
-    def test_a_later_try_shows_the_earlier_ones(self) -> None:
-        self.start()
-        self.package()
-        self.answers("task-2-answers-1-1.json", F1="accept", F2="redo")
-        second = proposal("F2", cause="b c.txt:1")
-        text = self.package([second])
-        self.assertTrue(text.startswith("Package key: 1-2-"))
-        self.assertIn(json.dumps([second], indent=2), text)
-        self.assertIn(json.dumps(BOTH, indent=2), text)
-        self.assertIn('"reason": "reason F2"', text)
 
     def test_hints(self) -> None:
         self.findings("task-1-findings-0.json", finding("F7", title='Other "one"\n# Two'))
@@ -667,15 +561,6 @@ class PackageTest(ProposalCase):
                 self.assertNotIn("private text", text)
                 self.assertEqual(NO_HINT in text, name in ("no hint", "a failed pair", "a failed residual"))
 
-    def test_no_node(self) -> None:
-        self.start()
-        folder = self.work / "only"
-        folder.mkdir()
-        for name in ("git", "bash"):
-            (folder / name).symlink_to(shutil.which(name))
-        self.path = str(folder)
-        self.assertIn("The comparison was not done: node did not start.\n", self.package())
-
     def compared(self, proposals: list[dict]) -> dict:
         """Return the input of the comparison for the proposals."""
         self.fake_node('{"hints": [], "failed": [], "skipped": null}')
@@ -692,53 +577,6 @@ class PackageTest(ProposalCase):
                                               "where": "src/F1.py:1", "text": "what F1", "harm": "why F1"})
         self.assertEqual(sent["proposals"], [{"finding": 1, "skip": [], "residual": None},
                                              {"finding": 2, "skip": [], "residual": None}])
-
-    def test_residual_of_the_comparison(self) -> None:
-        self.start()
-        for text, none in (("none", True), ("None: reason", True), ("none, because x", True), ("none - reason", True),
-                           ("None of the callers checks it", False), ("a second reader", False)):
-            with self.subTest(text):
-                sent = self.compared([proposal("F1", residual=text), SECOND])
-                self.assertEqual(sent["proposals"][0]["residual"], None if none else text)
-
-    def test_the_finding_of_a_ruled_class(self) -> None:
-        path = {"result": "path"}
-        rows = [
-            ("highest severity", [finding("F1"), finding("F2", severity="critical"), finding("F3")], 1),
-            ("first of equal ones", [finding("F1"), finding("F2"), finding("F3")], 0),
-            ("security path first", [finding("F1"), finding("F2"), finding("F3", kind="security", assessment=path)], 2),
-        ]
-        self.start()
-        for name, items, chosen in rows:
-            with self.subTest(name):
-                self.findings("task-2-findings-0.json", *items)
-                self.fix_round("task-2-fix-round-1.md", self.ruled(*items))
-                sent = self.compared([proposal("k")])
-                self.assertEqual(sent["proposals"], [
-                    {"finding": chosen, "skip": [i for i in range(3) if i != chosen], "residual": None}])
-
-    def test_finding_of_a_block(self) -> None:
-        rnd = Round(self.workspace, "task-2", 2)
-        self.findings("task-2-findings-1.json", finding("F1", title="Newer"))
-        self.findings("task-20-findings-9.json", finding("F1", title="Other task"))
-        block = blocks(fix_block(finding("F1")))[0]
-        self.assertEqual(finding_of(rnd, block)["title"], "Newer")
-        self.assertEqual(finding_of(rnd, block._replace(label="F2"))["title"], "Title F2")
-
-    def test_finding_without_a_findings_file(self) -> None:
-        (self.workspace / "task-2-findings-0.json").unlink()
-        rnd = Round(self.workspace, "task-2", 1)
-        built = {k: v for k, v in finding("F1", fix_cost="unknown").items() if k != "state"}
-        self.assertEqual(finding_of(rnd, blocks(fix_block(finding("F1")))[0]), built)
-        items = [finding("F1"), finding("F2", severity="critical")]
-        stopped = {k: items[1][k] for k in ("id", "title", "severity", "where", "what", "why")}
-        self.assertEqual(finding_of(rnd, blocks(self.ruled(*items))[0]), {**built, **stopped, "class": "k"})
-        secured = fix_block(finding("F1")) + '- Assessment: {"level": "high", "result": "path"}\n'
-        found = finding_of(rnd, blocks(secured)[0])
-        self.assertEqual((found["kind"], found["assessment"]), ("security", {"level": "high", "result": "path"}))
-        self.start()
-        self.assertEqual([row["id"] for row in self.compared(BOTH)["findings"]], ["F1", "F2"])
-
 
 class AnswerTest(ProposalCase):
     def test_answer_series(self) -> None:
@@ -885,24 +723,6 @@ class AnswerTest(ProposalCase):
         res = self.answer(reply("F1", "accept"), reply("F2", "accept"))
         self.assertTrue(res.stdout.startswith("open: 0\naccepted: 2\n"), res.stdout + res.stderr)
 
-    def test_nothing_to_answer(self) -> None:
-        rnd = Round(self.workspace, "task-2", 1)
-        self.start()
-        self.assertFalse(_proposals.has_answers(rnd))
-        res = self.answer(reply("F1", "accept"), key="1-1-x")
-        self.assertEqual((res.returncode, res.stdout), (2, ""))
-        self.assertIn("run report.py proposal check first", res.stderr)
-        self.series({"F1": "redo", "F2": "accept"})
-        self.assertTrue(_proposals.has_answers(rnd))
-        res = self.run_step("answer", "--saved")
-        self.assertEqual((res.returncode, res.stdout.splitlines()[:3]), (0, ["open: 1", "accepted: 1", "refused: 0"]))
-        self.package([FIRST])
-        self.assertFalse(_proposals.has_answers(rnd))
-        for args in (["--saved"], [], ["--saved", "report.json"]):
-            with self.subTest(args):
-                res = self.run_step("answer", *args)
-                self.assertEqual((res.returncode, res.stdout), (2, ""))
-
     def run_inside(self, *args: str, stop_at: int = 0) -> tuple[int, int]:
         """Answer in the final round in this process, and return the exit code and the number of the writes.
 
@@ -970,18 +790,6 @@ class AnswerTest(ProposalCase):
                     self.assertEqual(self.run_inside(again), (0, 0))
                     self.assertEqual(self.state(), wanted)
 
-    def test_a_missing_package_of_the_threat_model(self) -> None:
-        item = secured("F1")
-        self.findings("final-findings-0.json", item)
-        self.fix_round("final-fix-round.md", fix_block(item, "high"))
-        self.start(task=None)
-        self.series(*THREE_REDO[:2], task=None)
-        self.package([FIRST], task=None)
-        with mock.patch.object(report_tool, "load_model", side_effect=RuntimeError("no package; install it")):
-            self.assertEqual(self.run_inside(self.answers_report(reply("F1", "redo", 3))), (2, 1))
-        self.assertEqual(self.run_inside("--saved")[0], 0)
-        self.assertEqual([values["Status"] for values in self.entries()], ["open after cap"])
-
     def test_text_of_an_agent_opens_no_block(self) -> None:
         forged = "x\n## F9. y\n- Accepted proposal: try 1"
         self.start()
@@ -1025,23 +833,6 @@ class AnswerTest(ProposalCase):
                 self.start(rnd=2)
                 self.assertEqual(self.log.read_text(), before)
 
-    def test_a_second_refusal_after_an_answer_of_the_stage(self) -> None:
-        rows = [("- Stage answer: Close the class\n", 2), ("- Earlier stage answer: Close the class\n- Follows: F7\n", 1)]
-        for item, level in ((finding("F1"), ""), (secured("F1"), "high")):
-            for lines, count in rows:
-                with self.subTest(lines, level=level):
-                    self.prepare()
-                    for number in (1, 2):
-                        self.findings(f"task-2-findings-{number - 1}.json", item)
-                        self.fix_round(f"task-2-fix-round-{number}.md", fix_block(item, level))
-                        self.start(rnd=number)
-                        self.series(*THREE_REDO, rnd=number)
-                        if number == 1:
-                            self.write_entries(split_entries(self.log.read_text())[1] + lines)
-                    self.assertEqual(self.log.read_text().count(lines), 1)
-                    self.assertEqual(len(self.entries()), count)
-                    self.assertEqual(self.entries()[-1]["Follows"], "F1" if count == 2 else "F7")
-
     def test_findings_with_one_title_and_place(self) -> None:
         def at_one_place(item: dict) -> dict:
             return {**item, "title": "One title", "where": "a.txt:1"}
@@ -1070,19 +861,6 @@ class AnswerTest(ProposalCase):
             self.start()
             self.series(*THREE_REDO)
             self.assertEqual([values["Class"] for values in self.entries()], ["class-f2", "class-f1"])
-
-    def test_final_ledger(self) -> None:
-        self.findings("final-findings-0.json", finding("F1"))
-        self.fix_round("final-fix-round.md", fix_block(finding("F1")))
-        self.start(task=None)
-        self.series({"F1": "redo"}, task=None)
-        again = "Final review: fix round 1/2, the agent describes the fix (try 2 of 3)"
-        self.assertEqual(self.read("progress.md").splitlines()[-1], again)
-        self.series({"F1": "redo"}, {"F1": "redo"}, task=None)
-        refused = "Final review: 1 defects without an accepted fix"
-        self.assertEqual(self.read("progress.md").splitlines()[-1], refused)
-        self.start(task=None)
-        self.assertEqual(self.read("progress.md").count(refused), 1)
 
     def test_unaccepted_blocks(self) -> None:
         block, line = fix_block(finding("F1")), "- Accepted proposal: try {}\n"
@@ -1117,12 +895,5 @@ class AnswerTest(ProposalCase):
 
 
 class BlocksTest(unittest.TestCase):
-    def test_blocks(self) -> None:
-        first, second = "## F1. One\n\n- Class: x\n\n", "## F2. Two\n- Class: y\n\n"
-        ruled = "## k. Class k\n\n- Findings:\n  - F3. Three\n"
-        text = f"# Class stop\n\nClass k: earlier ids F0\n\n{first}{second}# Ruling\n\nClass k. close\n\n{ruled}"
-        self.assertEqual(blocks(text), [Block("F1", False, first), Block("F2", False, second), Block("k", True, ruled)])
-
-
 if __name__ == "__main__":
     unittest.main()

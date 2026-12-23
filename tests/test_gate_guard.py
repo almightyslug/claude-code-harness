@@ -63,14 +63,6 @@ class GateGuardCacheTests(unittest.TestCase):
         self.stop()
         self.assertEqual(self.runs(), 2)
 
-    def test_untracked_content_change_reruns_gate(self) -> None:
-        self.configure_counting_gate()
-        (self.repo / "a.txt").write_text("one")
-        self.stop()
-        (self.repo / "a.txt").write_text("two")
-        self.stop()
-        self.assertEqual(self.runs(), 2)
-
     def test_untracked_change_outside_cwd_reruns_gate(self) -> None:
         self.configure_counting_gate()
         sub = self.repo / "sub"

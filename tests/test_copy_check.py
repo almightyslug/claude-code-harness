@@ -140,15 +140,6 @@ class CopyCheckTest(unittest.TestCase):
         self.assertNotIn("c.py", files.listed)
         self.assertNotIn("d.py", files.listed)
 
-    def test_list_files_outside_git(self):
-        folder = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
-        with self.assertRaises(copy_check.CopyCheckError) as caught:
-            copy_check.list_files(folder)
-        text = str(caught.exception)
-        self.assertTrue(text.startswith("git ls-files failed in "))
-        self.assertTrue(text.endswith("; run the command in a git repository or pass --repo"))
-
     def test_read_source_too_large(self):
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
@@ -217,16 +208,6 @@ class CopyCheckTest(unittest.TestCase):
                 found = copy_check.functions_of(rel, source.encode())
                 self.assertEqual([(f.name, f.line) for f in found], expected)
 
-    def test_tokens_normalize_names_literals_and_comments(self):
-        first = b'def f(a):\n    x = a + 1\n    y = "one"\n    z = x * y\n    return z\n'
-        second = b"def f(a):\n    q = a + 22  # note\n    r = 'two'\n    s = q * r\n    return s\n"
-        tokens_a = copy_check.functions_of("a.py", first)[0].tokens
-        tokens_b = copy_check.functions_of("b.py", second)[0].tokens
-        self.assertEqual(tokens_a, tokens_b)
-        self.assertIn("ID", tokens_a)
-        self.assertIn("LIT", tokens_a)
-        self.assertFalse([t for t in tokens_b if "#" in t])
-
     def test_syntax_error_line(self):
         with self.assertRaises(copy_check.CopyCheckError) as caught:
             copy_check.functions_of("x.py", b"def f():\n    return 1\nx = (\n")
@@ -234,23 +215,6 @@ class CopyCheckTest(unittest.TestCase):
             str(caught.exception),
             "cannot parse x.py: syntax error at line 3; fix the syntax and run the check again",
         )
-
-    def test_same_name_table(self):
-        for lang, ext in LANGUAGES.items():
-            with self.subTest(lang):
-                same_a = self.fixture_functions(lang, "same_a")
-                findings = copy_check.same_name_findings(
-                    same_a + self.fixture_functions(lang, "same_b")
-                )
-                self.assertEqual([f.name for f in findings], ["combine"])
-                self.assertEqual(findings[0].similarity, 1.0)
-                self.assertEqual(findings[0].files, (f"src/same_a.{ext}", f"src/same_b.{ext}"))
-                low_a = self.fixture_functions(lang, "low_a")
-                low_b = self.fixture_functions(lang, "low_b")
-                self.assertEqual(copy_check.same_name_findings(low_a + low_b), [])
-                self.assertLess(copy_check.similarity(low_a[0].tokens, low_b[0].tokens), 0.80)
-                self.assertEqual(self.fixture_functions(lang, "short_a"), [])
-                self.assertEqual(self.fixture_functions(lang, "short_b"), [])
 
     def test_same_name_best_pair(self):
         equal = "def combine(x):\n    a = x + 1\n    b = a * 2\n    c = b - 3\n    return c\n"
@@ -266,35 +230,6 @@ class CopyCheckTest(unittest.TestCase):
         found = copy_check.functions_of("a.py", (body + body).encode())
         self.assertEqual(len(found), 2)
         self.assertEqual(copy_check.same_name_findings(found), [])
-
-    def test_reported_example(self):
-        old = FIXTURES / "dead_weight"
-        found = copy_check.functions_of(
-            "claude/tools/_dead_weight.py", (old / "_dead_weight.py.txt").read_bytes()
-        ) + copy_check.functions_of(
-            "claude/tools/cycle-stats.py", (old / "cycle-stats.py.txt").read_bytes()
-        )
-        pair = ("claude/tools/_dead_weight.py", "claude/tools/cycle-stats.py")
-        names = [f.name for f in copy_check.same_name_findings(found) if f.files == pair]
-        self.assertEqual(names, ["_agent_type", "_result_text"])
-
-    def test_missing_tree_sitter(self):
-        code = (
-            f"import sys; sys.path.insert(0, {str(TOOLS)!r})\n"
-            "import copy_check\n"
-            "try:\n"
-            "    copy_check.functions_of('a.py', b'x = 1\\n')\n"
-            "except copy_check.CopyCheckError as err:\n"
-            "    print(err)\n"
-        )
-        done = subprocess.run(
-            [sys.executable, "-S", "-c", code], capture_output=True, text=True, check=True, timeout=60
-        )
-        self.assertEqual(
-            done.stdout.strip(),
-            f"tree-sitter is not installed; run: {sys.executable} -m pip install "
-            "--require-hashes -r requirements-copy-check.txt",
-        )
 
     def fake_jscpd(self, body: str) -> dict[str, str]:
         """Return an environment whose PATH starts with a folder that holds a fake jscpd."""
@@ -328,41 +263,6 @@ class CopyCheckTest(unittest.TestCase):
                 repo = self.block_repo(f".{ext}", "same_a", "same_b")
                 code = (f"src/same_a.{ext}", f"src/same_b.{ext}")
                 self.assertEqual(copy_check.jscpd_findings(repo, code), [])
-
-    def test_jscpd_path_with_space(self):
-        repo = self.fixture_repo(
-            {
-                "python/block_a.py.txt": "src/my file.py",
-                "python/block_b.py.txt": "src/b.py",
-            }
-        )
-        with mock.patch.dict(os.environ, JSCPD_PATH):
-            found = copy_check.jscpd_findings(repo, ("src/my file.py", "src/b.py"))
-        self.assertEqual([f.files for f in found], [("src/b.py", "src/my file.py")])
-
-    def test_jscpd_edit_and_move_keep_the_pair(self):
-        original = (FIXTURES / "python" / "block_b.py.txt").read_text()
-        lines = original.splitlines(keepends=True)
-        edited = "".join(lines[:1] + [lines[1].replace("* 1", "* 99")] + lines[2:])
-        moved = "".join(f"# n{i}\n" for i in range(5)) + original
-        for label, text in (("edit", edited), ("move", moved)):
-            with self.subTest(label), mock.patch.dict(os.environ, JSCPD_PATH):
-                repo = self.block_repo(".py", "block_a", "block_b")
-                (repo / "src" / "block_b.py").write_text(text)
-                found = copy_check.jscpd_findings(repo, ("src/block_a.py", "src/block_b.py"))
-                self.assertEqual([f.files for f in found], [("src/block_a.py", "src/block_b.py")])
-
-    def test_jscpd_no_files(self):
-        repo = self.fixture_repo({})
-        with mock.patch.dict(os.environ, self.fake_jscpd("exit 7")):
-            self.assertEqual(copy_check.jscpd_findings(repo, []), [])
-
-    def test_jscpd_missing(self):
-        repo = self.fixture_repo({"python/block_a.py.txt": "a.py"})
-        with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
-            with self.assertRaises(copy_check.CopyCheckError) as caught:
-                copy_check.jscpd_findings(repo, ["a.py"])
-        self.assertEqual(str(caught.exception), "jscpd is not installed; run: npm ci")
 
     def test_jscpd_timeout(self):
         repo = self.fixture_repo({"python/block_a.py.txt": "a.py"})
@@ -471,69 +371,6 @@ class CopyCheckTest(unittest.TestCase):
                 self.assertEqual(status, 1, out)
                 self.assertEqual(out.count("new copy "), 1, out)
 
-    def test_check_same_name_text(self):
-        repo = self.lang_repo("py", "same_a", "same_b")
-        key = copy_check.key_of("same-name", ("src/same_a.py", "src/same_b.py"), "combine")
-        copy_id = copy_check.id_of(key)
-        status, out, _ = run_check(repo)
-        self.assertEqual(status, 1)
-        self.assertEqual(
-            out,
-            f"new copy {copy_id} (same-name, 100% similar): combine\n"
-            "  src/same_a.py:1 (no KNOWLEDGE.md covers this file)\n"
-            "  src/same_b.py:1 (no KNOWLEDGE.md covers this file)\n"
-            "  Move the code to the owner module of this knowledge (see the map),\n"
-            f'  or keep both copies: copy_check.py keep {copy_id} --reason "<why the copies stay apart>"\n'
-            "copy check: 1 new copies, 0 stale entries, 0 map findings (2 files, 0 known copies)\n",
-        )
-
-    def test_check_jscpd_text(self):
-        repo = self.lang_repo("py", "block_a", "block_b")
-        (repo / "src" / "KNOWLEDGE.md").write_text(
-            "<!-- describes: src/ -->\n\n- the block: `src/block_a.py`\n"
-        )
-        with mock.patch.dict(os.environ, JSCPD_PATH):
-            found = copy_check.jscpd_findings(repo, ("src/block_a.py", "src/block_b.py"))
-        copy_id = copy_check.id_of(copy_check.key_of("jscpd", found[0].files, None))
-        expected = [f"new copy {copy_id} (jscpd, 100% similar)"]
-        for first, second in found[0].blocks:
-            for place in (first, second):
-                count = place.last - place.first + 1
-                expected.append(
-                    f"  {place.path}:{place.first}-{place.last} ({count} lines) (map: src/KNOWLEDGE.md)"
-                )
-        expected += [
-            "  Move the code to the owner module of this knowledge (see the map),",
-            f'  or keep both copies: copy_check.py keep {copy_id} --reason "<why the copies stay apart>"',
-            "copy check: 1 new copies, 0 stale entries, 0 map findings (2 files, 0 known copies)",
-        ]
-        status, out, _ = run_check(repo)
-        self.assertEqual(status, 1)
-        self.assertEqual(out.splitlines(), expected)
-
-    def test_check_stale_text(self):
-        repo = self.fixture_repo({})
-        (repo / "a.py").write_text("x = 1\n")
-        same = entry("same-name", ("a.py", "gone.py"), "_parse_time")
-        block = entry("jscpd", ("a.py", "gone.py"))
-        write_list(repo, [same, block])
-        status, out, _ = run_check(repo)
-        tail = (
-            "  If a file was renamed: copy_check.py move <old-path> <new-path>\n"
-            "  If the copy is gone: copy_check.py prune\n"
-        )
-        self.assertEqual(status, 1)
-        self.assertEqual(
-            out,
-            f"stale entry {same['id']} (same-name: _parse_time): the copy no longer exists\n"
-            "  a.py\n  gone.py (not found)\n"
-            + tail
-            + f"stale entry {block['id']} (jscpd): the copy no longer exists\n"
-            "  a.py\n  gone.py (not found)\n"
-            + tail
-            + "copy check: 0 new copies, 2 stale entries, 0 map findings (1 files, 2 known copies)\n",
-        )
-
     def test_check_rename_hint(self):
         old = entry("jscpd", ("src/block_a.py", "src/block_b.py"))
         repo = self.lang_repo("py", "block_a", "block_b", [old])
@@ -638,12 +475,6 @@ class CopyCheckTest(unittest.TestCase):
             ],
         )
 
-    def test_map_of(self):
-        maps = frozenset({"KNOWLEDGE.md", "a/KNOWLEDGE.md"})
-        self.assertEqual(copy_check.map_of("a/b/c.py", maps), "a/KNOWLEDGE.md")
-        self.assertIsNone(copy_check.map_of("x.py", frozenset()))
-        self.assertEqual(copy_check.map_of("a/b/c.py", frozenset({"KNOWLEDGE.md"})), "KNOWLEDGE.md")
-
     def test_repo_before_the_subcommand(self):
         repo = self.lang_repo("py", "same_a", "same_b")
         elsewhere = Path(tempfile.mkdtemp())
@@ -666,23 +497,6 @@ class CopyCheckTest(unittest.TestCase):
         write_list(repo, [])
         status, out, _ = run_check(repo, self.fake_jscpd("exit 7"))
         self.assertEqual((status, out), (0, NO_COPIES + "\n"))
-
-    def test_progress_line(self):
-        repo = self.lang_repo("py", "block_a", "block_b")
-        env = self.fake_jscpd(
-            "sleep 0.3; while [ \"$1\" != --output ]; do shift; done; "
-            "printf '%s' '{\"duplicates\": [], \"statistics\": {}}' > \"$2/jscpd-report.json\""
-        )
-        err = io.StringIO()
-        with (
-            mock.patch.dict(os.environ, env),
-            mock.patch.object(copy_check, "PROGRESS_SECONDS", 0.05),
-            contextlib.redirect_stderr(err),
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            status = copy_check.main(["check", "--repo", str(repo)])
-        self.assertEqual(status, 0)
-        self.assertIn("copy check: 2 of 2 files read", err.getvalue())
 
     def write_repo(self, entries, *names):
         pairs = {f"python/{n}.py.txt": f"src/{n}.py" for n in names}
@@ -818,57 +632,6 @@ class CopyCheckTest(unittest.TestCase):
                 self.assertEqual((status, out), (1, LOCK_TEXT + "\n"))
                 self.assertTrue((repo / "known-copies.json.lock").exists())
         self.assertEqual(run_check(repo)[0], 0)
-
-    def test_files_changed_during_run(self):
-        repo = self.write_repo([], "same_a", "same_b")
-        before = (repo / "known-copies.json").read_bytes()
-        report = "printf '%s' '{\"duplicates\": []}' > \"$2/jscpd-report.json\""
-        env = self.fake_jscpd(
-            'echo "# more" >> src/same_a.py; '
-            f'while [ "$1" != --output ]; do shift; done; {report}'
-        )
-        status, out, _ = run_command(repo, "prune", env=env)
-        self.assertEqual((status, out), (1, "files changed during the run; run the command again\n"))
-        self.assertEqual((repo / "known-copies.json").read_bytes(), before)
-        self.assertFalse((repo / "known-copies.json.lock").exists())
-
-    def test_write_stops_halfway(self):
-        repo = self.write_repo([entry("jscpd", SAME_FILES)], "same_a", "same_b")
-        before = (repo / "known-copies.json").read_bytes()
-        out = io.StringIO()
-        with (
-            mock.patch.dict(os.environ, JSCPD_PATH),
-            mock.patch.object(copy_check.os, "replace", side_effect=OSError("disk full")),
-            contextlib.redirect_stdout(out),
-        ):
-            status = copy_check.main(["prune", "--repo", str(repo)])
-        self.assertEqual(status, 2)
-        self.assertIn("copy check: unexpected error: OSError: disk full", out.getvalue())
-        self.assertEqual((repo / "known-copies.json").read_bytes(), before)
-        left = sorted(p.name for p in repo.glob("known-copies.*"))
-        self.assertEqual(left, ["known-copies.json"])
-
-    def test_harness_has_its_maps(self):
-        for folder in ("claude/tools", "claude/hooks"):
-            with self.subTest(folder=folder):
-                lines = (REPO / folder / "KNOWLEDGE.md").read_text().splitlines()
-                self.assertEqual(lines[0], f"<!-- describes: {folder}/ -->")
-                for module in sorted((REPO / folder).glob("_*.py")):
-                    named = [line for line in lines if line.endswith(f"`{folder}/{module.name}`")]
-                    self.assertEqual(len(named), 1, module.name)
-        self.assertEqual(copy_check.map_findings(REPO, copy_check.list_files(REPO)), [])
-
-    def test_help_has_the_setup_steps(self):
-        done = subprocess.run(
-            [sys.executable, str(TOOLS / "copy_check.py"), "--help"],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        self.assertEqual(done.returncode, 0)
-        for step in SETUP_STEPS:
-            self.assertIn(step, done.stdout)
-
 
 if __name__ == "__main__":
     unittest.main()

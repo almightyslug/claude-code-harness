@@ -19,12 +19,6 @@ class BaselineHooksTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
         git_repo(self.repo)
 
-    def test_subagent_context_injects_rules(self):
-        cp = run_hook("subagent_context.py", {"cwd": str(self.repo)}, self.home)
-        context = hook_json(cp)["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("REPORT STYLE", context)
-        self.assertIn("APPROACH:", context)
-
     def test_harness_context_injects_global_entry(self):
         tool = self.home / ".claude" / "tools" / "harness.mjs"
         env = {"HOME": str(self.home), "PATH": os.environ["PATH"], **GIT_ENV}

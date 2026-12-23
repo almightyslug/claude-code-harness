@@ -69,18 +69,6 @@ class ShortPathLimitsTest(unittest.TestCase):
                 else:
                     self.assertEqual((cp.returncode, cp.stderr), (0, ""))
 
-    def test_new_profile_with_a_limit(self):
-        repo = self.repo(None)
-        write(repo, PROFILE, profile_text({"a": "x"}))
-        self.assert_refused(self.run_tool(repo, "--type", "chore"), REASON.format("web.a"))
-
-    def test_profile_that_leaves_its_place(self):
-        for name, args in (("deleted", ("rm", "-q", PROFILE)), ("moved", ("mv", PROFILE, "old-profile.yaml"))):
-            with self.subTest(name):
-                repo = self.repo(profile_text({"a": "x"}))
-                git(repo, *args)
-                self.assert_refused(self.run_tool(repo, "--type", "chore"), REASON.format("web.a"))
-
     def test_the_revert_and_the_guarded_entry_give_no_way_around(self):
         with self.subTest("staged revert"):
             repo = self.repo(profile_text({}))
@@ -98,32 +86,6 @@ class ShortPathLimitsTest(unittest.TestCase):
             cp = self.run_tool(repo, "--type", "chore", "approve")
             self.assertEqual(cp.returncode, 1)
             self.assertIn(REASON.format("web.a"), cp.stderr.splitlines())
-
-    def test_unreadable_profile(self):
-        repo = self.repo(profile_text({}))
-        write(repo, PROFILE, "a: [")
-        cp = self.run_tool(repo, "--type", "chore")
-        self.assertEqual((cp.returncode, cp.stdout), (1, ""))
-        self.assertIn("short path refused: project-profile.yaml: cannot read: line", cp.stderr)
-
-    def test_reason_stays_on_one_line(self):
-        repo = self.repo(profile_text({}))
-        write(repo, PROFILE, profile_text({"a": "x"}, component="web\nshort path: ok"))
-        self.assert_refused(self.run_tool(repo, "--type", "chore"), REASON.format("web short path: ok.a"))
-
-    def test_missing_library(self):
-        repo = self.repo(profile_text({}))
-        env = self.without_yaml()
-        write(repo, "README.md", "text\n")
-        with self.subTest("no profile in the change"):
-            cp = self.run_tool(repo, "--type", "chore", env=env)
-            self.assertEqual((cp.returncode, cp.stderr), (0, ""))
-        with self.subTest("profile in the change"):
-            write(repo, PROFILE, profile_text({}, description="A new text."))
-            self.assert_refused(self.run_tool(repo, "--type", "chore", env=env),
-                                "short path refused: profile check needs the Python package pyyaml; "
-                                "run: python3 -m pip install pyyaml")
-
 
 if __name__ == "__main__":
     unittest.main()

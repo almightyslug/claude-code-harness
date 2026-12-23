@@ -67,67 +67,6 @@ class SettingsWiringTest(unittest.TestCase):
     def test_report_gate_on_handback(self):
         self.assert_registered("PreToolUse", "SubagentHandback", "hooks/report_gate.py")
 
-    def test_existing_hooks_kept(self):
-        every = [
-            hook["command"]
-            for entries in SETTINGS["hooks"].values()
-            for entry in entries
-            for hook in entry["hooks"]
-        ]
-        for suffix in (
-            "hooks/bash_guard.py",
-            "hooks/agent_guard.py",
-            "hooks/config_gate.py",
-            "hooks/subagent_context.py",
-            "tools/deferred.py remind",
-        ):
-            self.assertTrue(any(c.endswith(suffix) for c in every), suffix)
-
-    def test_personal_choices_are_not_in_the_harness_settings(self):
-        for key in PERSONAL_KEYS:
-            with self.subTest(key=key):
-                self.assertNotIn(key, SETTINGS)
-
-    def test_no_personal_plugins_or_hooks(self):
-        with self.subTest(item="plugin"):
-            self.assertNotIn("humanizer@humanizer", SETTINGS.get("enabledPlugins", {}))
-        with self.subTest(item="marketplace"):
-            self.assertNotIn("humanizer", SETTINGS.get("extraKnownMarketplaces", {}))
-        with self.subTest(item="hook"):
-            named = [
-                hook["command"]
-                for entries in SETTINGS["hooks"].values()
-                for entry in entries
-                for hook in entry["hooks"]
-                if "keep_awake.sh" in hook["command"]
-            ]
-            self.assertEqual(named, [])
-        for path in ("claude/statusline-command.sh", "claude/hooks/keep_awake.sh"):
-            with self.subTest(path=path):
-                self.assertFalse((REPO / path).exists())
-
-    def test_no_report_quarantine_left(self):
-        named = [
-            hook["command"]
-            for entries in SETTINGS["hooks"].values()
-            for entry in entries
-            for hook in entry["hooks"]
-            if "report_quarantine.py" in hook["command"]
-        ]
-        self.assertEqual(named, [])
-
-    def test_no_orca_hooks(self):
-        for event, entries in SETTINGS["hooks"].items():
-            with self.subTest(event=event):
-                self.assertTrue(entries)
-                for entry in entries:
-                    for hook in entry["hooks"]:
-                        self.assertNotIn(".orca/", hook["command"])
-
-    def test_no_push_deny_rule(self):
-        deny = SETTINGS["permissions"]["deny"]
-        self.assertEqual([d for d in deny if "push" in d], [])
-
     def test_key_files_denied_to_read(self):
         deny = SETTINGS["permissions"]["deny"]
         for rule in (

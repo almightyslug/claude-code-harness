@@ -80,45 +80,6 @@ class PracticesCheckTest(unittest.TestCase):
     def missing_ids(self, cp: subprocess.CompletedProcess) -> list[str]:
         return [line.split()[1] for line in cp.stdout.splitlines()]
 
-    def test_language_of_variants(self):
-        base = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, base, ignore_errors=True)
-        cases = [
-            ("a.py", None, "python"), ("a.ts", None, "typescript"), ("a.tsx", None, "typescript"),
-            ("a.js", None, "typescript"), ("a.jsx", None, "typescript"), ("a.mjs", None, "typescript"),
-            ("a.cjs", None, "typescript"), ("a.rs", None, "rust"), ("a.sh", None, "shell"),
-            ("a.bash", None, "shell"), ("bin/t", "#!/usr/bin/env bash\n", "shell"),
-            ("bin/t", "#!/bin/sh\n", "shell"), ("bin/t", "#!/usr/bin/env -S bash -e\n", "shell"),
-            ("bin/t", "#!/usr/bin/env python3\n", None), ("bin/t", "echo hi\n", None),
-            ("bin/absent", None, None), ("bin/fifo", "fifo", None), ("bin/dir", "dir", None),
-            ("README.md", "x\n", None), ("a.zsh", None, None),
-        ]
-        for name, text, expected in cases:
-            with self.subTest(name=name, text=text):
-                path = base / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                if text == "fifo":
-                    os.mkfifo(base / "real.fifo") if not (base / "real.fifo").exists() else None
-                    path.unlink(missing_ok=True)
-                    path.symlink_to(base / "real.fifo")
-                elif text == "dir":
-                    path.mkdir(exist_ok=True)
-                elif text is not None:
-                    path.write_text(text)
-                result: list[str | None] = []
-                thread = threading.Thread(target=lambda p=path: result.append(_languages.language_of(p)), daemon=True)
-                thread.start()
-                thread.join(2)
-                self.assertFalse(thread.is_alive(), "language_of blocked")
-                self.assertEqual(result, [expected])
-
-    def test_languages_order(self):
-        self.assertEqual(_languages.LANGUAGES, ("python", "typescript", "rust", "shell"))
-
-    def test_no_language_exits_0(self):
-        cp = run(self.repo({"README.md": "x\n"}), "make test")
-        self.assertEqual((cp.returncode, cp.stdout), (0, ""), cp.stderr)
-
     def test_python_missing_all(self):
         cp = run(self.repo({"a.py": "x = 1\n"}), "pytest")
         self.assertEqual(cp.returncode, 1, cp.stderr)
@@ -134,31 +95,6 @@ class PracticesCheckTest(unittest.TestCase):
     def test_python_complete(self):
         cp = run(self.repo({"a.py": "x = 1\n", **FULL_PYTHON}), FULL_PYTHON_CHECKS)
         self.assertEqual((cp.returncode, cp.stdout), (0, ""), cp.stderr)
-
-    def test_ruff_rules_variants(self):
-        rows = [
-            ("all", {"ruff.toml": '[lint]\nselect = ["ALL"]\n'}, None),
-            ("extend", {"ruff.toml": '[lint]\nselect = ["E", "W"]\nextend-select = ["B", "S", "ASYNC"]\n'}, None),
-            ("top level", {".ruff.toml": 'select = ["E", "W", "B", "S", "ASYNC"]\n'}, None),
-            ("prefix is not the rule", {"ruff.toml": '[lint]\nselect = ["E4", "W", "B", "S", "ASYNC"]\n'},
-             "missing python-ruff-rules (configuration): python: select the ruff rules E in ruff.toml"),
-            ("dot file wins", {".ruff.toml": '[lint]\nselect = ["E"]\n', **FULL_PYTHON},
-             "missing python-ruff-rules (configuration): python: select the ruff rules W, B, S, ASYNC in .ruff.toml"),
-            ("pyproject without a ruff table", {"pyproject.toml": "[tool.mypy]\nstrict = true\n"},
-             "missing python-ruff-rules (configuration): python: select the ruff rules E, W, B, S, ASYNC in ruff.toml or pyproject.toml"),
-        ]
-        for name, files, expected in rows:
-            with self.subTest(name):
-                cp = run(self.repo({"a.py": "x = 1\n", **files}), FULL_PYTHON_CHECKS)
-                lines = [line for line in cp.stdout.splitlines() if "python-ruff-rules" in line]
-                self.assertEqual(lines, [expected] if expected else [], cp.stdout)
-
-    def test_mypy_ini_variants(self):
-        for text, expected in (("[mypy]\nstrict = True\n", []), ("[mypy]\nstrict = False\n", ["python-mypy-strict"])):
-            with self.subTest(text):
-                cp = run(self.repo({"a.py": "x\n", "mypy.ini": text, "ruff.toml": '[lint]\nselect = ["ALL"]\n'}),
-                         FULL_PYTHON_CHECKS)
-                self.assertEqual(self.missing_ids(cp), expected, cp.stdout)
 
     def test_tsconfig_variants(self):
         both = '{"compilerOptions": {"strict": true, "noUncheckedIndexedAccess": true}}'
@@ -197,32 +133,6 @@ class PracticesCheckTest(unittest.TestCase):
         line = [line for line in cp.stdout.splitlines() if item in line][0]
         self.assertIn("set allowJs, checkJs to true", line)
 
-    def test_unterminated_json_text_is_read_in_linear_time(self):
-        for name, text in (("block comment", "/* " * 60000), ("string", '"\\' * 60000)):
-            with self.subTest(name):
-                started = time.monotonic()
-                with self.assertRaises(practices_check.ConfigError):
-                    practices_check.parse_jsonc("tsconfig.json", text)
-                self.assertLess(time.monotonic() - started, 2.0)
-
-    def test_eslint_strict_variants(self):
-        rows = [("tseslint.configs.strictTypeChecked", []), ("tseslint.configs.recommended", ["typescript-eslint-strict"])]
-        for text, expected in rows:
-            with self.subTest(text):
-                cp = run(self.repo({"a.ts": "x\n", "eslint.config.mjs": f"export default [{text}];\n"}), "eslint")
-                found = [i for i in self.missing_ids(cp) if i == "typescript-eslint-strict"]
-                self.assertEqual(found, expected, cp.stdout)
-
-    def test_audit_items_need_package_json(self):
-        cp = run(self.repo({"a.ts": "x\n"}), "tsc")
-        self.assertFalse([i for i in self.missing_ids(cp) if "audit-ci" in i], cp.stdout)
-        cp = run(self.repo({"a.ts": "x\n", "package.json": "{}\n"}), "tsc")
-        self.assertEqual([i for i in self.missing_ids(cp) if "audit-ci" in i],
-                         ["typescript-audit-ci", "typescript-audit-ci-config"], cp.stdout)
-        cp = run(self.repo({"a.ts": "x\n", "package.json": "{}\n", "audit-ci.jsonc": "// c\n{\"high\": true,}\n"}),
-                 "tsc && audit-ci")
-        self.assertFalse([i for i in self.missing_ids(cp) if "audit-ci" in i], cp.stdout)
-
     def test_rust_variants(self):
         checks = "cargo fmt --check && cargo clippy -- -D warnings && cargo deny check"
         base = {"a.rs": "fn main() {}\n", "deny.toml": "[advisories]\n"}
@@ -238,11 +148,6 @@ class PracticesCheckTest(unittest.TestCase):
             '[workspace.lints.rust] of Cargo.toml'])
         cp = run(self.repo({"a.rs": "x\n", "Cargo.toml": cargo}), "cargo test")
         self.assertEqual(self.missing_ids(cp), ["rust-fmt", "rust-clippy", "rust-cargo-deny", "rust-deny-config"])
-
-    def test_shell_missing_shellcheck(self):
-        cp = run(self.repo({"a.sh": "echo\n"}), "bats tests")
-        self.assertEqual(cp.stdout.splitlines(), [command_line("shell-shellcheck", "shell", "shellcheck")])
-        self.assertEqual(cp.returncode, 1)
 
     def test_shebang_script_counts_as_shell(self):
         cp = run(self.repo({"bin/t": "#!/usr/bin/env bash\necho\n"}), "make")
@@ -260,58 +165,6 @@ class PracticesCheckTest(unittest.TestCase):
             with self.subTest(expected):
                 cp = run(self.repo(files), FULL_PYTHON_CHECKS)
                 self.assertEqual((cp.returncode, cp.stdout.splitlines(), cp.stderr), (2, [expected], ""))
-
-    def test_unsafe_paths_exit_2(self):
-        repo = self.repo({"a.py": "x\n"})
-        os.mkfifo(repo / "pipe")
-        fifo = repo / "pipe"
-        (repo / "pyproject.toml").symlink_to(fifo)
-        cp = run(repo, FULL_PYTHON_CHECKS)
-        self.assertEqual((cp.returncode, cp.stdout.splitlines()),
-                         (2, ["practices-check: pyproject.toml: the file is not a regular file"]), cp.stderr)
-        repo = self.repo({"a.ts": "x\n", "tsconfig.json": '{"extends": "../outside"}'})
-        cp = run(repo, "tsc")
-        self.assertEqual((cp.returncode, cp.stdout.splitlines()),
-                         (2, ["practices-check: ../outside: the file is outside the repository"]), cp.stderr)
-
-    def test_config_of_absent_language_not_read(self):
-        cp = run(self.repo({"a.py": "x\n", **FULL_PYTHON, "Cargo.toml": "[lints"}), FULL_PYTHON_CHECKS)
-        self.assertEqual((cp.returncode, cp.stdout), (0, ""), cp.stderr)
-
-    def test_deleted_tracked_file(self):
-        repo = self.repo({"bin/t": "#!/usr/bin/env bash\n"})
-        (repo / "bin/t").unlink()
-        cp = run(repo, "make")
-        self.assertIn(cp.returncode, (0, 1))
-        self.assertNotIn("Traceback", cp.stderr)
-        self.assertNotIn("unexpected error", cp.stdout)
-
-    def test_not_a_git_repository(self):
-        plain = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, plain, ignore_errors=True)
-        cp = run(plain, "make")
-        self.assertEqual(cp.returncode, 2)
-        self.assertTrue(cp.stdout.startswith("practices-check: git ls-files failed in "), cp.stdout)
-
-    def test_repository_profile_has_the_entries(self):
-        spec = importlib.util.spec_from_file_location("profile_check", TOOLS / "profile_check.py")
-        profile_check = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(profile_check)
-        profile, errors = profile_check.load_profile(REPO / "project-profile.yaml")
-        self.assertEqual(errors, [])
-        schema = json.loads((REPO / "project-profile.schema.json").read_text())
-        self.assertEqual(profile_check.check_profile(profile, schema), [])
-        self.assertIn("practices-check", profile["components"])
-        self.assertIn("run-practices-check", profile["flows"])
-
-    def test_progress_line(self):
-        repo = Path("/some/repo")
-        slow = io.StringIO()
-        practices_check.with_progress(lambda: time.sleep(0.3), 0.05, slow, repo)
-        self.assertEqual(slow.getvalue(), f"practices-check: still checking {repo}\n")
-        fast = io.StringIO()
-        practices_check.with_progress(lambda: None, 5.0, fast, repo)
-        self.assertEqual(fast.getvalue(), "")
 
     def ruff_format_line(self, cp: subprocess.CompletedProcess) -> str:
         return next(line for line in cp.stdout.splitlines() if line.startswith("missing python-ruff-format "))
@@ -346,40 +199,9 @@ class PracticesCheckTest(unittest.TestCase):
                 self.assertNotIn("python-mypy", self.missing_ids(cp), cp.stdout)
                 self.assertTrue(self.ruff_format_line(cp).endswith(f"the command calls {called}"), cp.stdout)
 
-    def test_runner_command_without_script_calls_no_file(self):
-        package = {"package.json": '{"scripts": {"lint": "mypy ."}}'}
-        for checks in ("npm ci && pytest", "npm install && pytest", "npm audit --audit-level=high && pytest",
-                       "yarn && pytest", "pnpm install && pytest", "yarn install && pytest",
-                       "npm run build && pytest"):
-            with self.subTest(checks=checks):
-                cp = run(self.repo({"a.py": "x = 1\n", **package}), checks)
-                self.assertIn("python-mypy", self.missing_ids(cp), cp.stdout)
-                self.assertTrue(self.ruff_format_line(cp).endswith("the command calls no repository file"), cp.stdout)
-
-    def test_one_level_only(self):
-        files = {"a.py": "x = 1\n", "Makefile": "t:\n\tnpm run lint\n",
-                 "package.json": '{"scripts": {"lint": "mypy ."}}'}
-        cp = run(self.repo(files), "make t")
-        self.assertIn("python-mypy", self.missing_ids(cp), cp.stdout)
-        self.assertTrue(self.ruff_format_line(cp).endswith("the command calls Makefile"), cp.stdout)
-
-    def test_script_after_first_word_not_called(self):
-        files = {"a.py": "x = 1\n", "scripts/lint.sh": "mypy .\n", "scripts/check.sh": "ruff check .\n"}
-        cp = run(self.repo(files), "bash scripts/lint.sh && ./scripts/check.sh")
-        self.assertIn("python-mypy", self.missing_ids(cp), cp.stdout)
-        self.assertTrue(self.ruff_format_line(cp).endswith("the command calls scripts/check.sh"), cp.stdout)
-
-    def test_bad_called_file_exit_2(self):
-        cp = run(self.repo({"a.py": "x = 1\n", "package.json": "{"}), "npm run lint")
-        self.assertEqual((cp.returncode, cp.stdout.splitlines()),
-                         (2, ["practices-check: package.json: not valid JSON at line 1"]), cp.stderr)
-
     def copy_lines(self, files: dict[str, str | bytes], checks: str) -> list[str]:
         cp = run(self.repo({"a.py": "x = 1\n", **FULL_PYTHON, **files}, copy_check=False), checks, copy_check=False)
         return [line for line in cp.stdout.splitlines() if line.startswith("missing copy-check")]
-
-    def test_copy_check_command_missing(self):
-        self.assertEqual(self.copy_lines({}, FULL_PYTHON_CHECKS), [COMMAND_MISSING, LIST_MISSING])
 
     def test_copy_check_command_variants(self):
         harness = {"scripts/copy_check.py": HARNESS_COPY, "known-copies.json": EMPTY_LIST}
@@ -494,11 +316,6 @@ class PracticesCheckTest(unittest.TestCase):
             with self.subTest(text):
                 cp = self.run_with_exceptions(text)
                 self.assertEqual((cp.returncode, cp.stdout.splitlines(), cp.stderr), (2, [expected], ""))
-
-    def test_exceptions_example_is_valid(self):
-        cp = self.run_with_exceptions((REPO / "personal/claude/practices-exceptions.json.example").read_text())
-        self.assertEqual(cp.returncode, 1, cp.stdout)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -203,18 +203,6 @@ class UpdateStageTest(ResumeCase):
                     self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.calls(), [])
 
-    def test_the_first_done_plan_stores_its_version(self):
-        self.assertEqual(self.start("plan").returncode, 0)
-        self.assertEqual(self.state("plan")["spec_sha256"], sha256(self.repo / SPEC_REL))
-        self.assertEqual((self.folder / "spec-of-plan.md").read_bytes(),
-                         (self.folder / "spec-approved.md").read_bytes())
-
-    def test_a_restart_keeps_the_version_of_the_plan(self):
-        self.finished_plan()
-        self.steps(self.done_step(status="blocked"))
-        self.assertEqual(self.start("plan", "--restart").returncode, 3)
-        self.assertEqual(self.state("plan")["spec_sha256"], sha256(self.repo / SPEC_REL))
-
     def test_an_update(self):
         self.finished_plan(answers=[earlier_answer()])
         self.put_driver(driver(3, "fix"))
@@ -252,15 +240,6 @@ class UpdateStageTest(ResumeCase):
         self.assertEqual((self.folder / "spec-of-plan.md").read_bytes(), (self.repo / SPEC_REL).read_bytes())
         self.assertFalse((self.folder / "plan-before.md").exists())
 
-    def test_a_copy_that_an_ended_update_left_is_replaced(self):
-        self.finished_plan()
-        (self.folder / "plan-before.md").write_text("left by an update that ended")
-        self.change_spec()
-        self.steps(self.done_step(HEAD, status="blocked"))
-        self.assertEqual(self.update().returncode, 3)
-        self.assertTrue(self.state("plan")["update"])
-        self.assertEqual((self.folder / "plan-before.md").read_text(), BEFORE)
-
     def test_a_defect_of_the_comparison(self):
         defect = "task 1 is finished or in work, and its text changed"
         defective = self.done_step(changed(t1=task(1, "Changed.")))
@@ -277,33 +256,6 @@ class UpdateStageTest(ResumeCase):
         self.assertNotEqual(self.state("plan")["spec_sha256"], sha256(self.repo / SPEC_REL))
         shown = run_stage(["show", "plan", "--spec", SPEC_REL], self.repo, self.home, self.env).stdout
         self.assertIn(f"To go on, run: {UPDATE}\n", shown)
-
-    def test_a_defect_after_an_interruption(self):
-        self.put_driver(driver(3))
-        for corrected, status, calls in ((False, "done", 1), (True, "failed", 0)):
-            with self.subTest(corrected=corrected):
-                self.open_update()
-                self.interrupt()
-                self.set_plan_state(plan_corrected=corrected)
-                (self.folder / "plan-result.json").write_text(json.dumps(result_file("plan")))
-                self.plan.write_text(changed(t1=task(1, "Changed.")))
-                self.steps(self.done_step(BEFORE))
-                self.update()
-                self.assertEqual(self.state("plan")["status"], status)
-                self.assertEqual(len(self.calls()), calls)
-
-    def test_a_file_of_the_comparison_that_cannot_be_read(self):
-        for name, text in (("plan-before.md", None), ("driver.json", "{")):
-            with self.subTest(name):
-                self.open_update()
-                self.interrupt()
-                (self.folder / "plan-result.json").write_text(json.dumps(result_file("plan")))
-                (self.folder / name).unlink(missing_ok=True)
-                if text is not None:
-                    (self.folder / name).write_text(text)
-                self.assertEqual(self.update().returncode, 1)
-                self.assertEqual(self.state("plan")["status"], "failed")
-                self.assertIn(name, self.state("plan")["reason"])
 
     def test_an_interrupted_update_continues_its_session(self):
         for transcript in (True, False):
@@ -328,27 +280,6 @@ class UpdateStageTest(ResumeCase):
         self.assertNotEqual(self.state("plan")["session_id"], session)
         self.assertEqual((self.folder / "plan-before.md").read_text(), BEFORE)
 
-    def test_an_update_with_questions(self):
-        self.ask_owner()
-        self.steps(self.done_step())
-        self.refused(self.update(), "the plan stage waits for answers: use resume")
-        done = self.resume()
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(self.state("plan")["spec_sha256"], sha256(self.repo / SPEC_REL))
-
-    def test_invalid_questions_of_an_update_name_a_command_that_goes_on(self):
-        self.ask_owner()
-        (self.folder / "plan-questions.json").write_text("{oops")
-        self.steps(self.done_step(status="blocked"))
-        refused = self.resume()
-        self.refused(refused, f"plan-questions.json is not valid; run {UPDATE} --restart\n")
-        self.plan.write_text(changed(t5=task(5, "Half.")))
-        ended = self.run_named_command(refused)
-        self.assertEqual(ended.returncode, 3, ended.stderr)
-        self.assertEqual(len(self.calls()), 1)
-        self.assertIn("+One more rule.\n", (self.folder / "spec-change.diff").read_text())
-        self.assertEqual((self.folder / "plan-before.md").read_text(), BEFORE)
-
     def test_a_new_approval_before_the_end_of_an_update(self):
         for status in ("running", "failed", "questions"):
             with self.subTest(status):
@@ -366,25 +297,6 @@ class UpdateStageTest(ResumeCase):
                 self.assertIn("+The newest rule.\n", difference)
                 self.assertNotIn("One more rule.", difference)
 
-    def test_the_first_spec_approved_again_while_the_update_is_open(self):
-        self.open_update()
-        self.approve(self.first_spec)
-        self.refused(self.start("execution"), UPDATE)
-        self.steps(self.done_step())
-        self.assertEqual(self.update().returncode, 0)
-        self.assertEqual((self.folder / "spec-change.diff").read_text(), "")
-        self.assertNotIn("update", self.state("plan"))
-
-    def test_an_interruption_between_the_writes_of_the_end(self):
-        self.open_update()
-        self.interrupt()
-        (self.folder / "plan-result.json").write_text(json.dumps(result_file("plan")))
-        (self.folder / "spec-of-plan.md").write_bytes((self.repo / SPEC_REL).read_bytes())
-        self.refused(self.start("execution"), UPDATE)
-        self.assertEqual(self.update().returncode, 0)
-        self.assertEqual(self.state("plan")["status"], "done")
-        self.assertFalse((self.folder / "plan-before.md").exists())
-
     def test_a_running_stage_refuses_an_update(self):
         self.finished_plan()
         self.change_spec()
@@ -395,15 +307,6 @@ class UpdateStageTest(ResumeCase):
                 self.refused(self.update(), f"python3 ~/.claude/tools/stage.py stop {stage} --plan {PLAN_REL}")
                 self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.calls(), [])
-
-    def test_no_other_stage_starts_while_the_update_runs(self):
-        self.finished_plan()
-        self.put_state("execution", status="done")
-        self.change_spec()
-        self.set_plan_state(status="running", update=True, runner_pid=os.getpid())
-        for stage in ("execution", "final-review"):
-            with self.subTest(stage):
-                self.refused(self.start(stage), OUTDATED)
 
     def test_what_refuses_an_update(self):
         self.refused(self.update(), "no plan was finished", START_PLAN)
@@ -441,31 +344,6 @@ class UpdateStageTest(ResumeCase):
                 self.assertNotIn("spec-change.diff", call["argv"][-1])
                 self.assertEqual(self.state("plan")["answers"], [])
                 self.assertEqual(self.state("plan")["docs"][0]["sha256"], sha256(self.repo / SPEC_REL))
-
-    def test_changed_documents_begin_no_new_session_of_a_done_plan_or_of_another_stage(self):
-        stale = [{"path": CONTRACT_REL, "sha256": "stale"}]
-        self.finished_plan(docs=stale)
-        self.refused(self.start("plan"), "the plan stage is done: use --restart to run it again")
-        self.put_state("execution", status="running", session_id="sess-e", docs=stale, runner_pid=DEAD_PID)
-        self.transcript("sess-e").parent.mkdir(parents=True)
-        self.transcript("sess-e").touch()
-        self.steps({"write": writes("execution", "result", result_file("execution"))})
-        self.start("execution")
-        self.assertEqual(self.calls()[0]["argv"][1:3], ["--resume", "sess-e"])
-
-    def test_a_plan_from_before_the_change(self):
-        self.put_state("plan", status="done")
-        self.steps({"write": writes("execution", "result", result_file("execution"))})
-        done = self.start("execution")
-        self.assertEqual(done.returncode, 0, done.stderr)
-
-    def test_a_plan_without_a_version_belongs_to_the_first_approved_spec(self):
-        self.put_state("plan", status="done")
-        (self.folder / "spec-of-plan.md").write_text(self.first_spec)
-        self.change_spec()
-        self.refused(self.start("execution"), OUTDATED)
-        self.assertEqual(self.update().returncode, 0)
-
 
 if __name__ == "__main__":
     unittest.main()

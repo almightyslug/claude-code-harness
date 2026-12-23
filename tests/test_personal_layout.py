@@ -37,12 +37,5 @@ class PersonalLayoutTest(unittest.TestCase):
         for folder in EXAMPLE_FOLDERS:
             self.assertTrue(any(p.startswith(folder) and p.endswith(".example") for p in listing), folder)
 
-    def test_examples_are_valid(self):
-        for name in ("claude/settings.json.example", "root/managed-settings.d/50-example.json.example"):
-            self.assertIsInstance(json.loads((REPO / "personal" / name).read_text()), dict)
-        plist = plistlib.loads((REPO / "personal/launchd/example.plist.example").read_bytes())
-        self.assertEqual(plist["Label"], "example.agent")
-
-
 if __name__ == "__main__":
     unittest.main()

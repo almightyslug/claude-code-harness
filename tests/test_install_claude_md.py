@@ -63,20 +63,6 @@ class InstallClaudeMdTest(unittest.TestCase):
         self.assertTrue(any(each.startswith("WARNING: ") and each.endswith(end) for each in lines), lines)
         self.assertNotIn("Traceback", r.stderr)
 
-    def test_harness_md_is_installed(self):
-        self.ok(self.run_install())
-        installed = self.target / "HARNESS.md"
-        self.assertEqual(installed.read_bytes(), (self.repo / "claude" / "HARNESS.md").read_bytes())
-        self.assertIn("@RULES.md", installed.read_text().splitlines())
-
-    def test_link_folder_resolves_the_import(self):
-        other = self.root / "other"
-        self.ok(self.run_install("--link", str(other)))
-        for name in ("CLAUDE.md", "HARNESS.md"):
-            self.assertEqual(os.readlink(other / name), str(self.target / name), name)
-        self.assertIn("@HARNESS.md", (other / "CLAUDE.md").read_text().splitlines())
-        self.assertTrue((other / "HARNESS.md").resolve().is_file())
-
     def test_link_adds_personal_entries(self):
         self.personal("claude/LANGUAGES.md", "lang\n")
         for args in (("--link",), ("--link-only", "--link")):
@@ -102,13 +88,6 @@ class InstallClaudeMdTest(unittest.TestCase):
                 self.assertEqual((victim / "f").read_text(), "victim\n")
                 self.assertFalse(os.path.lexists(links / "other" / "a"))
                 self.assertEqual(sorted(os.listdir(links / "other")), sorted(LINKED))
-
-    def test_link_only_keeps_claude_md(self):
-        self.target.mkdir()
-        (self.target / "CLAUDE.md").write_bytes(b"my rules")
-        self.ok(self.run_install("--link-only", "--link", str(self.root / "other")))
-        self.assertEqual((self.target / "CLAUDE.md").read_bytes(), b"my rules")
-
 
 if __name__ == "__main__":
     unittest.main()

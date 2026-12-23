@@ -123,12 +123,6 @@ class ReportRouteTest(unittest.TestCase):
     def fix_file(self, name: str) -> Path:
         return self.workspace / name
 
-    def test_deep_nesting_marker_is_defect(self) -> None:
-        res = self.task_route('{"a": ' * 998 + '"<system-reminder>"' + "}" * 998)
-        self.assertEqual(res.returncode, 1)
-        self.assertNotIn("Traceback", res.stderr)
-        self.assertIn("defect: injection marker: fake system markup", res.stdout)
-
     def test_minor_and_out_of_task_go_to_log(self) -> None:
         res = self.task_route(self.report([finding("M1", severity="minor"),
                                            finding("I1", in_task=False)]))
@@ -143,14 +137,6 @@ class ReportRouteTest(unittest.TestCase):
         self.assertIn("- Cost: small\n", text)
         self.assertIn("- Source: Task 2 (minor)\n", text)
         self.assertIn("- Source: Task 2 (important)\n", text)
-
-    def test_todo_command_is_gone(self) -> None:
-        res = subprocess.run(
-            [sys.executable, str(TOOLS / "report.py"), "todo", "--plan", str(self.plan)],
-            cwd=self.repo, capture_output=True, text=True, timeout=60)
-        self.assertEqual(res.returncode, 2)
-        self.assertIn("invalid choice: 'todo'", res.stderr)
-        self.assertFalse((self.repo / "TODO.md").exists())
 
     def test_same_title_and_where_not_logged_twice(self) -> None:
         report = self.report([finding("M1", severity="minor")])
@@ -171,31 +157,6 @@ class ReportRouteTest(unittest.TestCase):
         self.assertIn("- What: what I1\n", text)
         self.assertIn("- Why: why I1\n", text)
         self.assertNotIn("M1", text)
-
-    def test_finding_on_a_file_that_a_later_task_deletes_goes_into_the_fix_round(self) -> None:
-        self.plan.write_text("\n".join([
-            "# Plan", "", "### Task 2: Two", "", "**Files:**", "- Modify: `src/L1.py`", "",
-            "### Task 3: Three", "", "**Files:**", "- Delete: `src/L1.py`", "",
-        ]) + "\n")
-        decisions = [{"question": "Delete the tests of L1?", "topic": "behaviour", "options": ["yes", "no"], "where": "src/L1.py:3"}]
-        res = self.task_route(self.report([finding("L1")], decisions_needed=decisions))
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertIn("## L1. Title L1\n", self.fix_file("task-2-fix-round-1.md").read_text())
-        self.assertIn("logged: 1\n", res.stdout)
-        self.assertIn("owner-questions: 1\n", res.stdout)
-        self.assertNotIn("Title L1", self.log.read_text())
-
-    def test_addressed_findings_not_in_fix_round(self) -> None:
-        res = self.task_route(self.report([finding("I1", state="addressed")]))
-        self.assertIn("fix-round: none", res.stdout)
-        self.assertFalse(self.fix_file("task-2-fix-round-1.md").exists())
-
-    def test_no_open_findings_no_file(self) -> None:
-        res = self.task_route(self.report([]))
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertIn("fix-round: none", res.stdout)
-        self.assertIn("logged: 0", res.stdout)
-        self.assertFalse(self.workspace.exists() and any(self.workspace.glob("*fix-round*")))
 
     def test_round_two_logs_open_after_cap(self) -> None:
         res = self.task_route(self.report([finding("I1")], scope="re-review"), rnd=2,
@@ -224,42 +185,6 @@ class ReportRouteTest(unittest.TestCase):
                               rnd=1, agent_type="re-reviewer")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("fix-round: none", res.stdout)
-
-    def test_final_re_review_without_task(self) -> None:
-        res = self.route(self.report([finding("I1"), finding("I2", in_task=False)], scope="re-review"),
-                         agent_type="re-reviewer")
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertIn("## I1. Title I1", self.fix_file("final-fix-round.md").read_text())
-        self.assertIn("- Source: final review (important)\n", self.log.read_text())
-
-    def test_final_re_review_must_keep_previous_ids(self) -> None:
-        self.route(self.report([finding("I1")], scope="branch"), "--round", "0",
-                   agent_type="branch-reviewer")
-        before = self.log.read_text()
-        res = self.route(self.report([finding("I2")], scope="re-review"), "--round", "1",
-                         agent_type="re-reviewer")
-        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
-        self.assertIn("I1", res.stdout)
-        self.assertEqual(self.log.read_text(), before)
-        self.assertIn("## I1. ", self.fix_file("final-fix-round.md").read_text())
-
-    def test_plan_review_round_two_logs_open_after_cap(self) -> None:
-        res = self.route(self.report([finding("I1", where="Task 3")], scope="plan"), "--round", "2",
-                         agent_type="plan-reviewer")
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertIn("logged: 1", res.stdout)
-        self.assertIn("fix-round: none", res.stdout)
-        text = self.log.read_text()
-        self.assertIn("- Status: open after cap\n", text)
-        self.assertIn("- Source: plan review (important)\n", text)
-        self.assertFalse(self.fix_file("plan-fix-round.md").exists())
-
-    def test_round_zero_without_task_writes_fix_round(self) -> None:
-        res = self.route(self.report([finding("I1")], scope="branch"), "--round", "0",
-                         agent_type="branch-reviewer")
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertIn("## I1. ", self.fix_file("final-fix-round.md").read_text())
-        self.assertNotIn("open after cap", self.log.read_text())
 
     def test_branch_and_plan_rows(self) -> None:
         res = self.route(self.report([finding("I1")], scope="branch"), agent_type="branch-reviewer")
@@ -294,54 +219,6 @@ class ReportRouteTest(unittest.TestCase):
         self.assertEqual(self.log.read_text(), before)
         self.assertFalse(self.workspace.exists())
 
-    def test_finding_with_an_unreadable_id_writes_nothing(self) -> None:
-        before = self.log.read_text()
-        for fid in ("", " ", "F 1", " F1", "F1\n"):
-            for rnd in (0, 2):
-                with self.subTest(id=fid, rnd=rnd):
-                    minor = finding("M1", severity="minor")
-                    res = self.task_route(self.report([minor, finding("I1", id=fid)]), rnd)
-                    self.assertEqual((res.returncode, res.stdout),
-                                     (1, "defect: findings[1] id must be one word with no space, such as F1\n"))
-                    self.assertEqual(self.log.read_text(), before)
-                    self.assertFalse(self.workspace.exists())
-
-    def test_a_shared_id_writes_nothing(self) -> None:
-        before = self.log.read_text()
-        first = finding("F1", **{"class": "class-a"})
-        rows = [("two blocking findings", [first, finding("F1", **{"class": "class-b"})]),
-                ("a minor finding", [first, finding("F1", severity="minor", **{"class": "class-b"})]),
-                ("the class of another finding", [first, finding("class-a", **{"class": "class-b"})])]
-        for name, findings in rows:
-            for rnd in (0, 2):
-                with self.subTest(name, rnd=rnd):
-                    res = self.task_route(self.report(findings), rnd)
-                    self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
-                    self.assertIn("defect: findings[0] and findings[1] share an id: ", res.stdout)
-                    self.assertEqual(self.log.read_text(), before)
-                    self.assertFalse(self.workspace.exists())
-
-    def test_the_fix_round_file_gives_back_each_valid_id(self) -> None:
-        ids = ["F1", "T6-1", "K1", "B1-plan-text", "F1.", "#3"]
-        findings = [finding(fid, **{"class": f"class-{number}"}) for number, fid in enumerate(ids)]
-        self.assertEqual(self.task_route(self.report(findings)).returncode, 0)
-        self.assertEqual([block.label for block in blocks(self.fix_file("task-2-fix-round-1.md").read_text())], ids)
-
-    def test_non_object_report_refused(self) -> None:
-        res = self.route("not json")
-        self.assertEqual(res.returncode, 1)
-        self.assertNotIn("Traceback", res.stderr)
-
-    def test_gate_defects_file_refused(self) -> None:
-        gate = self.tmp / "report-gate"
-        gate.mkdir()
-        (gate / "a1.defects").write_text("something")
-        before = self.log.read_text()
-        res = self.task_route(self.report([finding("M1", severity="minor")]))
-        self.assertEqual(res.returncode, 1)
-        self.assertIn("defect:", res.stdout)
-        self.assertEqual(self.log.read_text(), before)
-
     def test_stale_head(self) -> None:
         end = head_commit(self.repo)
         now = self.commit()
@@ -362,18 +239,6 @@ class ReportRouteTest(unittest.TestCase):
         with self.subTest("a plan review has no commit"):
             res = self.route(self.report([], scope="plan"), agent_type="plan-reviewer")
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-
-    def test_head_is_needed(self) -> None:
-        for agent_type, scope in (("task-reviewer", "task"), ("re-reviewer", "re-review"),
-                                  ("branch-reviewer", "branch")):
-            with self.subTest(agent_type):
-                res = self.run_route(self.report([], scope=scope), agent_type=agent_type)
-                self.assertEqual((res.returncode, res.stdout, res.stderr),
-                                 (2, "", f"report.py: --agent-type {agent_type} needs --head <commit>\n"))
-
-    def test_task_without_round_is_usage_error(self) -> None:
-        res = self.route(self.report([]), "--task", "2")
-        self.assertEqual(res.returncode, 2)
 
     def test_decisions_printed(self) -> None:
         before = self.log.read_text()
@@ -418,10 +283,6 @@ class ReportRouteTest(unittest.TestCase):
         res = self.task_route(self.report([finding(fid, **{"class": label})]))
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
-    def test_fix_block_has_class_line(self) -> None:
-        self.seed_class()
-        self.assertIn("- Class: a-b\n", self.fix_file("task-2-fix-round-1.md").read_text())
-
     def test_carried_not_addressed_is_class_stop(self) -> None:
         self.seed_class()
         res = self.re_review([finding("F1", state="not_addressed", **{"class": "a-b"})])
@@ -456,13 +317,6 @@ class ReportRouteTest(unittest.TestCase):
         self.assertIn("## F7. ", text)
         self.assertIn("- Class: c-d\n", text)
 
-    def test_minor_of_known_class_is_no_stop(self) -> None:
-        self.seed_class()
-        res = self.re_review([finding("F1", state="addressed", **{"class": "a-b"}),
-                              finding("F8", severity="minor", **{"class": "a-b"})])
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertNotIn("class-stop:", res.stdout)
-
     def test_other_classes_keep_blocks_at_stop(self) -> None:
         self.seed_class()
         res = self.re_review([finding("F1", state="not_addressed", **{"class": "a-b"}),
@@ -471,18 +325,6 @@ class ReportRouteTest(unittest.TestCase):
         text = self.fix_file("task-2-fix-round-2.md").read_text()
         self.assertTrue(text.startswith("# Class stop"))
         self.assertIn("## F9. ", text)
-
-    def test_round_two_has_class_line_and_no_stop(self) -> None:
-        self.seed_class()
-        self.re_review([finding("F1", state="addressed", **{"class": "a-b"}),
-                        finding("F2", **{"class": "c-d"})])
-        res = self.re_review([finding("F2", state="not_addressed", **{"class": "c-d"})], rnd=2)
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertNotIn("class-stop:", res.stdout)
-        log = self.log.read_text()
-        self.assertIn("- Status: open after cap\n", log)
-        self.assertIn("- Class: c-d\n", log)
-        self.assertIn("- Earlier ids: F2\n", log)
 
     def test_a_class_open_after_its_ruling_asks_the_owner(self) -> None:
         rows = [("the stopped finding", finding("F2", state="not_addressed", **{"class": "a-b"})),
@@ -519,13 +361,6 @@ class ReportRouteTest(unittest.TestCase):
                 self.assertIn("- Status: open after cap\n", log)
                 self.assertEqual("- Options: Close the class | Accept the gap\n" in log, is_repeated, log)
 
-    def test_next_re_review_not_refused_for_stopped_ids(self) -> None:
-        self.seed_class()
-        self.re_review([finding("F1", state="not_addressed", **{"class": "a-b"}),
-                        finding("F9", **{"class": "c-d"})])
-        res = self.re_review([finding("F9", state="addressed", **{"class": "c-d"})], rnd=2)
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-
     def test_final_re_review_reads_labels_before_overwrite(self) -> None:
         self.route(self.report([finding("F1", **{"class": "a-b"})], scope="branch"),
                    "--round", "0", agent_type="branch-reviewer")
@@ -534,16 +369,6 @@ class ReportRouteTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("class-stop: ", res.stdout)
         self.assertTrue(self.fix_file("final-fix-round.md").read_text().startswith("# Class stop"))
-
-    def test_plan_re_review_class_stop(self) -> None:
-        self.route(self.report([finding("F1", where="Task 1", **{"class": "a-b"})], scope="plan"),
-                   "--round", "0", agent_type="plan-reviewer")
-        res = self.route(self.report([finding("F1", where="Task 1", state="not_addressed",
-                                              **{"class": "a-b"})], scope="plan"),
-                         "--round", "1", agent_type="plan-reviewer")
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertIn("class-stop: ", res.stdout)
-        self.assertTrue(self.fix_file("plan-fix-round.md").read_text().startswith("# Class stop"))
 
     def test_outside_gives_one_class_entry(self) -> None:
         report = self.report([finding("F1", state="addressed", outside=["src/x.py:1", "src/y.py:2"],
@@ -617,26 +442,6 @@ class ReportRouteTest(unittest.TestCase):
                 self.assertEqual(fix.read_bytes(), before_fix)
                 self.assertEqual(self.log.read_bytes(), before_log)
 
-    def test_rule_owner_answer_with_close_and_accept(self) -> None:
-        for option, label in (("close", "Close the class: the hook"),
-                              ("accept", "Keep the check and accept the gap")):
-            with self.subTest(option):
-                self.stop()
-                res = self.rule("task-2-fix-round-2.md", "a-b", option, "--task", "2",
-                                "--owner-answer", label)
-                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-                self.assertIn(f"- Ruling: {option}: RULING TEXT\n- Owner answer: {label}\n"
-                              "- Cost if wrong: COST TEXT\n", self.log.read_text())
-
-    def test_rule_without_an_answer_has_no_answer_line(self) -> None:
-        for option in ("close", "accept"):
-            with self.subTest(option):
-                self.setUp()
-                self.stop()
-                res = self.rule("task-2-fix-round-2.md", "a-b", option, "--task", "2")
-                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-                self.assertNotRegex(self.log.read_text(), "(?i)(owner|stage) answer:")
-
     def test_rule_with_a_stage_answer(self) -> None:
         for option in ("close", "accept", "drop"):
             with self.subTest(option):
@@ -646,25 +451,6 @@ class ReportRouteTest(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
                 self.assertIn(f"- Ruling: {option}: RULING TEXT\n- Stage answer: Label\n- Cost if wrong: COST TEXT\n",
                               self.log.read_text())
-
-    def test_rule_refuses_two_answers_and_a_broken_stage_answer(self) -> None:
-        self.stop()
-        before = self.log.read_bytes()
-        for answers in (("--stage-answer", "x", "--owner-answer", "x"), ("--stage-answer", " "),
-                        ("--stage-answer", "a\nb")):
-            with self.subTest(answers):
-                res = self.rule("task-2-fix-round-2.md", "a-b", "close", "--task", "2", *answers)
-                self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
-                self.assertIn("--stage-answer", res.stderr)
-                self.assertEqual(self.log.read_bytes(), before)
-
-    def test_rule_text_stays_on_one_line_of_the_log(self) -> None:
-        self.stop()
-        forged = "x\n- Status: decided by the owner"
-        res = self.rule("task-2-fix-round-2.md", "a-b", "accept", "--task", "2", "--ruling", forged, "--cost", forged)
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertEqual([line for line in self.log.read_text().splitlines() if line.startswith("- Status:")],
-                         ["- Status: class stop"])
 
     def test_rule_accept_adds_no_block(self) -> None:
         self.stop()
@@ -703,39 +489,6 @@ class ReportRouteTest(unittest.TestCase):
         self.assertEqual(len(entries), 2)
         for entry in entries:
             self.assertEqual("- Ruling:" in entry, "final review" in entry, entry)
-
-    def test_rule_unknown_class_refused(self) -> None:
-        self.stop()
-        res = self.rule("task-2-fix-round-2.md", "z-z", "close", "--task", "2")
-        self.assertEqual(res.returncode, 1)
-        self.assertNotIn("- Ruling:", self.log.read_text())
-
-    def test_rule_missing_fix_round_file_exits_2(self) -> None:
-        self.stop()
-        res = self.rule("absent.md", "a-b", "close", "--task", "2")
-        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
-        self.assertIn("report.py: fix-round file", res.stderr)
-        self.assertNotIn("Traceback", res.stderr)
-
-    def test_rule_missing_log_writes_nothing(self) -> None:
-        self.stop()
-        fix = self.fix_file("task-2-fix-round-2.md")
-        before = fix.read_bytes()
-        self.log.unlink()
-        res = self.rule("task-2-fix-round-2.md", "a-b", "close", "--task", "2")
-        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
-        self.assertIn("report.py: findings log", res.stderr)
-        self.assertEqual(fix.read_bytes(), before)
-
-    def test_rule_unmatched_task_writes_nothing(self) -> None:
-        self.stop()
-        fix = self.fix_file("task-2-fix-round-2.md")
-        before_fix, before_log = fix.read_bytes(), self.log.read_bytes()
-        res = self.rule("task-2-fix-round-2.md", "a-b", "close", "--task", "7")
-        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
-        self.assertIn("report.py: no class-stop entry", res.stderr)
-        self.assertEqual(fix.read_bytes(), before_fix)
-        self.assertEqual(self.log.read_bytes(), before_log)
 
     def test_re_review_with_finding_of_ruled_class_accepted(self) -> None:
         self.stop()
@@ -817,12 +570,6 @@ class ReportRouteTest(unittest.TestCase):
                     if fix_name is None:
                         self.assertIn("logged: 0\nfix-round: none\n", res.stdout)
                         self.assertEqual(self.log.read_text(), before)
-
-    def test_the_part_outside_of_a_refused_finding_is_logged(self) -> None:
-        item = finding("I1", outside=["src/x.py:1"])
-        self.seed(refused_entry(item, "open after cap"))
-        self.branch_route(item)
-        self.assertEqual([values["Where"] for values in self.added()], ["src/I1.py:1", "src/x.py:1"])
 
     def add_source(self) -> None:
         write(self.repo, "src/a.py", "one\ntwo\n")

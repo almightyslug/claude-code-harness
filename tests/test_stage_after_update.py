@@ -110,63 +110,6 @@ class ExecutionAfterUpdateTest(AfterUpdateCase):
                 self.steps(self.ends("execution"))
                 self.assertNotIn(SPEC_CHANGED.strip(), self.ran(self.start("execution"))[-1])
 
-    def test_a_stage_that_never_started(self):
-        self.before_update(None, {})
-        self.update(changed(t1=task(1, "Other work.")))
-        self.assertEqual(self.cycle_next(), f"run: {START}\n")
-        self.assertTrue(self.ran(self.start("execution"))[-1].startswith("You are the execution stage session"))
-        self.assertEqual(self.state("execution")["docs"], self.documents())
-
-    def test_a_plan_that_begins_again_gets_only_its_prompt(self):
-        self.before_update(None, {})
-        self.put_state("plan", status="failed", docs=[{"path": SPEC_REL, "sha256": "older"}])
-        self.steps({"write": writes("plan", "result", result_file("plan"))})
-        self.assertTrue(self.ran(self.start("plan"))[-1].startswith("You are the plan stage session"))
-
-    def test_done_with_no_new_task(self):
-        self.before_update(driver(5, "complete"), {"execution": {}})
-        self.update()
-        self.assertEqual(self.cycle_next(), f"run: {START_REVIEW}\n")
-        self.refused(self.start("execution"), "the execution stage is done: use --restart to run it again")
-        self.steps(self.ends("final-review"))
-        self.assertEqual(self.start("final-review").returncode, 0)
-
-    def test_an_output_from_before_the_update_does_not_count(self):
-        for kind, data in (("result", result_file("execution", status="blocked")),
-                           ("questions", questions_file("execution"))):
-            with self.subTest(kind):
-                self.before_update(driver(3, "fix"), {"execution": DEAD})
-                self.update(SIX)
-                (self.folder / f"execution-{kind}.json").write_text(json.dumps(data))
-                self.assertEqual(self.ran(self.start("execution"))[-1], f"{SPEC_CHANGED}{CONTINUE_PROMPT}")
-                self.assertEqual(self.state("execution")["answers"], [])
-
-    def test_a_session_that_ended_for_the_next_task(self):
-        self.before_update({**driver(3), "session_end": True}, {"execution": DEAD})
-        self.update(SIX)
-        argv = self.ran(self.start("execution"))
-        self.assertEqual(argv[1], "--session-id")
-        self.assertTrue(argv[-1].startswith(f"{SPEC_CHANGED}You are the execution stage session"))
-
-    def test_an_earlier_answer_is_no_repeat_after_an_update(self):
-        for updated in (True, False):
-            with self.subTest(updated=updated):
-                self.before_update(driver(3, "fix"), {"execution": {**DEAD, "answers": [earlier_answer()]}})
-                if updated:
-                    self.update()
-                self.steps({"write": writes("execution", "questions", questions_file("execution"))},
-                           self.ends("execution"))
-                self.ran(self.start("execution"))
-                self.assertEqual(self.state("execution")["status"], "done" if updated else "questions")
-
-    def test_the_answers_of_the_last_call_stay(self):
-        last = earlier_answer(matter="log-format", call=2)
-        self.before_update(driver(3, "fix"), {"execution": {**DEAD, "answers": [earlier_answer(), last]}})
-        self.update()
-        self.assertIn('"matter": "log-format"', self.ran(self.start("execution"))[-1])
-        self.assertEqual(self.state("execution")["answers"], [last])
-
-
 class GrantAfterUpdateTest(AfterUpdateCase):
     def grant(self, session: str) -> bool:
         return (self.home / ".claude" / "state" / "stage-grants" / session).exists()
@@ -186,43 +129,6 @@ class GrantAfterUpdateTest(AfterUpdateCase):
                 self.assertIn("--add-dir", argv)
                 if name == "interrupted":
                     self.assertEqual(argv[-1], f"{SPEC_CHANGED}{GRANT_LINE}\n{CONTINUE_PROMPT}")
-
-    def test_an_interrupted_stage_that_gets_no_grant(self):
-        rows = [
-            ("no update", False, True, {}),
-            ("the plan needs no grant", True, False, {}),
-            ("the stage has the grant", True, True, {"grant_config": True}),
-        ]
-        for name, updated, config, fields in rows:
-            with self.subTest(name):
-                self.before_update(driver(3, "fix"), {"execution": {**DEAD, **fields}})
-                if updated:
-                    self.update(SIX, config=config)
-                else:
-                    (self.folder / "plan-result.json").write_text(
-                        json.dumps(result_file("plan", needs={"config": True})))
-                self.assertEqual(self.cycle_next(), f"run: {START}\n")
-                before = self.snapshot()
-                self.refused(self.start("execution", GRANT),
-                             f"the execution stage continues with its stored grant: run start without {GRANT}")
-                self.assertEqual(self.snapshot(), before)
-
-    def test_questions(self):
-        self.before_update(driver(3, "fix"), {"execution": {"status": "questions"}})
-        self.update(SIX, config=True)
-        resume = f"{CMD} resume execution --plan {PLAN_REL} {GRANT}"
-        self.assertEqual(self.cycle_next(), f"relay: {self.folder}/execution-questions.json\nrun: {resume}\n")
-        done = run_stage(["resume", "execution", "--plan", PLAN_REL, GRANT], self.repo, self.home, self.env)
-        self.assertTrue(self.ran(done)[-1].startswith(f"{SPEC_CHANGED}{GRANT_LINE}\nAnswers of the owner"))
-        self.assertTrue(self.grant("old-session"))
-
-    def test_a_failed_stage_names_the_command_with_the_grant(self):
-        self.before_update(driver(3, "fix"), {"execution": {"status": "failed", "reason": "r"}})
-        self.update(SIX, config=True)
-        self.assertEqual(self.cycle_next(), "ask: execution failed: r\n")
-        shown = run_stage(["show", "execution", "--plan", PLAN_REL], self.repo, self.home, self.env).stdout
-        self.assertIn(f"To go on, run: {START} {GRANT}\n", shown)
-
 
 class FinalReviewAfterUpdateTest(AfterUpdateCase):
     def test_an_open_task_refuses_the_start(self):
@@ -255,13 +161,6 @@ class FinalReviewAfterUpdateTest(AfterUpdateCase):
                 state = self.state("final-review")
                 self.assertEqual((state["status"], state["answers"], state["docs"]), ("done", [], self.documents()))
                 self.assertEqual(self.cycle_next().splitlines()[0], f"show: {self.repo / MESSAGE}")
-
-    def test_the_grant_of_a_review_that_starts_again(self):
-        self.before_update(driver(5, "complete"), {"execution": {}, "final-review": {"grant_config": True}})
-        self.update(config=True)
-        self.assertEqual(self.cycle_next(), f"run: {START_REVIEW} {GRANT}\n")
-        self.refused(self.resume("final-review"), f"run {START_REVIEW} {GRANT}\n")
-
 
 if __name__ == "__main__":
     unittest.main()

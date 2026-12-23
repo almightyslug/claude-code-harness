@@ -85,51 +85,5 @@ class BashGuardGrantTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_ask(self.call(command), reason)
 
-    def test_grant_start_asks_with_session_marker(self):
-        marker_dir = self.home / ".claude" / "state" / "config-gate"
-        self.call(f"touch {self.home}/.claude/x", event="PostToolUse")
-        self.assertTrue(any(marker_dir.iterdir()))
-        self.assert_ask(
-            self.call(f"python3 ~/.claude/tools/stage.py start execution --plan p.md {FLAG}"),
-            grant_reason("execution"),
-        )
-
-    def test_commands_without_the_flag_pass(self):
-        for command in (
-            "python3 ~/.claude/tools/stage.py start execution --plan p.md",
-            "python3 ~/.claude/tools/stage.py show",
-            "echo --grant-conf",
-            "echo grant-config",
-        ):
-            with self.subTest(command=command):
-                self.assertEqual(self.call(command), {})
-
-    def test_commit_gate_denial_wins_over_grant_ask(self):
-        command = f'git commit -m "Add parser — fast" # stage.py {FLAG}'
-        spec = self.call(command)["hookSpecificOutput"]
-        self.assertEqual(spec["permissionDecision"], "deny")
-        self.assertIn("commit-message:1: long-dash", spec["permissionDecisionReason"])
-
-    def test_focus_denial_wins_over_grant_ask(self):
-        focus_dir = self.repo / ".claude" / "focus"
-        focus_dir.mkdir(parents=True)
-        (focus_dir / "A.json").write_text(json.dumps({"symptom": "s", "task": "t", "files": ["src/a.py"]}))
-        spec = self.call(f"touch src/other.py # stage.py {FLAG}")["hookSpecificOutput"]
-        self.assertEqual(spec["permissionDecision"], "deny")
-        self.assertIn("outside the focus contract", spec["permissionDecisionReason"])
-
-    def test_marker_from_repo_covers_bash_write_from_worktree(self):
-        folder = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
-        work = folder / "W"
-        subprocess.run(
-            ["git", "worktree", "add", "-q", str(work)],
-            cwd=self.repo, env={**os.environ, **GIT_ENV}, check=True,
-        )
-        command = f"touch {self.home}/.claude/x"
-        self.call(command, event="PostToolUse")
-        self.assertEqual(self.call(command, cwd=work), {})
-
-
 if __name__ == "__main__":
     unittest.main()

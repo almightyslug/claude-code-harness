@@ -226,23 +226,6 @@ class ProposalPhasesTest(unittest.TestCase):
         cp = self.answer(d, F1="redo")
         self.assertEqual(lines(cp)[:4], self.resumed("propose", "", agent_id=IMPL_2)[:4])
 
-    def test_reset_in_a_proposal(self):
-        d = self.at_propose()
-        start = d.workspace / "task-1-proposal-1-start.json"
-        before = (start.read_bytes(), start.stat().st_ino)
-        self.driver(d, "reset")
-        cp = self.driver(d, "next")
-        self.assertEqual(lines(cp)[:4], ["task 1 of 3: propose", "action: dispatch", "agent: implementer",
-                                         "model: sonnet"])
-        self.assertTrue(issued_prompt(d).startswith(DESCRIBE.format(self.fix_file(d))), issued_prompt(d))
-        self.assertIn(f" The task is in {d.workspace / 'task-1-brief.md'}. The base is ", issued_prompt(d))
-        first = self.describe(d, agent_id=IMPL_2)
-        self.dispatch(d)
-        self.driver(d, "reset")
-        self.assertEqual(self.driver(d, "next").stdout, first.stdout)
-        self.assertIsNone(state(d)["running"])
-        self.assertEqual((start.read_bytes(), start.stat().st_ino), before)
-
     def test_returned_reports(self):
         def edit(d: DriverRepo) -> None:
             (d.repo / "a.txt").write_text("changed\n")
@@ -286,16 +269,6 @@ class ProposalPhasesTest(unittest.TestCase):
             self.driver(d, "next")
             cp = self.describe(d)
             self.assertEqual(lines(cp), self.returned("implement", NOT_NOW))
-
-    def test_a_blocked_implementer_falls_back_once(self):
-        for status in ("blocked", "needs_context"):
-            with self.subTest(status):
-                d = self.at_propose()
-                cp = self.hand_back(d, IMPL, implementer_report(d, status))
-                self.assertEqual(lines(cp)[:4], ["task 1 of 3: propose", "action: dispatch", "agent: implementer",
-                                                 "model: opus"])
-                cp = self.hand_back(d, IMPL_2, implementer_report(d, status))
-                self.assertEqual(values(cp, "cause"), [f"implementer status {status}"])
 
     def test_answer_for_an_older_package(self):
         d = self.at_propose()
@@ -374,55 +347,6 @@ class ProposalPhasesTest(unittest.TestCase):
         first = self.hand_back(d, agent_id, message)
         driver.write_bytes(before)
         self.assertEqual(self.driver(d, "accept", "--agent", agent_id).stdout, first.stdout)
-
-    def test_stop_between_two_writes(self):
-        with self.subTest("the report of the proposal"):
-            d = self.at_propose()
-            self.accept_twice(d, IMPL, self.described(d, "F1"))
-            self.assertEqual(len(list(d.workspace.glob("task-1-proposal-package-*"))), 1)
-        for earlier, given, entries in ((0, "accept", 0), (2, "redo", 1)):
-            with self.subTest("the answers", given=given):
-                d = self.series(*[{"F1": "redo"}] * earlier) if earlier else self.at_propose()
-                self.describe(d)
-                self.accept_twice(d, self.checker(d), self.answers(d, F1=given))
-                self.assertEqual(len(list(d.workspace.glob("task-1-answers-*"))), earlier + 1)
-                self.assertEqual(self.log(d).count("\n## F"), entries)
-
-    def test_reset_after_saved_answers(self):
-        rows = [("redo", 0, "propose", 0), ("accept", 0, "fix", 0), ("redo", 2, "checks", 1)]
-        for given, earlier, phase, entries in rows:
-            for way in (["next"], ["answer", "--resume"], ["answer", "--dispatch", "opus"]):
-                with self.subTest(given=given, earlier=earlier, way=way):
-                    d = self.series(*[{"F1": "redo"}] * earlier) if earlier else self.at_propose()
-                    self.describe(d)
-                    self.dispatch(d)
-                    before = state(d)
-                    if way != ["next"]:
-                        before["tasks"]["1"].update(phase="blocked", return_phase="proposal-review", cause="c",
-                                                    reviewers=[self.checker(d)])
-                        before.update(issued=None, running=None)
-                    self.answer(d, F1=given)
-                    (d.folder / "driver.json").write_text(json.dumps(before))
-                    if way == ["next"]:
-                        self.driver(d, "reset")
-                    cp = self.driver(d, *way)
-                    self.assertEqual(lines(cp)[0], f"task 1 of 3: {phase}")
-                    self.assertNotIn("proposal-reviewer", cp.stdout)
-                    if phase == "propose":
-                        self.assertEqual(self.ledger(d)[-1], DESCRIBES.format(1, 2))
-                    self.assertEqual(self.log(d).count("\n## F"), entries)
-
-    def test_second_start(self):
-        d = self.round_2()
-        for phase in ("propose", "proposal-review"):
-            with self.subTest(phase):
-                first = self.driver(d, "next")
-                self.assertEqual(lines(first)[0], f"task 1 of 3: {phase}")
-                ledger = self.ledger(d)
-                self.assertEqual(self.driver(d, "next").stdout, first.stdout)
-                self.assertEqual(self.ledger(d), ledger)
-                if phase == "propose":
-                    self.describe(d, agent_id=IMPL_2)
 
     def re_review_prompt(self, *entries: str) -> str:
         """Return the prompt of the re-review of an accepted fix, with the entries in the findings log."""

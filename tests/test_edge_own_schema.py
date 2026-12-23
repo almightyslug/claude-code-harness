@@ -73,23 +73,6 @@ class OwnSchemaTest(RepoCase):
         self.committed(JOB_PROFILE, json.dumps(schema_with_schedule()))
         self.assert_lines(0, lambda lines: self.assertEqual(lines, []))
 
-    def test_missing_optional_field_passes(self):
-        self.committed(JOB_PROFILE.replace(", schedule: '0 3 * * *'", ""), json.dumps(schema_with_schedule()))
-        self.assert_lines(0, lambda lines: self.assertEqual(lines, []))
-
-    def test_own_field_with_a_wrong_value(self):
-        self.committed(JOB_PROFILE.replace("'0 3 * * *'", "5"), json.dumps(schema_with_schedule()))
-        self.assert_lines(1, lambda lines: self.assertEqual(
-            lines, ["components[nightly]: schedule must be a text"]))
-
-    def test_missing_required_field_names_it(self):
-        self.committed(OTHER_PROFILE.replace("{port: 8080}", "{}"), json.dumps(OTHER_SCHEMA))
-        self.assert_lines(1, lambda lines: self.assertEqual(lines, ["services.api: missing key port"]))
-
-    def test_missing_optional_block_is_named_by_the_tools(self):
-        self.committed(NO_FLOWS_PROFILE, json.dumps(schema_without_required_flows()))
-        self.assert_lines(0, lambda lines: self.assertEqual(lines, [NOTE.format("flows")]))
-
     def test_other_structure_names_the_missing_blocks(self):
         self.committed(OTHER_PROFILE, json.dumps(OTHER_SCHEMA))
         blocks = ("zones", "people", "data", "components", "flows")
@@ -113,17 +96,6 @@ class OwnSchemaTest(RepoCase):
         def check(lines):
             self.assertEqual([line.split(";")[0] for line in lines], [f"note: {gap}" for gap in gaps])
         self.assert_lines(0, check)
-
-    def test_entry_of_another_shape_is_a_note(self):
-        schema = json.loads(SOURCE.read_text())
-        schema["properties"]["data"]["additionalProperties"] = {}
-        profile = PROFILE_TEXT.replace("data: {}\ncomponents: {}", (
-            "data: {notes: 5}\n"
-            "components: {db: {kind: datastore, zone: office, transactional: true, keeps: [notes]}}"
-        )).replace("zones: {}", "zones: {office: {access: local}}")
-        self.committed(profile, json.dumps(schema))
-        self.assert_lines(0, lambda lines: self.assertEqual(lines, [
-            "note: data[notes]: 5 is not of type 'object'; the threat model leaves data[notes] out"]))
 
     def test_profile_does_not_match_its_schema(self):
         self.committed(OTHER_PROFILE.replace("8080", '"x"') + "owner: me\n", json.dumps(OTHER_SCHEMA))

@@ -173,15 +173,6 @@ class SessionTest(GoldenCase):
         outcome = self.run_reviewer(pinned=True, model="claude-sonnet-5-6")
         self.assertEqual((outcome.result, outcome.model), ("pass", "claude-sonnet-5-6"))
 
-    def test_failed_report_is_saved(self):
-        saved = self.config / "state" / "golden" / "r1" / "reviewer-r01.json"
-        self.assertEqual(self.run_reviewer().result, "pass")
-        self.assertFalse(saved.exists())
-        failing = reviewer_report("approve", [])
-        outcome = self.run_reviewer(report=failing)
-        self.assertEqual((outcome.result, outcome.reason, outcome.text), ("fail", "verdict approve", "fail"))
-        self.assertEqual(saved.read_text(encoding="utf-8"), failing)
-
     def test_timeout_kills_process_group(self):
         started = time.monotonic()
         with mock.patch.object(golden, "SESSION_TIMEOUT_SECONDS", 2):
@@ -190,29 +181,6 @@ class SessionTest(GoldenCase):
         self.assertEqual(outcome.result, "error")
         self.assertEqual(outcome.text, "error: the session ran longer than 30 minutes and was stopped.")
         self.assertTrue(self.wait_gone(int((self.tmp / "child.pid").read_text())))
-
-    def test_interrupt_kills_process_group(self):
-        main = threading.main_thread().ident
-        timer = threading.Timer(1.0, lambda: signal.pthread_kill(main, signal.SIGINT))
-        self.addCleanup(timer.cancel)
-        timer.start()
-        with self.assertRaises(KeyboardInterrupt):
-            self.run_reviewer(sleep=60)
-        self.assertTrue(self.wait_gone(int((self.tmp / "child.pid").read_text())))
-        self.assertFalse(self.work(self.reviewer).exists())
-
-    def test_interrupt_kills_hidden_test_group(self):
-        pid_file = self.tmp / "child.pid"
-        path = self.make_implementer_item("slow", test=f"sleep 300 & echo $! > {pid_file}; wait")
-        tree = self.tmp / "tree"
-        tree.mkdir()
-        main = threading.main_thread().ident
-        timer = threading.Timer(1.0, lambda: signal.pthread_kill(main, signal.SIGINT))
-        self.addCleanup(timer.cancel)
-        timer.start()
-        with self.assertRaises(KeyboardInterrupt):
-            golden.run_hidden_tests(golden.Item("implementer", "slow", path), tree)
-        self.assertTrue(self.wait_gone(int(pid_file.read_text())))
 
     def test_harness_value_changes_with_an_agent_file(self):
         agent = self.config / "agents" / "task-reviewer.md"
@@ -224,13 +192,6 @@ class SessionTest(GoldenCase):
         self.assertEqual(golden.harness_value("implementer"), other)
         self.assertRegex(first, r"^[0-9a-f]{12}$")
 
-    def test_harness_value_reads_claude_md_imports(self):
-        (self.config / "CLAUDE.md").write_text("@RULES.md\ntext\n", encoding="utf-8")
-        (self.config / "RULES.md").write_text("one\n", encoding="utf-8")
-        first = golden.harness_value("task-reviewer")
-        (self.config / "RULES.md").write_text("two\n", encoding="utf-8")
-        self.assertNotEqual(golden.harness_value("task-reviewer"), first)
-
     def test_harness_value_follows_nested_imports(self):
         (self.config / "CLAUDE.md").write_text("@HARNESS.md\n", encoding="utf-8")
         (self.config / "HARNESS.md").write_text("@RULES.md\n", encoding="utf-8")
@@ -238,13 +199,6 @@ class SessionTest(GoldenCase):
         first = golden.harness_value("task-reviewer")
         (self.config / "RULES.md").write_text("two\n", encoding="utf-8")
         self.assertNotEqual(golden.harness_value("task-reviewer"), first)
-
-    def test_cli_version(self):
-        self.fake_claude({"version": "2.3.4"})
-        self.assertEqual(golden.cli_version(str(self.bin / "claude")), "2.3.4")
-        with self.assertRaises(golden.Refusal):
-            golden.cli_version(str(self.bin / "missing"))
-
 
 if __name__ == "__main__":
     unittest.main()

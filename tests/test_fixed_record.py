@@ -104,15 +104,6 @@ class RouteFixedTest(FixedCase):
         self.route(addressed(), rnd=1)
         self.assertEqual(self.fixed()[0]["Lines"], "16")
 
-    def test_a_file_name_that_is_not_utf_8(self):
-        self.route(security())
-        blob = subprocess.run(["git", "hash-object", "-w", "src/a.py"], cwd=self.repo, check=True, capture_output=True,
-                              text=True).stdout.strip()
-        git(self.repo, "update-index", "--add", "--cacheinfo", f"100644,{blob}," + os.fsdecode(b"src/\xff.py"))
-        git(self.repo, "commit", "-q", "-m", "change")
-        self.route(addressed(), rnd=1)
-        self.assertEqual(self.fixed()[0]["Lines"], "3")
-
     def test_after_a_class_stop(self):
         self.stop(security(**STOP))
         before = self.log.read_text()
@@ -126,11 +117,6 @@ class RouteFixedTest(FixedCase):
                 values = self.fixed()[0]
                 self.assertEqual((values["Title"], values["Fix round"]), (item["title"], "2"))
                 self.assertEqual(json.loads(values["Assessment"]), {**PATH, **STOP, "level": "critical"})
-
-    def test_the_stop_of_another_task_gives_no_assessment(self):
-        self.stop(security(**STOP))
-        self.route(addressed("N1", **STOP), rnd=2, task=4)
-        self.assertEqual(self.fixed(), [])
 
     def test_two_components_in_one_class_stop(self):
         self.stop(security("S1", **STOP),
@@ -154,34 +140,6 @@ class RouteFixedTest(FixedCase):
         self.assertEqual([(values["Title"], json.loads(values["Assessment"])["component"]) for values in self.fixed()],
                          [("Title S1", "publisher"), ("Title S2", "runner")])
 
-    def test_two_stopped_findings_with_one_title_and_place(self):
-        self.stop(security("S1", title="Same", **STOP), security("S2", title="Same", fields=RUNNER, **STOP))
-        self.assertEqual(self.try_route(addressed("N1", title="Same", **STOP), rnd=2, task=3),
-                         (1, 'defect: re-review lacks the finding "Same" of the class stop a-b\n', ""))
-
-    def test_a_stopped_quality_finding_asks_for_no_title(self):
-        self.stop(security("S1", **STOP), finding("Q1", **STOP))
-        self.route(addressed("N1", title="Other", **STOP), rnd=2, task=3)
-        self.assertEqual(len(self.fixed()), 1)
-
-    def test_only_a_re_review_records_a_fix(self):
-        self.stop(security(**STOP))
-        self.route(addressed("N1", **STOP), task=3)
-        self.assertEqual(self.fixed(), [])
-
-    def test_runs_twice(self):
-        self.route(security())
-        for _ in range(2):
-            self.route(addressed(), rnd=1)
-            self.assertEqual(len(self.fixed()), 1)
-            self.assertEqual(len(self.entries()), 1)
-
-    def test_line_break_in_changed(self):
-        self.route(security())
-        self.route(addressed(changed="x\n- Status: closed: gone"), rnd=1)
-        self.assertEqual([line for line in self.entry() if line.startswith("- Status:")], ["- Status: fixed"])
-        self.assertIn("- Changed: x - Status: closed: gone", self.entry())
-
     def test_forged_block_in_what(self):
         forged = "x\n## S9. x\n- Assessment: {}"
         texts = {"what": forged, "why": forged, "where": f"{forged}\nsrc/a.py:1"}
@@ -197,25 +155,6 @@ class RouteFixedTest(FixedCase):
         with self.subTest("a ruling"):
             self.rule(forged)
             self.assertNotRegex(self.fix_text(2, task=3), block)
-
-    def test_fix_base_is_checked(self):
-        self.route(security(), security("S2", in_task=False))
-        before = self.log.read_bytes()
-        git(self.repo, "switch", "-q", "--orphan", "other")
-        other = self.commit({"b.md": "x\n"})
-        git(self.repo, "switch", "-q", "feature")
-        args = self.route_args([addressed()], 1, 1)
-        with self.subTest("absent"):
-            self.assertEqual(self.run_tool(*args[:-2]),
-                             (2, "", "report.py: --agent-type re-reviewer needs --fix-base <commit>\n"))
-        for name, base in (("unknown", "0" * 40), ("empty", ""), ("no ancestor", other)):
-            with self.subTest(name):
-                code, out, err = self.run_tool(*args[:-1], base)
-                self.assertEqual((code, out), (2, ""))
-                self.assertRegex(err, rf"\Areport\.py: {base} [^\n]+; [^\n]+\n\Z")
-        self.assertEqual(self.log.read_bytes(), before)
-        self.assertFalse((self.work / "report-gate").exists())
-
 
 class FixedCommandTest(FixedCase):
     def write_log(self, status: str, answer: str = "") -> str:

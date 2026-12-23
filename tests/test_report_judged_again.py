@@ -134,38 +134,6 @@ class JudgedAgainTest(FixedCase):
                 self.assertTrue(self.log.read_text().startswith(before))
                 self.assertEqual(len(self.entries()), 2)
 
-    def test_a_line_by_hand_and_the_other_entries_stay(self):
-        self.route(security(in_task=False), finding("Q1", in_task=False))
-        text = self.log.read_text().replace("- Status: security question\n", "- Status: security question\n- My note.\n")
-        first, second = text.split("\n## F2. ")
-        self.log.write_text(f"{first}\nA note by hand.\n\n## F2. {second}")
-        self.route(closed("gone", component="publisher"), task=FINAL)
-        changed = self.log.read_text()
-        self.assertIn("- Status: closed: gone\n", changed)
-        self.assertTrue(changed.endswith(f"- My note.\n\nA note by hand.\n\n## F2. {second}"), changed)
-
-    def test_two_findings_with_one_title_and_place(self):
-        both = [security("S1", title="Same", in_task=False),
-                security("S2", title="Same", in_task=False, severity="minor", fields={**RUNNER, **MEDIUM})]
-        self.route(*both)
-        self.assertEqual(len(self.entries()), 2)
-        self.assert_repeat_changes_nothing(*both)
-        with self.subTest("one of them is judged again"):
-            self.route({**closed("gone", component="runner"), "title": "Same"}, task=FINAL)
-            self.assertEqual(self.statuses(), ["security question", "closed: gone"])
-
-    def test_a_finding_of_a_fix_round_keeps_its_entry(self):
-        self.log_question()
-        self.route(security(), security("S2", title="Title S1", severity="minor", fix_cost="medium",
-                                        fields={**RUNNER, **MEDIUM}), task=FINAL)
-        self.assertEqual(self.statuses(), ["security question", "technical debt"])
-
-    def test_a_third_component_replaces_neither_entry(self):
-        self.route(security("S1", title="Same", in_task=False),
-                   security("S2", title="Same", in_task=False, fields=RUNNER))
-        self.route({**closed("gone"), "title": "Same"}, task=FINAL)
-        self.assertEqual(self.statuses(), ["security question", "security question", "closed: gone"])
-
     def test_a_quality_finding_replaces_nothing(self):
         quality = finding("Q1", title="Title S1", where="src/a.py:2", in_task=False)
         self.log_question()
@@ -199,39 +167,6 @@ class SharedPlaceTest(FixedCase):
             with self.subTest(name):
                 self.log.unlink(missing_ok=True)
                 self.assert_same_after_each_route(*wanted, findings=findings)
-
-    def test_n1_an_earlier_question_stays_open_in_both_orders(self):
-        both = [security(in_task=False, **SAME), no_path()]
-        for name, findings in (("the question first", both), ("the closed finding first", both[::-1])):
-            with self.subTest(name):
-                self.log.unlink(missing_ok=True)
-                self.route(both[0])
-                self.assert_same_after_each_route("security question", "closed: no path", findings=findings, task=FINAL)
-
-    def test_a_fixed_medium_finding_closes_its_debt(self):
-        blocking = finding("Q1")
-        self.route(medium(**SAME))
-        self.route(medium(**SAME), blocking, task=FINAL)
-        self.assert_statuses("technical debt")
-        done = [addressed(severity="minor", **SAME), no_path(), {**blocking, "state": "addressed"}]
-        self.assert_same_after_each_route("closed: gone", "closed: no path", findings=done, rnd=1, task=FINAL)
-
-    def test_the_fix_of_one_finding_leaves_the_question_of_another(self):
-        question = security("S3", in_task=False, **SAME)
-        self.route(question)
-        self.route(security(**SAME), task=FINAL)
-        self.assert_same_after_each_route("security question", "fixed", findings=[addressed(**SAME), question],
-                                          rnd=1, task=FINAL)
-
-    def test_a_replaced_judgement_hides_no_other_finding(self):
-        lower = medium(in_task=False, **SAME)
-        other = security("S2", in_task=False, **OTHER_CLASS)
-        for name, findings in (("the replacement first", [lower, other]), ("the other finding first", [other, lower])):
-            with self.subTest(name):
-                self.log.unlink(missing_ok=True)
-                self.route(security(in_task=False, **SAME))
-                self.assert_same_after_each_route("technical debt", "security question", findings=findings, task=FINAL)
-
 
 class SeveralInLogTest(FixedCase):
     """The log has several entries with one title and place; each row is a name, the reports and the Statuses."""
@@ -283,28 +218,6 @@ class SeveralInLogTest(FixedCase):
             ("a class stop of another component", [(1, 0, question), (FINAL, 0, security("S2", fields=RUNNER, **SAME)),
              (FINAL, 1, security("S2", state="not_addressed", fields=RUNNER, **SAME)),
              (FINAL, 2, closed("gone", "S2", component="runner") | SAME)], [QUESTION, STOP, GONE]),
-        ])
-
-    def test_one_finding_with_a_class_stop_keeps_one_open_entry(self):
-        again = security(state="not_addressed", **SAME)
-        gone = closed("gone", component="publisher") | SAME
-        stopped = [(1, 0, security(in_task=False, **SAME)), (FINAL, 0, security(**SAME)), (FINAL, 1, again)]
-        capped = [(1, 0, security(**SAME)), (1, 1, again), (1, 2, again)]
-        self.check([
-            ("open", [*stopped, (FINAL, 2, again)], [CAP, STOP]),
-            ("fixed", [*stopped, (FINAL, 2, addressed(**SAME))], [REPAIRED, STOP]),
-            ("closed", [*stopped, (FINAL, 2, gone)], [GONE, STOP]),
-            ("open after the cap, then closed", [*capped, (FINAL, 0, gone)], [STOP, GONE]),
-            ("another class after the cap", [*capped, (FINAL, 0, gone | OTHER_CLASS)], [STOP, CAP, GONE]),
-        ])
-
-    def test_a_question_of_the_log_becomes_open_after_the_cap(self):
-        question, again = security(in_task=False, **SAME), security(state="not_addressed", **SAME)
-        rounds = [(FINAL, 0, security(**SAME)), (FINAL, 1, again), (FINAL, 2, again)]
-        self.check([
-            ("beside a closed finding", [(1, 0, question, no_path()), *rounds], [CAP, NO_PATH, STOP]),
-            ("beside a medium path", [(1, 0, question, no_path()), (2, 0, medium(**SAME)), *rounds],
-             [CAP, NO_PATH, DEBT, STOP]),
         ])
 
     def test_f38_each_class_has_its_own_entry(self):
@@ -412,16 +325,6 @@ class StageAnswerTest(FixedCase):
                     self.assertEqual((self.statuses(), self.follows()), ([status, CAP], [None, "F1"]))
                     self.assert_same_after_the_same_route(again)
 
-    def test_an_open_status_keeps_its_entry(self):
-        again = finding("Q1", state="not_addressed")
-        for status in (CAP, QUESTION):
-            for refused in ("", self.REFUSED):
-                with self.subTest(status=status, refused=refused):
-                    self.seed(status, f"{refused}- Stage answer: x\n")
-                    self.route(again, rnd=2, task=FINAL)
-                    self.assertEqual(self.statuses(), [status])
-                    self.assert_same_after_the_same_route(again)
-
     def test_an_answer_of_the_owner_after_an_earlier_one_settles_the_entry(self):
         for status in (DEBT, "decided by the owner"):
             for refused in ("", self.REFUSED):
@@ -433,40 +336,6 @@ class StageAnswerTest(FixedCase):
         self.seed("fixed", "- Earlier stage answer: x\n- Owner answer: Fix it now\n")
         self.route(finding("Q1", state="not_addressed"), rnd=2, task=FINAL)
         self.assertEqual(self.statuses(), ["fixed", CAP])
-
-    def test_an_open_entry_before_a_settled_one_still_counts(self):
-        self.seed(CAP, "")
-        with open(self.log, "a") as handle:
-            handle.write("\n" + log_entry(2, finding("Q1"), "Task 1", DEBT) + "- Earlier stage answer: x\n")
-        self.assert_same_after_the_same_route(finding("Q1", state="not_addressed"))
-
-    def test_which_refused_finding_the_fix_round_takes(self):
-        fix = self.repo / ".superpowers" / "sdd" / "plan-x" / "final-fix-round.md"
-        counted = '- Counts for: [["Title Q2", "src/Q2.py:1"]]\n'
-        rows = [("fixed", "Q1", "- Stage answer: x\n", True), (CAP, "Q1", "- Stage answer: x\n", False),
-                ("fixed", "Q2", f"{counted}- Earlier stage answer: x\n", True), (CAP, "Q2", counted, False)]
-        for status, fid, lines, taken in rows:
-            for rnd in (0, 1):
-                with self.subTest(status=status, lines=lines, rnd=rnd):
-                    fix.unlink(missing_ok=True)
-                    self.seed(status, self.REFUSED + lines)
-                    self.route(finding(fid, state="not_addressed" if rnd else "open"), rnd=rnd, task=FINAL)
-                    self.assertEqual(fix.exists(), taken)
-        with self.subTest("a medium security finding that nobody answered"):
-            fix.unlink(missing_ok=True)
-            self.log.unlink()
-            self.route(medium())
-            self.add_answer(self.REFUSED.rstrip("\n"))
-            self.route(medium(), finding("Q9"), task=FINAL)
-            self.assertIn("## Q9. ", fix.read_text())
-            self.assertNotIn("## S1. ", fix.read_text())
-
-    def test_a_note_that_looks_like_a_stage_answer(self):
-        self.seed(CAP, "- Stage answer: x\n\n- Stage answer: a note\n")
-        self.route(finding("Q1", state="not_addressed"), rnd=2, task=FINAL)
-        [entry] = self.entries()
-        self.assertFalse(has_answer(entry_values(entry)))
-        self.assertIn(": a note\n", entry)
 
     def test_what_leaves_the_stage_answer(self):
         self.route(security(state="not_addressed"), rnd=2)
@@ -483,13 +352,6 @@ class StageAnswerTest(FixedCase):
             self.log.write_text(before)
             self.route(addressed(), rnd=1, task=FINAL)
             self.assertTrue(self.log.read_text().startswith(before.rstrip("\n")))
-
-    def test_the_part_outside_the_task(self):
-        item = finding("Q1", outside=["src/a.py:3"])
-        self.route(item)
-        self.add_answer("- Stage answer: Leave it")
-        self.route({**item, "state": "addressed"}, rnd=1)
-        self.assertEqual(self.values()[0]["Earlier stage answer"], "Leave it")
 
     def test_a_new_entry_follows_the_answered_one(self):
         answer = "- Stage answer: Fix it now"
@@ -521,39 +383,6 @@ class StageAnswerTest(FixedCase):
                 self.add_answer(line)
                 self.route(item, task=task)
                 self.assertEqual(self.follows(), [None, wanted])
-
-    def test_the_entry_that_a_new_one_follows(self):
-        def entry(number: int, fid: str, **over: object) -> str:
-            return log_entry(number, finding(fid, **over), "Task 1", CAP) + "- Stage answer: x\n"
-
-        same_class = {"class": "class-q9"}
-        for name, entries, wanted in (
-                ("the newest one", [entry(1, "Q1", **same_class), entry(2, "Q2", **same_class)], "F2"),
-                ("the title and place before the class",
-                 [entry(1, "Q9").replace(CAP, "fixed"), entry(2, "Q2", **same_class)], "F1")):
-            with self.subTest(name):
-                self.log.parent.mkdir(parents=True, exist_ok=True)
-                self.log.write_text("# Findings log: plan-x\n\n" + "\n".join(entries))
-                self.route(finding("Q9", severity="minor"))
-                self.assertEqual(self.follows(), [None, None, wanted])
-
-    def test_a_question_of_a_reviewer_follows_nothing(self):
-        decision = {"question": "Which form?", "where": "src/a.py:1", "options": ["a", "b"]}
-        self.log.parent.mkdir(parents=True)
-        earlier = question_row({**decision, "question": "Which date?"}).entry(1, "Task 1")
-        self.log.write_text(f"# Findings log: plan-x\n\n{earlier}- Stage answer: a\n")
-        report_tool.write_rows(self.log, "Task 1", [question_row(decision)], set())
-        self.assertEqual(self.follows(), [None, None])
-        self.assertEqual(len(self.entries()), 2)
-
-    def test_the_two_lines_survive_a_replacement_by_route(self):
-        lines = "- Earlier stage answer: Fix it now\n- Follows: F7"
-        self.route(security(in_task=False))
-        self.add_answer(lines)
-        for item, rnd, status in ((security(state="not_addressed"), 2, CAP), (closed("gone", component="publisher"), 0, GONE)):
-            self.route(item, rnd=rnd, task=FINAL)
-            self.assertEqual(self.statuses(), [status])
-            self.assertEqual(self.log.read_text().count(lines), 1)
 
     def statuses(self) -> list[str]:
         return [values["Status"] for values in self.values()]

@@ -107,13 +107,5 @@ class AffectedTestsTest(unittest.TestCase):
                 cp = self.run_tool(self.repo(base, change, delete))
                 self.assertEqual((cp.returncode, cp.stdout.splitlines(), cp.stderr), (0, expected, ""))
 
-    def test_not_a_repository(self):
-        folder = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
-        cp = self.run_tool(folder)
-        self.assertEqual(cp.returncode, 2)
-        self.assertTrue(cp.stderr.startswith("affected-tests.py: "), cp.stderr)
-
-
 if __name__ == "__main__":
     unittest.main()

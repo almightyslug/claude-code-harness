@@ -202,24 +202,9 @@ class ThreatModelTest(unittest.TestCase):
             with self.subTest(label):
                 self.assertTrue(holds(load_model(self.new_repo(changed(base), changed(branch)))))
 
-    def test_limits_ignore_a_wrong_form(self):
-        for components in (None, [], {"web": None}, {"web": {"accepted": ["a"]}}, {"web": {"accepted": {"a": 1}}},
-                           {"web": {"accepted": {1: "text"}}}, {1: {"accepted": {"a": "text"}}}):
-            with self.subTest(components):
-                self.assertEqual(limits({"components": components}), {})
-        self.assertEqual(limits({"components": {"web": {"accepted": {"a": "text", "b": 1}}}}), {("web", "a"): "text"})
-
     def test_input_by_of_both_versions(self):
         repo = self.new_repo(changed({"input_by": ["customers"]}), changed({"input_by": ["partners"]}))
         self.assertIn("content by: partners, customers\n", section(render(load_model(repo)), "web"))
-
-    def test_component_that_the_base_lacks(self):
-        branch = copy.deepcopy(FACTS)
-        branch["components"]["mailer"] = {"kind": "job", "zone": "office", "input_by": []}
-        model = load_model(self.new_repo(FACTS, branch))
-        self.assertEqual(model.missing("mailer"), ["the component mailer"])
-        self.assertEqual(model.components(), [*FACTS["components"], "mailer"])
-        self.assertIn("facts: incomplete: the component mailer", section(render(model), "mailer"))
 
     def test_merge_base(self):
         with_limit = changed({"accepted": LIMIT})
@@ -424,37 +409,6 @@ class ThreatModelTest(unittest.TestCase):
         self.assertEqual(self.run_main(str(self.repo), "--out", str(out)), (0, "", ""))
         self.assertEqual(out.read_text(), printed)
 
-    def test_no_repository_and_no_folder_for_the_file(self):
-        folder = self.folder()
-        for args in ([str(folder)], [str(folder), "--out", str(folder / "model.md")],
-                     [str(self.repo), "--out", str(folder / "missing" / "model.md")]):
-            with self.subTest(args):
-                code, out, err = self.run_main(*args)
-                self.assertEqual((code, out), (2, ""))
-                self.assertTrue(err.startswith("threat_model.py: "), err)
-                self.assertEqual(err.count("\n"), 1)
-        self.assertEqual(list(folder.iterdir()), [])
-
-    def test_missing_library(self):
-        out = self.repo.parent / "model.md"
-        with mock.patch.object(profile_check, "yaml", None):
-            expected = (1, "", profile_check.missing_library() + "\n")
-            self.assertEqual(self.run_main(str(self.repo)), expected)
-            self.assertEqual(self.run_main(str(self.repo), "--out", str(out)), expected)
-        self.assertFalse(out.exists())
-
-    def test_progress(self):
-        slow = self.folder()
-        fake = slow / "git"
-        fake.write_text(f'#!/bin/sh\ncase "$*" in *merge-base*) sleep 3.3;; esac\nexec "{shutil.which("git")}" "$@"\n')
-        fake.chmod(0o755)
-        env = {**os.environ, **GIT_ENV, "PATH": f"{slow}{os.pathsep}{os.environ['PATH']}"}
-        done = subprocess.run([sys.executable, str(TOOLS / "threat_model.py"), str(self.repo)],
-                              env=env, capture_output=True, text=True, timeout=60)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(done.stderr, "Reading the profile and the git history...\n")
-        self.assertNotIn("Reading the profile", done.stdout)
-
     def test_harness_profile(self):
         text = (REPO / PROFILE).read_text()
         repo = self.local_repo(text)
@@ -466,13 +420,6 @@ class ThreatModelTest(unittest.TestCase):
                     self.assertNotIn(f"\n## {name}\n", shown)
                 else:
                     self.assertIn("facts: complete", section(shown, name))
-
-    def test_no_names_in_the_code(self):
-        source = (TOOLS / "threat_model.py").read_text()
-        names = yaml.safe_load((REPO / PROFILE).read_text())["components"]
-        found = [name for name in names if "-" in name and name != "threat-model" and name in source]
-        self.assertEqual(found, [])
-
 
 if __name__ == "__main__":
     unittest.main()

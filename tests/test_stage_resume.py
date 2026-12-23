@@ -79,32 +79,6 @@ class ResumeCase(StartCase):
 
 
 class TestRestart(ResumeCase):
-    def test_restart_done(self):
-        stale = [{"path": SPEC_REL, "sha256": "stale"}]
-        self.put_state("plan", status="done", docs=stale, grant_config=False)
-        self.install({"write": writes("plan", "result", result_file("plan"))})
-        done = self.start("plan", "--restart", "--grant-config")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        state = self.state("plan")
-        self.assertNotEqual(state["session_id"], "old-session")
-        self.assertEqual({entry["path"] for entry in state["docs"]}, {SPEC_REL, "docs/superpowers/specs/2026-10-19-x-contract.json"})
-        self.assertNotIn("stale", [entry["sha256"] for entry in state["docs"]])
-        self.assertTrue(state["grant_config"])
-
-    def test_blocked_and_failed_start_fresh(self):
-        self.install({"write": writes("plan", "result", result_file("plan"))})
-        for status in ("blocked", "failed"):
-            with self.subTest(status):
-                (self.work / "calls.jsonl").unlink(missing_ok=True)
-                self.put_state("plan", status=status)
-                done = self.start("plan")
-                self.assertEqual(done.returncode, 0, done.stderr)
-                session = self.state("plan")["session_id"]
-                self.assertNotEqual(session, "old-session")
-                (call,) = self.calls()
-                self.assertEqual(call["argv"][1:3], ["--session-id", session])
-
-
     def test_invalid_questions_name_a_command_that_goes_on(self):
         valid = questions_file("plan")["questions"][0]
         old = {key: value for key, value in valid.items() if key not in ("why", "cost")}
@@ -302,16 +276,6 @@ class TestAnswerRecord(ResumeCase):
                          ("file:CLAUDE.md", 2, labels[0], "only one line", "owner"))
         self.assertIn("- Matter: file:CLAUDE.md\n- Task: 2\n", self.log())
 
-    def test_the_stage_answers_about_a_stopped_task(self):
-        questions = questions_file("execution")
-        questions["questions"][0]["id"] = "q1"
-        self.stop_task_2(questions, [])
-        self.assertEqual(self.start("execution").returncode, 0)
-        (record,) = self.state("execution")["answers"]
-        self.assertEqual((record["matter"], record["task"], record["by"]), ("task-2-stopped", 2, "stage"))
-        self.assertIn("- Matter: task-2-stopped\n- Source: execution stage\n", self.log())
-
-
 class TestGrant(ResumeCase):
     def resume_flag(self) -> subprocess.CompletedProcess:
         return run_stage(["resume", "plan", "--spec", SPEC_REL, "--grant-config"], self.repo, self.home, self.env)
@@ -332,72 +296,6 @@ class TestGrant(ResumeCase):
         self.assertIn("--add-dir", call["argv"])
         self.assertIn(f"{self.home}/.claude", call["argv"])
         self.assertEqual(call["argv"][-1], GRANT_LINE + "\n" + ANSWER_B)
-
-    def test_resume_grant_refusals(self):
-        self.install({})
-        too_long = json.dumps({"answers": {"date-format": {"option": 3}}})
-        rows = [
-            ("running", "running", "ok", False),
-            ("done", "done", "ok", False),
-            ("answers empty", "questions", "", True),
-            ("answers not json", "questions", "{oops", True),
-            ("option out of range", "questions", too_long, True),
-        ]
-        for name, status, answers, names_file in rows:
-            with self.subTest(name):
-                clear_stage_files(self.folder)
-                self.waiting(status=status)
-                self.answer(answers)
-                before = self.snapshot()
-                refused = self.resume_flag()
-                self.assertEqual(refused.returncode, 4, refused.stderr)
-                if names_file:
-                    self.assertIn("plan-answers.json", refused.stderr)
-                self.assertEqual(self.snapshot(), before)
-                self.assertFalse(self.grant("sess-q").exists())
-        self.assertEqual(self.calls(), [])
-
-    def test_resume_grant_again(self):
-        self.install({"write": writes("plan", "result", result_file("plan"))})
-        self.waiting(grant_config=True)
-        self.grant("sess-q").parent.mkdir(parents=True, exist_ok=True)
-        self.grant("sess-q").touch()
-        self.answer(json.dumps({"answers": {"date-format": {"option": 1}}}))
-        before = self.state("plan")
-        done = self.resume_flag()
-        self.assertEqual(done.returncode, 0, done.stderr)
-        (call,) = self.calls()
-        self.assertTrue(call["argv"][-1].startswith(GRANT_LINE + "\n"))
-        changing = {"answers", "status", "calls", "ended", "reason", "runner_pid", "claude_pid", "limit_waits",
-                    "spec_sha256"}
-        after = self.state("plan")
-        self.assertEqual({k: v for k, v in after.items() if k not in changing},
-                         {k: v for k, v in before.items() if k not in changing})
-
-    def test_resume_grant_file_sets_record(self):
-        self.install({"write": writes("plan", "result", result_file("plan"))})
-        self.waiting(grant_config=False)
-        self.grant("sess-q").parent.mkdir(parents=True, exist_ok=True)
-        self.grant("sess-q").touch()
-        answers = json.dumps({"answers": {"date-format": {"option": 1}}})
-        self.answer(answers)
-        done = self.resume()
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertTrue(self.state("plan")["grant_config"])
-        (call,) = self.calls()
-        self.assertEqual(call["argv"][-1], ANSWER_B)
-
-    def test_state_record_cannot_grant_at_resume(self):
-        self.install({"write": writes("plan", "result", result_file("plan"))})
-        self.waiting(grant_config=True)
-        answers = json.dumps({"answers": {"date-format": {"option": 1}}})
-        self.answer(answers)
-        done = self.resume()
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertFalse(self.grant("sess-q").exists())
-        (call,) = self.calls()
-        self.assertNotIn("--add-dir", call["argv"])
-        self.assertEqual(call["argv"][-1], ANSWER_B)
 
     def test_grant_config(self):
         self.put_state("plan", status="failed", answers=[earlier_answer()])

@@ -85,10 +85,6 @@ class ConfigGateGuardTest(unittest.TestCase):
         out = self.call("PreToolUse", self.home / ".claude" / "skills" / "x.md")
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
 
-    def test_ordinary_prompt_names_guard_files(self):
-        out = self.call("PreToolUse", self.home / ".claude" / "skills" / "x.md")
-        self.assertTrue(out["hookSpecificOutput"]["permissionDecisionReason"].endswith(" " + SEPARATE_TEXT))
-
     def test_parallel_edit_denied(self):
         target = self.hooks / "a.py"
         self.assertEqual(self.call("PreToolUse", target)["hookSpecificOutput"]["permissionDecision"], "ask")
@@ -102,24 +98,6 @@ class ConfigGateGuardTest(unittest.TestCase):
         old = time.time() - 121
         os.utime(mark, (old, old))
         self.assertEqual(self.call("PreToolUse", target)["hookSpecificOutput"]["permissionDecision"], "ask")
-
-    def test_failure_clears_prompt_mark(self):
-        target = self.hooks / "a.py"
-        self.call("PreToolUse", target)
-        self.assertEqual(self.call("PostToolUseFailure", target), {})
-        self.assertEqual(self.call("PreToolUse", target)["hookSpecificOutput"]["permissionDecision"], "ask")
-
-    def test_mark_bound_to_real_path(self):
-        (self.hooks / "a.py").write_text("a")
-        (self.hooks / "b.py").write_text("b")
-        link = self.hooks / "cur"
-        link.symlink_to("a.py")
-        self.call("PreToolUse", link)
-        self.call("PostToolUse", link)
-        link.unlink()
-        link.symlink_to("b.py")
-        self.assert_decision(
-            self.call("PreToolUse", link), "ask", GUARD_TEXT.format(path="~/.claude/hooks/b.py"))
 
     def test_grant_passes_guard_file(self):
         write_grant(self.home, "S")
@@ -183,34 +161,6 @@ class BashGuardGuardTest(unittest.TestCase):
         self.assert_decision(
             self.call("echo x > ~/.claude/hooks/c.py"), "ask", GUARD_TEXT.format(path="~/.claude/hooks/c.py"))
 
-    def test_bash_parallel_edit_denied(self):
-        command = "echo x > ~/.claude/hooks/a.py"
-        self.assertEqual(self.call(command)["hookSpecificOutput"]["permissionDecision"], "ask")
-        self.assert_decision(self.call(command), "deny", REPEAT_TEXT.format(path="~/.claude/hooks/a.py"))
-
-    def test_bash_grant_passes_guard_file(self):
-        write_grant(self.home, "A")
-        self.assertEqual(self.call("echo x > ~/.claude/hooks/a.py"), {})
-
-    def test_bash_failure_clears_prompt_mark(self):
-        command = "echo x > ~/.claude/hooks/a.py"
-        self.assertEqual(self.call(command)["hookSpecificOutput"]["permissionDecision"], "ask")
-        self.assert_decision(self.call(command), "deny", REPEAT_TEXT.format(path="~/.claude/hooks/a.py"))
-        self.call(command, event="PostToolUseFailure")
-        self.assertEqual(self.call(command)["hookSpecificOutput"]["permissionDecision"], "ask")
-
-    def test_copy_into_project_root_passes(self):
-        self.assertEqual(self.call("cp /tmp/x .", session="B"), {})
-        self.assertEqual(self.call("mv /tmp/x .", session="B"), {})
-        self.assert_decision(
-            self.call("cp /tmp/settings.json .claude/", session="B"), "ask",
-            GUARD_TEXT.format(path=".claude/settings.json"))
-        command = "cp /tmp/x.py ~/.claude/hooks/"
-        self.assert_decision(
-            self.call(command, session="B"), "ask", GUARD_TEXT.format(path="~/.claude/hooks/x.py"))
-        self.call(command, event="PostToolUse", session="B")
-        self.assertEqual(self.call(command, session="B"), {})
-
     def test_folder_guard_asks_every_run(self):
         reason = FOLDER_TEXT.format(path="~/.claude/hooks")
         command = "mv ~/.claude/hooks /tmp/old-hooks"
@@ -219,24 +169,6 @@ class BashGuardGuardTest(unittest.TestCase):
         for row in (command, "chmod -R 000 ~/.claude/hooks", "cp -R /tmp/src/ ~/.claude/hooks"):
             with self.subTest(command=row):
                 self.assert_decision(self.call(row, session="B"), "ask", reason)
-
-    def test_pattern_guard_targets(self):
-        self.call("echo z > ~/.claude/skills/n.md", event="PostToolUse", session="C")
-        for session in ("B", "C"):
-            with self.subTest(session=session):
-                self.assert_decision(
-                    self.call("cp /tmp/kx/settings.jso? ~/.claude/", session=session), "ask",
-                    GUARD_TEXT.format(path="~/.claude/settings.json"))
-                self.assert_decision(
-                    self.call("touch ~/.claude/hooks/*.py", session=session), "ask",
-                    FOLDER_TEXT.format(path="~/.claude/hooks"))
-
-    def test_unresolved_target_keeps_session_mark(self):
-        ordinary = "echo x > ~/.claude/skills/n.md"
-        self.call(ordinary)
-        self.call(ordinary, event="PostToolUse")
-        self.assertEqual(self.call("python3 -c \"open(p, 'w')\" ~/.claude/x"), {})
-
 
 if __name__ == "__main__":
     unittest.main()

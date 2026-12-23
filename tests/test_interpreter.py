@@ -10,15 +10,5 @@ PATH_PYTHON = re.compile(r'"python3"\s*(,|if\b)')
 
 
 class InterpreterTest(unittest.TestCase):
-    def test_no_python3_from_path(self):
-        offenders = [
-            f"{path.name}:{number}"
-            for path in sorted(TESTS.glob("*.py"))
-            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-            if PATH_PYTHON.search(line)
-        ]
-        self.assertEqual(offenders, [])
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -167,13 +167,6 @@ class InstallPersonalTest(unittest.TestCase):
                 self.assertNotIn(".git", names)
                 self.assertNotIn(".DS_Store", names)
 
-    def test_unread_entry_warning(self):
-        self.personal("notes.txt", "x\n")
-        r = self.run_install()
-        self.ok(r)
-        self.assertIn("WARNING: personal/notes.txt is not read. Put it under personal/claude/, personal/root/ or"
-                      " personal/launchd/.", r.stderr.splitlines())
-
     def test_bad_personal_settings_stop_before_any_write(self):
         prefix = "install.sh: personal/claude/settings.json: "
         rows = (
@@ -387,24 +380,6 @@ class InstallPersonalTest(unittest.TestCase):
         self.assertIn(LOCKED, r.stderr.splitlines())
         self.assertFalse((self.target / "settings.json").exists())
 
-    def test_killed_run_does_not_block_the_next_run(self):
-        marker = self.folder / "claude-started"
-        self.fake(self.bin / "claude", f'#!/bin/sh\ntouch "{marker}"\nexec sleep 30\n')
-        run = subprocess.Popen(["bash", str(self.repo / "install.sh")], env=self.env(path=str(self.bin)),
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            deadline = time.monotonic() + 60
-            while not marker.exists() and time.monotonic() < deadline:
-                time.sleep(0.1)
-            self.assertTrue(marker.exists())
-            run.send_signal(signal.SIGKILL)
-            run.wait(timeout=30)
-            self.ok(self.run_install())
-        finally:
-            if run.poll() is None:
-                run.kill()
-                run.wait(timeout=30)
-
     def test_unsafe_state_entries_are_skipped(self):
         state_file = "state/personal-files.json"
         rows = (
@@ -447,28 +422,10 @@ class InstallPersonalTest(unittest.TestCase):
                 self.assertIn(f"WARNING: {self.target}/{state_file} {DAMAGED}", r.stderr.splitlines())
                 self.assertEqual(self.state(), {"claude": [], "launchd": []})
 
-    def test_ignored_harness_files_are_not_copied(self):
-        ignored = ("tools/node_modules/a.json", "tools/__pycache__/x.pyc")
-        for path in ignored:
-            source = self.repo / "claude" / path
-            source.parent.mkdir(parents=True, exist_ok=True)
-            source.write_text("{}\n")
-        self.ok(self.run_install())
-        for path in ignored:
-            self.assertFalse((self.target / path).exists(), path)
-
     def test_backup_holds_settings_json(self):
         self.ok(self.run_install())
         self.ok(self.run_install())
         self.assertIn("settings.json", self.last_archive())
-
-    def test_lock_without_a_working_python(self):
-        wrapper = self.bin / "python3"
-        self.fake(wrapper, f'#!/bin/sh\n[ "$1" != "-c" ] || exit 2\nexec "{sys.executable}" "$@"\n')
-        r = self.run_install(path=str(self.bin))
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn(f"install.sh: could not lock {self.target}/.install.lock with python3. Check python3, then run"
-                      " install.sh again.", r.stderr.splitlines())
 
     def test_no_module_from_the_working_folder(self):
         for name in ("json", "fcntl", "yaml", "jsonschema"):

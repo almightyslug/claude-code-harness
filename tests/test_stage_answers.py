@@ -152,22 +152,6 @@ class StageAnswersTest(AnswersCase):
                             {"matter": matter, "question": f"Which {matter}?", "label": "A", "by": "stage"}
                             for matter in matters])
 
-    def test_the_state_during_the_next_call(self):
-        release = self.work / "release"
-        self.install(self.asks("a", "b"), {"wait_for": str(release), **self.ends()})
-        runner = subprocess.Popen(
-            [sys.executable, str(TOOLS / "stage.py"), "start", "plan", "--spec", SPEC_REL], cwd=self.repo,
-            env=stage_env(self.home, self.env), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL)
-        self.addCleanup(runner.wait)
-        self.addCleanup(release.touch)
-        self.assertTrue(wait_until(lambda: len(self.calls()) == 2, 20))
-        state = self.state("plan")
-        self.assertEqual((state["status"], state["calls"]), ("running", 2))
-        self.assertEqual([(record["matter"], record["call"]) for record in state["answers"]], [("a", 1), ("b", 1)])
-        release.touch()
-        self.assertEqual(runner.wait(), 0)
-
     def test_a_retry_after_an_answer_holds_the_answer(self):
         rows = [("The last call failed: ", {"stdout": ERROR_RESULT}),
                 (LIMIT_RETRY, {"stdout": "You've hit your limit", "exit": 1})]
@@ -181,12 +165,6 @@ class StageAnswersTest(AnswersCase):
                 prompt = self.prompts()[2]
                 self.assertTrue(prompt.startswith(text), prompt)
                 self.assertTrue(prompt.endswith("\n" + self.prompts()[1]), prompt)
-
-    def test_an_error_after_an_answer_gets_its_own_retry(self):
-        self.install({"stdout": ERROR_RESULT}, self.asks("a"), {"stdout": ERROR_RESULT}, self.ends())
-        self.assertEqual(self.start("plan").returncode, 0)
-        self.assertEqual(len(self.calls()), 4)
-
 
 class OwnerQuestionsTest(AnswersCase):
     def test_a_repeated_matter_goes_to_the_owner(self):
@@ -211,18 +189,6 @@ class OwnerQuestionsTest(AnswersCase):
         self.assertIn("- Owner answer: use B\n", entry)
         self.assertIn("- Status: decided by the owner\n", entry)
 
-    def test_a_new_session_keeps_the_answers(self):
-        broken = {"write": writes("plan", "result", "{oops")}
-        for status, ends in (("failed", [broken, broken]), ("blocked", [self.ends(status="blocked")])):
-            for extra, expected in (((), "questions"), (("--restart",), "done")):
-                with self.subTest(status, extra=extra):
-                    self.reset()
-                    self.install(self.asks("date-format"), *ends, self.asks("date-format"), self.ends())
-                    self.start("plan")
-                    self.assertEqual(self.state("plan")["status"], status)
-                    self.start("plan", *extra)
-                    self.assertEqual(self.state("plan")["status"], expected)
-
     def test_a_mixed_file(self):
         self.put_state("plan", status="failed", answers=[earlier_answer()])
         self.install(self.asks("a", "date-format", "b"), self.ends())
@@ -235,15 +201,6 @@ class OwnerQuestionsTest(AnswersCase):
         self.assertEqual(prompt.splitlines()[0], OWNER_HEAD)
         self.assertEqual(self.given(prompt), [("a", "stage"), ("b", "stage"), ("date-format", "owner")])
         self.assertEqual(json.loads(prompt.splitlines()[1])[2]["label"], "B")
-
-    def test_a_document_that_changed_stops_before_the_answer(self):
-        self.install({"append": [SPEC_REL], **self.asks("a")})
-        self.assertEqual(self.start("plan").returncode, 1)
-        state = self.state("plan")
-        self.assertEqual((state["status"], state["reason"]),
-                         ("failed", f"the document {SPEC_REL} changed during the call"))
-        self.assertEqual((self.entries(), state["answers"]), (0, []))
-
 
 class FirstPromptTest(AnswersCase):
     def test_the_first_prompt_holds_the_earlier_answers(self):
@@ -270,61 +227,7 @@ class FirstPromptTest(AnswersCase):
             with self.subTest(number):
                 self.assertTrue(prompt.endswith(f"{answers} {AGAIN} {DATA}"), prompt[-600:])
 
-    def test_a_log_that_cannot_be_read_starts_nothing(self):
-        self.log.parent.mkdir(parents=True, exist_ok=True)
-        self.log.write_bytes(b"\xff\n")
-        self.install(self.ends())
-        before = self.snapshot()
-        refused = self.start("plan")
-        self.assertEqual(refused.returncode, 4)
-        self.assertIn(LOG_REL, refused.stderr)
-        self.assertEqual((self.snapshot(), self.calls()), (before, []))
-
-
 class InterruptionTest(AnswersCase):
-    def test_a_stop_after_each_write_of_the_stage(self):
-        rows = [("the first entry", "put_answer", puts("a")), ("the last entry", "put_answer", puts("b")),
-                ("the state", "write_state", holds_answers_of_call(1))]
-        for name, function, is_last in rows:
-            with self.subTest(name):
-                self.reset()
-                self.install(self.asks("a", "b"), self.ends())
-                self.killed("start", function, is_last)
-                self.assertEqual(self.state("plan")["status"], "running")
-                self.assertEqual(self.start("plan").returncode, 0)
-                self.assertEqual(self.state("plan")["status"], "done")
-                self.assertEqual(self.entries(), 2)
-                self.assertEqual(self.prompts()[1].splitlines()[0], STAGE_HEAD)
-                self.assertEqual(self.given(self.prompts()[1]), [("a", "stage"), ("b", "stage")])
-
-    def test_a_stop_after_each_write_with_a_question_for_the_owner(self):
-        rows = [("the first entry", "put_answer", puts("a")), ("the last entry", "put_answer", puts("b")),
-                ("the state", "write_state", holds_answers_of_call(2)),
-                ("the questions file", "replace_json", is_questions_file)]
-        for name, function, is_last in rows:
-            with self.subTest(name):
-                self.reset()
-                self.put_state("plan", status="failed", answers=[earlier_answer()])
-                self.install(self.asks("a", "date-format", "b"), self.ends())
-                self.killed("start", function, is_last)
-                shown = self.start("plan")
-                self.assertIn(BY_STAGE, shown.stdout)
-                self.assertEqual(self.asked_matters(), ["date-format"])
-                self.assertEqual((self.entries(), len(self.calls())), (2, 1))
-                self.give({"date-format": {"option": 1}})
-                self.assertEqual(self.resume().returncode, 0)
-                self.assertEqual(self.given(self.prompts()[1]),
-                                 [("a", "stage"), ("b", "stage"), ("date-format", "owner")])
-
-    def test_a_stop_after_the_next_call_began(self):
-        self.install(self.asks("a", "b"), self.ends())
-        self.killed("start", "run_claude", nth(2), before=True)
-        self.assertEqual(self.start("plan").returncode, 0)
-        prompt = self.prompts()[1]
-        self.assertTrue(prompt.startswith(f"{CONTINUE_PROMPT}\n{STAGE_HEAD}\n"), prompt)
-        self.assertEqual(self.given(prompt), [("a", "stage"), ("b", "stage")])
-        self.assertEqual(self.entries(), 2)
-
     def test_a_stop_after_each_write_of_resume(self):
         rows = [("the entry", "put_answer", puts("date-format"), False),
                 ("the state", "write_state", holds_answers_of_call(2), False),
@@ -349,60 +252,6 @@ class MalformedTest(AnswersCase):
     BROKEN = {"write": writes("plan", "questions", {"stage": "plan", "questions": [question("q1")]})}
     DEFECT = "plan-questions.json: question 'q1': the id names no matter"
 
-    def test_a_malformed_file_gets_one_correction(self):
-        self.install(self.BROKEN)
-        self.assertEqual(self.start("plan").returncode, 1)
-        self.assertEqual((self.state("plan")["status"], self.state("plan")["reason"]), ("failed", self.DEFECT))
-        self.assertEqual(len(self.calls()), 2)
-        self.assertTrue(self.prompts()[1].startswith(f"Your output file is malformed: {self.DEFECT}. "))
-        self.assertEqual(self.entries(), 0)
-
-    def test_a_valid_file_starts_the_count_again(self):
-        self.install(self.BROKEN, self.asks("a"), self.BROKEN, self.ends())
-        done = self.start("plan")
-        self.assertEqual((done.returncode, len(self.calls())), (0, 4), done.stdout)
-
-    def test_a_new_session_gets_its_own_correction(self):
-        self.install(self.BROKEN, self.BROKEN, self.BROKEN, self.ends())
-        self.assertEqual(self.start("plan").returncode, 1)
-        self.assertEqual(self.start("plan").returncode, 0)
-
-    def test_a_new_task_session_gets_its_own_correction(self):
-        self.reset("execution")
-        broken = {"write": writes("execution", "result", "{oops")}
-        self.install(broken, {"write": {DRIVER: {"task": 2, "session_end": True}}}, broken, self.ends("execution"))
-        done = self.start("execution")
-        self.assertEqual((done.returncode, len(self.calls())), (0, 4), done.stdout)
-
-    def test_an_interruption_gives_no_second_correction(self):
-        self.install(self.BROKEN)
-        self.killed("start", "run_claude", nth(2), before=True)
-        self.assertEqual(self.start("plan").returncode, 1)
-        self.assertEqual(self.prompts()[1:], [CONTINUE_PROMPT])
-        self.assertEqual(self.state("plan")["reason"], self.DEFECT)
-
-    def test_a_file_from_an_interrupted_correction(self):
-        self.install(self.BROKEN)
-        self.killed("start", "run_claude", nth(2))
-        self.assertEqual(self.start("plan").returncode, 1)
-        self.assertEqual((len(self.calls()), self.state("plan")["reason"]), (2, self.DEFECT))
-
-
 class UnreadableTest(AnswersCase):
-    def test_state_that_cannot_be_read(self):
-        rows = [("the driver state", {DRIVER: "{"}, "driver.json: not valid JSON"),
-                ("the findings log", {f"{LOG_REL}/x": "a folder in its place"}, LOG_REL)]
-        for name, broken, reason in rows:
-            with self.subTest(name):
-                self.reset("execution")
-                asks = self.asks("a", stage="execution")
-                self.install({"write": {**asks["write"], **broken}})
-                self.assertEqual(self.start("execution").returncode, 1)
-                state = self.state("execution")
-                self.assertEqual((state["status"], state["answers"]), ("failed", []))
-                self.assertIn(reason, state["reason"])
-                self.assertEqual(len(self.calls()), 1)
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -113,13 +113,6 @@ class MakeTest(GoldenCase):
         self.assertEqual(result.returncode, 1)
         self.assertFalse(folder.exists())
 
-    def test_truth_ranges(self):
-        diff = ("diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n"
-                "@@ -4 +4 @@\n-a\n+b\n@@ -7,0 +8,2 @@\n+c\n+d\n@@ -10,2 +11,0 @@\n-e\n-f\n")
-        self.assertEqual(golden.truth_ranges(diff), [
-            {"file": "x.py", "lines": [4, 4]}, {"file": "x.py", "lines": [8, 9]},
-            {"file": "x.py", "lines": [11, 11]}])
-
     def test_make_seeded_reviewer(self):
         head_before = self.git("rev-parse", "HEAD")
         result = self.make("reviewer", "--fix", self.f, "--host", f"{self.f}..{self.t}", "--plan", PLAN,

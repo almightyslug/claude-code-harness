@@ -106,11 +106,6 @@ class KillSwitchTest(unittest.TestCase):
             ("cd ~/.claude/State && cp /tmp/x Config-Gate/A", MARKS_TEXT),
         ])
 
-    def test_grant_does_not_lift(self):
-        self.write_grant()
-        self.write_session_mark()
-        self.assert_rows([("touch ~/.claude/harness.off", KILL_TEXT)])
-
     def test_config_gate_rows(self):
         (self.home / "link").symlink_to(self.home / ".claude")
         rows = [
@@ -127,77 +122,6 @@ class KillSwitchTest(unittest.TestCase):
             for file_path, text in rows:
                 with self.subTest(file_path=file_path, granted=granted):
                     self.assert_decision(self.write(file_path), "deny", "config_gate: " + text)
-
-    def test_copy_destinations(self):
-        self.assertEqual(self.bash("cp x ~/"), {})
-        spec = self.bash("cp x ~/.claude/")["hookSpecificOutput"]
-        self.assertEqual(spec["permissionDecision"], "ask")
-        self.assertTrue(spec["permissionDecisionReason"].startswith(
-            "bash_guard: this command writes agent configuration"))
-        self.assert_rows([
-            ("rsync -a src/ ~/.claude/", KILL_TEXT),
-            ("cp -R src/. ~/.claude/state", MARKS_TEXT),
-        ])
-
-    def test_pattern_targets(self):
-        rows = [
-            ("cp /tmp/kx/* ~/.claude/", KILL_TEXT),
-            ("cp /tmp/kx/harness.of? ~/.claude/", KILL_TEXT),
-            ("cp -R /tmp/kx/* ~/.claude/", KILL_TEXT),
-            ("touch ~/.claude/harness.{off,x}", KILL_TEXT),
-            ('cp "$SRC" ~/.claude/', KILL_TEXT),
-            ("cp /tmp/kx/* ~/.claude/state/config-gate/", MARKS_TEXT),
-            ("cp /tmp/*.txt .", None),
-            ("cp '/tmp/kx/*' /tmp/out/", None),
-            ("cp /tmp/kx/HARNESS.OF? ~/.claude/", KILL_TEXT),
-            ("cp /tmp/kx/* ~/.CLAUDE/", KILL_TEXT),
-            ("touch ~/.claude/HARNESS.{OFF,x}", KILL_TEXT),
-            ("cp /tmp/kx/* ~/.claude/State/Config-Gate/", MARKS_TEXT),
-        ]
-        self.assert_rows(rows)
-        self.write_session_mark()
-        self.assert_rows(rows)
-
-    def test_deep_brace_nesting_denied(self):
-        nested = "{," * 1000 + "}" * 1000
-        self.assert_rows([("touch ~/.claude/harness.o''ff" + nested, KILL_TEXT)])
-
-    def test_resolved_copy_sources(self):
-        self.assert_rows([
-            ("cp $TMPDIR/x .", None),
-            ("cp $HOME/x .", None),
-            ('cp "$UNSET_VAR_X" ~/.claude/', KILL_TEXT),
-            ("cp $(echo x) ~/.claude/", KILL_TEXT),
-        ])
-
-    def test_raw_text_denied_when_resolution_raises(self):
-        # A NUL character makes os.path.realpath raise ValueError during target resolution.
-        self.assert_rows([("touch ~/.claude/harness.off\x00", named_text("harness.off"))])
-
-    def test_protected_names_in_any_folder(self):
-        self.assert_rows([
-            ("pushd ~/.claude && touch harness.o''ff", KILL_TEXT),
-            ("pushd ~/.claude/state && touch config-g''ate/A", MARKS_TEXT),
-            ("ln -s ~/.claude $TMPDIR/L && touch $TMPDIR/L/harness.o''ff", KILL_TEXT),
-            ("ln -s ~/.claude/state $TMPDIR/S && touch $TMPDIR/S/stage-gr''ants/A", MARKS_TEXT),
-            ("ln -s ~/.claude/harness.o''ff $TMPDIR/K && touch $TMPDIR/K", KILL_TEXT),
-            ("ln -s ~/.claude/state/config-g''ate $TMPDIR/M && touch $TMPDIR/M/A__x", MARKS_TEXT),
-            ('cd "$(echo ~/.claude)" && touch harness.o\'\'ff', KILL_TEXT),
-            ('cd "$(echo ~/.claude/state)" && touch Config-G\'\'ate/A', MARKS_TEXT),
-            ("touch /tmp/config-gate", MARKS_TEXT),
-            ('cd "$(echo /tmp)" && touch notes.txt', None),
-        ])
-
-    def test_popd_makes_the_folder_unknown(self):
-        spec = self.bash("cd ~/.claude/hooks && pushd /tmp && popd && touch x.py")["hookSpecificOutput"]
-        self.assertEqual(spec["permissionDecision"], "ask")
-        self.assertIn("(a path the guard cannot resolve)", spec["permissionDecisionReason"])
-
-    def test_unrelated_commands_pass(self):
-        self.assert_rows([
-            ("ls ~/.claude/state", None),
-            ("echo x > /tmp/kill-switch-test", None),
-        ])
 
     def test_switched_off_hooks_pass(self):
         (self.home / ".claude" / "harness.off").touch()

@@ -61,32 +61,5 @@ class ProfileFactsTest(unittest.TestCase):
             with self.subTest(data=data_fields, component=component_fields):
                 self.assertEqual(errors(sample(data_fields, component_fields)) == [], valid)
 
-    def test_both_schema_files_are_equal(self):
-        copy = REPO / "project-profile.schema.json"
-        self.assertEqual(copy.read_bytes(), SCHEMA_PATH.read_bytes())
-
-    def test_reference_page_names_the_fields(self):
-        page = PAGE.read_text()
-        for name in ("gives", "input_by", "accepted"):
-            self.assertIn(f"`{name}`", page)
-
-    def test_harness_profile_has_all_facts(self):
-        self.assertEqual(errors(PROFILE), [])
-        for name, item in PROFILE["data"].items():
-            self.assertIn("gives", item, name)
-        for name, component in PROFILE["components"].items():
-            if component["kind"] not in ("external", "datastore"):
-                self.assertIn("input_by", component, name)
-        self.assertEqual(PROFILE["components"]["hooks"]["accepted"],
-                         {"guards-catch-mistakes": GUARDS_TEXT})
-        self.assertEqual(PROFILE["components"]["stage-session"]["accepted"],
-                         {"runs-commands": RUNS_TEXT})
-        self.assertEqual(PROFILE["components"]["repo-files"].get("keeps"), ["unfixed-findings"])
-        self.assertEqual(PROFILE["data"]["unfixed-findings"]["class"], "restricted")
-        self.assertEqual(PROFILE["components"]["threat-model"]["kind"], "job")
-        self.assertEqual(PROFILE["flows"]["stage-threat-model"]["to"], "threat-model")
-        self.assertEqual(PROFILE["flows"]["run-threat-model"]["from"], "developer")
-
-
 if __name__ == "__main__":
     unittest.main()

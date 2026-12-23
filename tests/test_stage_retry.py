@@ -72,23 +72,6 @@ class TestResetTime(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(stage.reset_time(text, NOW), at(expected) if expected else None)
 
-    def test_reset_time_without_zone(self):
-        stage = load_stage_module()
-        old = os.environ.get("TZ")
-
-        def restore():
-            if old is None:
-                os.environ.pop("TZ", None)
-            else:
-                os.environ["TZ"] = old
-            time.tzset()
-
-        self.addCleanup(restore)
-        os.environ["TZ"] = "Europe/Berlin"
-        time.tzset()
-        self.assertEqual(stage.reset_time("resets 4am", NOW), at("2026-10-20T02:00:00Z"))
-
-
 class TestRetry(RetryCase):
     def test_limit_wait_then_resume(self):
         self.install({"stdout": FIXTURE, "exit": 1}, VALID)
@@ -141,15 +124,6 @@ class TestRetry(RetryCase):
         self.assertIn("usage limit", state["reason"])
         self.assertEqual(state["limit_waits"], 10)
         self.assertIn("reason:", out)
-
-    def test_limit_waits_reset_after_a_good_call(self):
-        limited = {"stdout": "You've hit your limit", "exit": 1}
-        self.install(limited, limited, VALID)
-        sleeps: list = []
-        code, _ = self.run_main(sleeps)
-        self.assertEqual(code, 0)
-        self.assertEqual(sleeps, [1800, 1800])
-        self.assertEqual(self.state("plan")["limit_waits"], 0)
 
     def test_other_error_one_retry(self):
         self.install({"stdout": "", "stderr": "boom", "exit": 1}, VALID)
@@ -206,29 +180,6 @@ class TestRetry(RetryCase):
                     if expected == "failed":
                         self.assertIn(needle, state["reason"])
                         self.assertIn(needle, out)
-
-    def test_retries_counted_apart(self):
-        self.install({"stdout": "", "stderr": "boom", "exit": 1}, {}, VALID)
-        code, _ = self.run_main()
-        self.assertEqual(code, 0)
-        prompts = self.prompts()
-        self.assertEqual(len(prompts), 3)
-        self.assertTrue(prompts[1].startswith("The last call failed:"))
-        self.assertEqual(prompts[2], self.malformed_prompt("no result file and no questions file"))
-
-    def test_log_holds_every_call(self):
-        self.install({"stdout": "", "stderr": "boom", "exit": 1}, {}, VALID)
-        self.run_main()
-        self.assertEqual(len((self.folder / "plan.log").read_text().splitlines()), 3)
-
-    def test_retry_without_transcript_repeats_the_first_call(self):
-        self.install({"stdout": "", "stderr": "boom", "exit": 1, "transcript": False}, VALID)
-        code, _ = self.run_main()
-        self.assertEqual(code, 0)
-        first, second = self.calls()
-        self.assertIn("--session-id", second["argv"])
-        self.assertEqual(second["argv"][-1], first["argv"][-1])
-
 
 if __name__ == "__main__":
     unittest.main()

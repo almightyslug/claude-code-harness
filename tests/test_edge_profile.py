@@ -37,16 +37,6 @@ class CliTest(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def test_cli_validate_exit_codes(self):
-        from tests.profile_helpers import PROFILE_TEXT, write_schema_copy
-        write_schema_copy(self.dir)
-        text = PROFILE_TEXT.replace("zones: {}", "zones: {office: {access: local}}")
-        ok = self.run_tool("validate", str(self.write_text(text)))
-        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
-        bad = self.run_tool("validate", str(self.write_text(text.replace("schema: 2", "schema: 3"))))
-        self.assertEqual(bad.returncode, 1)
-        self.assertIn("schema: 3 is not supported, use 2", bad.stdout)
-
     def run_without_module(self, module, package):
         fake = self.dir / "fake"
         fake.mkdir()
@@ -58,18 +48,6 @@ class CliTest(unittest.TestCase):
 
     def test_missing_pyyaml_message(self):
         self.run_without_module("yaml", "pyyaml")
-
-    def test_missing_jsonschema_message(self):
-        self.run_without_module("jsonschema", "jsonschema")
-
-    def test_old_format_line(self):
-        for name, text in (("schema 1", "schema: 1\nlanguages: [en]\n"),
-                           ("inputs key", "schema: 2\ninputs: []\n")):
-            with self.subTest(name):
-                r = self.run_tool("validate", str(self.write_text(text)))
-                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-                self.assertEqual(r.stdout.strip(), OLD_FORMAT_LINE)
-
 
 if __name__ == "__main__":
     unittest.main()

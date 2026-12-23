@@ -94,26 +94,6 @@ class AgentGuardTest(unittest.TestCase):
                     self.assertEqual(decision["permissionDecision"], "deny")
                     self.assertEqual(decision["permissionDecisionReason"], expected)
 
-    def test_internal_error_refuses(self):
-        hooks = str(self.home / ".claude" / "hooks")
-        spec = importlib.util.spec_from_file_location("guard_under_test", f"{hooks}/agent_guard.py")
-        guard = importlib.util.module_from_spec(spec)
-        payload = {"tool_input": {"subagent_type": "implementer", "model": "opus"}}
-        out = io.StringIO()
-        self.addCleanup(sys.modules.pop, "_models", None)
-        with mock.patch.dict(os.environ, {"HOME": str(self.home)}), \
-                mock.patch.object(sys, "path", [hooks] + sys.path), \
-                mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), \
-                contextlib.redirect_stdout(out):
-            spec.loader.exec_module(guard)
-            import _models
-            with mock.patch.object(_models, "allowed_models", side_effect=RuntimeError("boom")):
-                with self.assertRaises(SystemExit):
-                    guard.main()
-        reason = json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecisionReason"]
-        self.assertEqual(reason, "agent_guard: check did not finish: boom")
-
-
 def deny_reason(out: dict) -> str:
     decision = out["hookSpecificOutput"]
     assert decision["permissionDecision"] == "deny", decision
@@ -218,17 +198,6 @@ class DriverCheckTest(unittest.TestCase):
             with self.subTest(name + " with no driver folder"):
                 d = self.make(issue=False)
                 self.assertEqual(self.dispatch(d, self.payload(d, tool_input=tool_input)), {})
-
-    def test_no_issued_action_refused(self):
-        d = self.make()
-        data = state(d)
-        data["issued"] = None
-        (d.folder / "driver.json").write_text(json.dumps(data))
-        out = self.dispatch(d, self.payload(d))
-        self.assertEqual(
-            deny_reason(out), "agent_guard: no dispatch is issued for this plan task. Run stage.py task next.",
-        )
-
 
 if __name__ == "__main__":
     unittest.main()

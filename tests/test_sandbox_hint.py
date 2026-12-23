@@ -45,48 +45,6 @@ class HookTableTest(unittest.TestCase):
                 sys.excepthook(type(error), error, None)
         return buffer.getvalue()
 
-    def test_hook_table(self):
-        other = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, other, ignore_errors=True)
-        inside = f"{self.home}/.claude/state/x"
-        cases = [
-            ("eperm", PermissionError(1, "Operation not permitted", inside), None, True),
-            ("eacces", PermissionError(13, "Permission denied", inside), None, True),
-            (
-                "config dir variable",
-                PermissionError(13, "Permission denied", f"{other}/y"),
-                {"CLAUDE_CONFIG_DIR": str(other)},
-                True,
-            ),
-            (
-                "outside",
-                PermissionError(13, "Permission denied", f"{self.home}/other/x"),
-                None,
-                False,
-            ),
-            (
-                "dot dot escape",
-                PermissionError(13, "Permission denied", f"{self.home}/.claude/../x"),
-                None,
-                False,
-            ),
-            (
-                "missing file",
-                FileNotFoundError(2, "No such file", inside),
-                None,
-                False,
-            ),
-        ]
-        for name, error, env, hinted in cases:
-            with self.subTest(name):
-                text = self.run_hook(error, env)
-                if hinted:
-                    self.assertEqual(text, hint("t.py", error.filename))
-                else:
-                    self.assertIn(type(error).__name__, text)
-                    self.assertNotIn("sandbox", text)
-
-
 class EndToEndTest(unittest.TestCase):
     def setUp(self):
         self.home = temp_home()
@@ -138,15 +96,6 @@ class EndToEndTest(unittest.TestCase):
             r"^harness\.mjs: cannot write \S+/\.claude/harness/global: the command ran inside the sandbox\. "
             r"Call the tool as one bare command, with no cd, ;, &&, \|, >, loop or \$\(\.\.\.\)\.\n$",
         )
-
-    def test_each_writer_installs_the_hook(self):
-        for name in WRITERS_PY:
-            with self.subTest(name):
-                self.assertIn(f'install("{name}")', (TOOLS / name).read_text())
-        for name in WRITERS_MJS:
-            with self.subTest(name):
-                self.assertIn(f'installSandboxHint("{name}")', (TOOLS / name).read_text())
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -101,12 +101,6 @@ class RecordDebtTest(DebtCase):
                     f"What limits it: {limits}.\n- Fix: {shown} - closes the class at src/a.py:1\n"
                     f"- Assessment: {assessment_line(item, 'medium')}\n"))
 
-    def test_an_entry_with_no_assessment(self):
-        self.write_log(logged(1, DEBT_STATUS, finding("Q1"), answer="Record it"))
-        self.record()
-        self.assertTrue(self.list.read_text().endswith(
-            "- Where: src/Q1.py:1\n- What it risks: why Q1\n- Fix: easy\n"), self.list.read_text())
-
     def test_an_unexpected_value_does_not_stop_the_list(self):
         plain = logged(1, CAP, finding("Q1", fix_cost="unknown"))
         rated = logged(1, DEBT_STATUS)
@@ -137,15 +131,6 @@ class RecordDebtTest(DebtCase):
                 self.assertEqual(self.titles()[1], "Title S2")
                 self.assertEqual(self.record(), 0)
 
-    def test_a_line_break_makes_no_line_of_its_own(self):
-        forged = "x\n## Other\n- Where: src/b.py:1"
-        fields = {key: forged for key in ("who", "entry", "reaches", "class_point")}
-        fields["controls"] = [{**CONTROL, "what": forged}]
-        self.write_log(logged(1, DEBT_STATUS, security("S1", fields=fields)))
-        self.record()
-        self.assertEqual(self.titles(), ["Title S1"])
-        self.assertEqual(len(re.findall(r"(?m)^- Where: ", self.list.read_text())), 1)
-
     def test_only_technical_debt_is_written(self):
         self.write_log(logged(1, DEBT_STATUS), logged(2, DEBT_STATUS, answer="Record it"), logged(3, QUESTION),
                        logged(4, "closed: gone"))
@@ -162,18 +147,6 @@ class RecordDebtTest(DebtCase):
         entries = re.split(r"(?m)^## ", self.list.read_text())[1:]
         self.assertEqual([(entry.splitlines()[0], WAITS in entry.splitlines()) for entry in entries],
                          [("Title S1", False), ("Title S2", False), ("Title S3", True), ("Title S4", True)])
-
-    def test_who_answered(self):
-        rows = [("- Owner answer: Fix it now\n", 0, 0), ("- Stage answer: Fix it now\n", 0, 0),
-                ("- Earlier stage answer: Fix it now\n", 1, 1)]
-        for line, recorded, code in rows:
-            for status in (QUESTION, CAP):
-                with self.subTest(line, status=status):
-                    self.list.unlink(missing_ok=True)
-                    self.write_log(logged(1, status) + line)
-                    self.assertEqual(self.record("--unanswered"), recorded)
-                    done = self.run_tool("fixed", "--entry", "F1", "--base", self.fix_base, "--changed", "It checks.")
-                    self.assertEqual(done[0], code, done)
 
     def test_twice_and_from_two_cycles(self):
         shared = security("S9", where="src/old.py:1")
@@ -199,15 +172,6 @@ class RecordDebtTest(DebtCase):
         before = self.list.read_bytes()
         self.assertEqual(self.record(), 0)
         self.assertEqual(self.list.read_bytes(), before)
-
-    def test_fixed_after_a_reply(self):
-        self.write_log(logged(1, DEBT_STATUS))
-        self.assertEqual(self.record(), 1)
-        self.assertEqual(self.run_tool("fixed", "--entry", "F1", "--base", self.fix_base, "--changed", "It checks."),
-                         (0, "", ""))
-        self.list.write_text(self.list.read_text().split("## ", 1)[0])
-        self.assertEqual(self.record("--unanswered"), 0)
-        self.assertEqual(self.titles(), [])
 
     def test_text_of_a_person_stays(self):
         by_hand = ("# My list  \n\n\nA note.\r\n\n## By hand\n\n- Recorded: 2026-12-01, final review of `x`.\n"

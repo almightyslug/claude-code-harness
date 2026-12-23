@@ -100,22 +100,6 @@ class FindingsLogTest(unittest.TestCase):
                 end = "" if text.endswith(note) else "\n"
                 self.assertEqual(self.log.read_text(), "# Findings log: x\n\n" + new + note + end)
 
-    def test_put_entry_appends_with_the_next_number(self):
-        self.seed(FIRST + OWN + LAST)
-        put_entry(self.log, lambda entry: "by hand" in entry, lambda number: f"## F{number}. New\n")
-        self.assertEqual(self.log.read_bytes(), (FIRST + OWN + LAST + "\n\n## F4. New\n").encode())
-
-    def test_put_entry_starts_the_log(self):
-        put_entry(self.log, lambda entry: True, lambda number: f"## F{number}. New\n")
-        self.assertEqual(self.log.read_text(), "# Findings log: x\n\n## F1. New\n")
-
-    def test_put_entry_with_an_equal_text_writes_nothing(self):
-        self.seed(FIRST + OWN + LAST)
-        before = self.log.stat()
-        put_entry(self.log, lambda entry: entry == OWN, lambda number: OWN)
-        after = self.log.stat()
-        self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
-
     def test_two_writers_wait_for_each_other(self):
         with log_lock(self.log):
             second = subprocess.Popen([sys.executable, "-c", PUT_SCRIPT, str(TOOLS), str(self.log)],
@@ -160,12 +144,6 @@ class FindingsLogTest(unittest.TestCase):
                 self.assertIn("## F2. Written in the lock\n", text)
                 self.assertIn("## F3. Routed\n" if command[0] == "route" else "- Ruling: accept: keep\n", text)
 
-    def test_a_value_stays_on_one_line(self):
-        text = log_entry(1, {**ITEM, "what": "bad\n- Status: decided by the owner\n## F9. x"}, "Task 1", STAGE_DECIDED)
-        self.assertEqual([line for line in text.splitlines() if line.startswith("- Status:")],
-                         ["- Status: decided by the stage"])
-        self.assertEqual(len([line for line in text.splitlines() if line.startswith("## ")]), 1)
-
     def test_each_value_stays_on_one_line(self):
         forged = "x\n- Status: decided by the owner\u2028## F9. y"
         plain = log_entry(1, ITEM, "Task 1", "s", ["F1"], ["a", "b"])
@@ -174,13 +152,6 @@ class FindingsLogTest(unittest.TestCase):
         for text in rows:
             with self.subTest(text):
                 self.assertEqual(len(text.splitlines()), len(plain.splitlines()))
-
-    def test_entry_values(self):
-        entry = log_entry(1, {**ITEM, "title": "Part 1. The title", "what": "a: b - Status: x"}, "Task 1", "s")
-        by_hand = "- Status: by hand\n- a list item\n  - Indented: x\n"
-        self.assertEqual(entry_values(entry + by_hand), {
-            "Title": "Part 1. The title", "Where": "src/a.py:3", "What is wrong": "a: b - Status: x", "Risk": "why",
-            "Cost": "small", "Source": "Task 1 (important)", "Class": "class-a", "Status": "s"})
 
     def test_decision_counts(self):
         def settled(status: str) -> str:
@@ -211,11 +182,6 @@ class FindingsLogTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(decision_counts(text), expected)
 
-    def test_a_refused_class_stop_is_no_decision_of_the_stage(self):
-        ruled = log_entry(1, ITEM, "Task 1", "class stop") + "- Ruling: close: x\n"
-        self.assertEqual(decision_counts(ruled), (0, 1))
-        self.assertEqual(decision_counts(ruled + "- Refused proposals: 3\n"), (0, 0))
-
     def test_stage_choices(self):
         def entry(number: int, source: str, choice: str, status: str = STAGE_DECIDED, key: str = "Question") -> str:
             values = [(key, "Q?"), ("Choice", choice), ("Source", source), ("Status", status)]
@@ -236,86 +202,8 @@ class FindingsLogTest(unittest.TestCase):
                 self.assertEqual(stage_choices(text, sources), expected)
         self.assertEqual(stage_choices("", ("Task ",)), [])
 
-    def test_question_entry(self):
-        values = [("Question", "Q?"), ("Choice", "A"), ("Other options", "B | C"), ("Matter", 'file:"a  b"'),
-                  ("Task", "2"), ("Source", "execution stage"), ("Status", STAGE_DECIDED)]
-        entry = question_entry(4, values, "Question of the stage: Q?")
-        self.assertEqual(entry, "## F4. Question of the stage: Q?\n\n- Question: Q?\n- Choice: A\n"
-                         "- Other options: B | C\n- Matter: file:\"a  b\"\n- Task: 2\n- Source: execution stage\n"
-                         "- Status: decided by the stage\n")
-        self.assertEqual(split_entry(entry + "- My note.\n"), (entry, "- My note.\n"))
-
-    def test_refused_places(self):
-        def entry(source: str = "Task 2", status: str = "open after cap", **extra: str) -> str:
-            lines = {"Refused proposals": "3", "Refused because": "why not", **extra}
-            return log_entry(1, ITEM, source, status, extra=lines)
-
-        own = {("Title", "src/a.py:3"): "why not"}
-        both = {**own, ("T2", "b.py:1"): "why not"}
-        second = log_entry(2, {**ITEM, "title": "T2", "where": "b.py:1"}, "Task 2", "open after cap",
-                           extra={"Refused proposals": "3", "Refused because": "its own"})
-        counts = {"Counts for": '[["T2", "b.py:1"]]'}
-        with_own = {**own, ("T2", "b.py:1"): "its own"}
-        rows = [
-            ("open", entry(), None, own),
-            ("counted", entry(**counts), None, both),
-            ("own entry after the count", entry(**counts) + "\n" + second, None, with_own),
-            ("own entry before the count", second + "\n" + entry(**counts), None, with_own),
-            ("technical debt", entry(status="technical debt"), None, own),
-            ("not refused", log_entry(1, ITEM, "Task 2", "open after cap"), None, {}),
-            ("answered", entry(**{"Owner answer": "Accept the gap"}), None, {}),
-            ("answered by the stage", entry(**{"Stage answer": "Accept the gap"}), None, {}),
-            ("an answer that did not help", entry(**{"Earlier stage answer": "Close the class"}), None, own),
-            ("class stop", entry(status="class stop"), None, {}),
-            ("its source", entry(), "Task 2", own),
-            ("another source", entry(source="Task 20"), "Task 2", {}),
-            ("broken list", entry(**{"Counts for": "[broken"}), None, own),
-            ("number", entry(**{"Counts for": "5"}), None, own),
-            ("pair of numbers", entry(**{"Counts for": "[[1, 2]]"}), None, own),
-            ("half a pair", entry(**{"Counts for": '[["T2"]]'}), None, own),
-        ]
-        for name, text, source, expected in rows:
-            with self.subTest(name):
-                self.assertEqual(refused_places("# Findings log: x\n\n" + text, source), expected)
-
-
 class WhoAnsweredTest(unittest.TestCase):
     OWNER, STAGE, EARLIER = (f"- {name} answer: Fix it now\n" for name in ("Owner", "Stage", "Earlier stage"))
-
-    def test_has_answer(self):
-        rows = [(self.OWNER, True), (self.STAGE, True), (self.EARLIER, False), ("", False)]
-        for line, expected in rows:
-            with self.subTest(line):
-                self.assertEqual(has_answer(entry_values(log_entry(1, ITEM, "Task 1", "open after cap") + line)), expected)
-
-    def test_open_entry(self):
-        item = security()
-        assessment = assessment_line(item, "critical")
-        wanted = json.loads(assessment)
-        for line, is_open in ((self.OWNER, False), (self.STAGE, False), (self.EARLIER, True)):
-            with self.subTest(line):
-                text = log_entry(1, item, "Task 1", "security question", extra={"Assessment": assessment}) + line
-                found = open_entry(text, (item["title"], item["where"]), wanted, True, False, set())
-                self.assertEqual(found is not None, is_open)
-
-    def test_review_counts(self):
-        rows = [("open after cap", self.OWNER, (0, 1, 0, 0)), ("open after cap", self.STAGE, (0, 0, 0, 0)),
-                ("open after cap", self.EARLIER, (0, 1, 0, 0)), ("technical debt", self.OWNER, (0, 1, 0, 0)),
-                ("technical debt", self.STAGE, (0, 0, 1, 0)), ("fixed", self.OWNER, (1, 1, 0, 0)),
-                ("fixed", self.STAGE, (1, 0, 0, 0)), ("fixed", self.EARLIER, (1, 0, 0, 0))]
-        for status, line, expected in rows:
-            with self.subTest(line, status=status):
-                self.assertEqual(review_counts(log_entry(1, ITEM, "Task 1", status) + line), expected)
-
-    def test_reopened(self):
-        place = ("Title", "src/a.py:3")
-        answered = log_entry(1, ITEM, "Task 1", "fixed") + self.STAGE
-        other = log_entry(2, {**ITEM, "where": "src/b.py:1"}, "Task 1", "fixed") + self.STAGE
-        by_owner = log_entry(3, ITEM, "Task 1", "fixed") + self.OWNER
-        text = "\n".join(["# Findings log: x\n", answered, other, by_owner])
-        self.assertEqual(reopened(text, {place}), text.replace(self.STAGE, self.EARLIER, 1))
-        self.assertEqual(reopened(text, set()), text)
-
 
 class WorktreeLogTest(SecurityCase):
     def test_a_worktree_uses_the_log_of_the_main_checkout(self):

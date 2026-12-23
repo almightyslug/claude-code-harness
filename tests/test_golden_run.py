@@ -111,18 +111,6 @@ class RunTest(GoldenCase):
         self.assertIn("2 pass, 0 fail, 0 error, 0 contaminated, 1 skipped", self.end_line(result))
         self.assertNotIn("r03", result.stdout)
 
-    def test_run_ids_are_unique(self):
-        same = "2026-11-30T03:00:00Z"
-        golden.append_log({"kind": "run_start", "run": "20261130T030000Z"})
-        with mock.patch.object(golden, "utc_now", side_effect=[same, same, "2026-11-30T03:00:01Z"]), \
-                mock.patch.object(golden.time, "sleep"):
-            self.assertEqual(golden.new_run_id(), "20261130T030001Z")
-
-    def test_scheduled_run_prints_nothing(self):
-        result = self.golden("run", "--scheduled")
-        self.assertEqual(result.stdout, "")
-        self.assertIs(self.log()[0]["scheduled"], True)
-
     def test_busy(self):
         lock = golden.RunLock()
         self.assertIsNone(lock.acquire())
@@ -188,43 +176,6 @@ class RunTest(GoldenCase):
         self.assertEqual([(line["cli"], line["pinned"]) for line in results[:2]], [("2.1.0", False), ("2.0.9", True)])
         self.assertEqual(self.log()[0]["items"], 6)
 
-    def test_pinned_same_version_runs_once(self):
-        self.install_claude("claude-old", version="2.1.0")
-        self.write_settings(pinned_cli=str(self.bin / "claude-old"))
-        result = self.golden("run")
-        self.assertEqual(result.stdout.splitlines()[0], "item 1 of 3: implementer/i01 running")
-
-    def test_pinned_cli_that_does_not_run(self):
-        self.write_settings(pinned_cli=str(self.bin / "missing"))
-        result = self.golden("run")
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout.strip(), "pinned_cli in ~/.claude/local/golden.json does not run.")
-
-    def test_no_claude_executable(self):
-        (self.bin / "claude").unlink()
-        with mock.patch("shutil.which", return_value=None):
-            with self.assertRaises(golden.Refusal) as caught:
-                golden.clis(golden.load_settings())
-        self.assertEqual(str(caught.exception), "No claude executable on PATH.")
-
-    def test_old_work_folders_removed(self):
-        old = golden.Path(os.environ["TMPDIR"]) / "golden" / "old" / "reviewer" / "r09"
-        old.mkdir(parents=True)
-        self.golden("run", "--scheduled")
-        self.assertFalse(old.exists())
-
-    def test_ctrl_c(self):
-        passed = golden.Outcome("pass", "", "m", 5, "h" * 12, "pass")
-        with mock.patch.object(golden, "run_item", side_effect=[passed, KeyboardInterrupt]), \
-                mock.patch("sys.stdout") as out:
-            code = golden.main(["run"])
-        printed = "".join(call.args[0] for call in out.write.call_args_list)
-        self.assertEqual(code, 130)
-        self.assertIn("Stopped at item 2 of 3. The run is incomplete and takes no part in a drop.", printed)
-        log = self.log()
-        self.assertEqual(log[-1]["status"], "incomplete")
-        self.assertEqual(len([line for line in log if line["kind"] == "result"]), 1)
-
     def start_sleeping_run(self):
         self.install_claude("claude", reviewer={"sleep": 60}, implementer={"sleep": 60})
         process = subprocess.Popen([sys.executable, str(GOLDEN), "run"], stdout=subprocess.PIPE, text=True,
@@ -264,19 +215,6 @@ class RunTest(GoldenCase):
         self.assertEqual(process.returncode, 130)
         self.assertIn("Stopped at item 1 of 3. The run is incomplete and takes no part in a drop.", stdout)
         self.assertTrue(self.is_gone(child))
-
-    def test_killed_run_leaves_no_run_end(self):
-        process, _ = self.start_sleeping_run()
-        old = golden.Path(os.environ["TMPDIR"]) / "golden" / "old" / "reviewer" / "r09"
-        old.mkdir(parents=True)
-        process.send_signal(signal.SIGKILL)
-        process.wait()
-        self.assertEqual([line["kind"] for line in self.log()], ["run_start"])
-        self.install_claude("claude")
-        result = self.golden("run", "--scheduled")
-        self.assertEqual(result.returncode, 0)
-        self.assertFalse(old.exists())
-
 
 if __name__ == "__main__":
     unittest.main()

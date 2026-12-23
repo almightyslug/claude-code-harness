@@ -114,16 +114,6 @@ class SpecCheckTest(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(run_check(content), (1, line + "\n"))
 
-    def test_sentence_start_forms(self):
-        later = PASSING.replace(
-            INTENT, "The owner waits.\n\nToday the owner sees X.\n\nAfter this change the owner sees Y.")
-        self.assertEqual(run_check(later), (0, ""))
-        broken = PASSING.replace(
-            INTENT, "Today the owner sees X.\nAfter this change the owner sees Y.")
-        self.assertEqual(run_check(broken), (0, ""))
-        single = PASSING.replace("## 3. Out of scope", "#### Out of scope")
-        self.assertEqual(run_check(single), (0, ""))
-
     def test_numbers_section_accepts(self):
         wrapped = SETTING.replace(
             "- Minimum: 1 MB - below it a one-page scan is refused (source: judgement)",

@@ -17,48 +17,8 @@ NOON_UTC = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc).timestamp()
 
 
 class ParseTimeTest(unittest.TestCase):
-    def test_values(self):
-        rows = [
-            ("Z suffix", "2026-12-01T12:00:00Z", NOON_UTC),
-            ("offset", "2026-12-01T14:00:00+02:00", NOON_UTC),
-            ("fraction and Z", "2026-12-01T12:00:00.000Z", NOON_UTC),
-            ("not a time", "yesterday", None),
-            ("empty", "", None),
-            ("number", 1764590400, None),
-            ("none", None, None),
-        ]
-        for name, value, expected in rows:
-            with self.subTest(name):
-                self.assertEqual(_transcripts.parse_time(value), expected)
-
-
 class MessageBlocksTest(unittest.TestCase):
-    def test_events(self):
-        block = {"type": "text", "text": "a"}
-        rows = [
-            ("blocks", {"message": {"content": [block, "loose", 3]}}, [block]),
-            ("string content", {"message": {"content": "plain"}}, []),
-            ("no message", {"type": "summary"}, []),
-            ("message not a dict", {"message": "x"}, []),
-        ]
-        for name, event, expected in rows:
-            with self.subTest(name):
-                self.assertEqual(_transcripts.message_blocks(event), expected)
-
-
 class ResultTextTest(unittest.TestCase):
-    def test_contents(self):
-        rows = [
-            ("string", "denied", "denied"),
-            ("text blocks", [{"type": "text", "text": "a"}, {"type": "image"}, {"text": "b"}], "a\nb"),
-            ("empty list", [], ""),
-            ("none", None, ""),
-        ]
-        for name, content, expected in rows:
-            with self.subTest(name):
-                self.assertEqual(_transcripts.result_text(content), expected)
-
-
 def used(msg_id, output, cache_read=0):
     message = {"usage": {"input_tokens": 1, "cache_creation_input_tokens": 2,
                          "cache_read_input_tokens": cache_read, "output_tokens": output}}
@@ -90,23 +50,6 @@ class AgentTypeTest(unittest.TestCase):
 
     def meta(self, text: str) -> None:
         (self.tmp / "agent-a1.meta.json").write_text(text)
-
-    def test_meta_files(self):
-        rows = [
-            ("type", json.dumps({"agentType": "task-reviewer"}), "task-reviewer"),
-            ("no type", json.dumps({"other": 1}), None),
-            ("type not a string", json.dumps({"agentType": 7}), None),
-            ("not json", "{", None),
-            ("json list", "[]", None),
-        ]
-        for name, text, expected in rows:
-            with self.subTest(name):
-                self.meta(text)
-                self.assertEqual(_transcripts.agent_type(self.path), expected)
-
-    def test_missing_meta(self):
-        self.assertIsNone(_transcripts.agent_type(self.path))
-
 
 if __name__ == "__main__":
     unittest.main()

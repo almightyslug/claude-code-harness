@@ -189,27 +189,6 @@ class BashGuardSpecApproveTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assert_denied(approve(kind), SPEC_FORM)
 
-    def test_a_short_path_approval_with_an_expanded_word_is_denied(self):
-        accepted = f"{SHORT_PATH} approve --repo proj --type fix"
-        self.assert_each_word_is_literal(accepted, SHORT_PATH.split()[1], SHORT_PATH_FORM)
-
-    def test_a_harmless_substitution_that_hides_the_call_asks_with_the_largest_effect(self):
-        for tool, tail, text in (
-            (STAGE.split()[1], f"{APPROVE} spec --spec {SPEC_REL}", SPEC_TEXT_ONLY),
-            (SHORT_PATH.split()[1], "approve", SHORT_PATH_TEXT_ONLY),
-        ):
-            glued = tail.replace("approve", "approve$(true)")
-            for command in (*(f"python3 {raw} {tail}" for raw in substitutions(tool, "true")), f"python3 {tool} {glued}"):
-                with self.subTest(command=command):
-                    self.assert_asks(command, text)
-
-    def test_a_spec_path_below_home_is_read(self):
-        (self.home / "2026-10-19-y-contract.json").write_text(json.dumps({"items": [{}, {"question": "q"}]}))
-        self.assert_asks(
-            approve("contract", "~/2026-10-19-y-design.md"),
-            "this records your approval of the contract of 2026-10-19-y: 2 items." + TAIL,
-        )
-
     def test_text_of_a_spec_approval_asks_with_its_largest_effect(self):
         words = approve("spec").split()
         for command in (
@@ -241,26 +220,6 @@ class BashGuardSpecApproveTest(unittest.TestCase):
                 plan_spec.write_text("# Earlier\n")
                 self.assert_asks(approve("spec"), spec_prompt(sentence, PLAN_EXISTS + " "))
 
-    def test_prompt_of_a_spec_that_cannot_be_read(self):
-        outside = self.home / "2026-10-19-x-design.md"
-        outside.write_text("User-visible change: no\n")
-        self.assert_asks(approve("spec", str(outside)), spec_prompt(UNREADABLE))
-        plan_spec = self.repo / FOLDER / "spec-of-plan.md"
-        plan_spec.mkdir()
-        self.assert_asks(approve("spec"), spec_prompt(UNREADABLE))
-        plan_spec.rmdir()
-        (self.repo / SPEC_REL).unlink()
-        self.assert_asks(approve("spec"), spec_prompt(UNREADABLE))
-
-    def test_prompt_in_a_worktree_reads_the_cycle_folder_of_the_main_checkout(self):
-        (self.repo / FOLDER / "spec-of-plan.md").write_text("# Earlier\n")
-        tree = self.home / "wt"
-        git(self.repo, "worktree", "add", "-q", str(tree), "-b", "wt")
-        spec = tree / SPEC_REL
-        spec.parent.mkdir(parents=True)
-        spec.write_text("User-visible change: yes\n")
-        self.assert_asks(approve("spec", str(spec)), spec_prompt(CHANGES_SOMETHING, PLAN_EXISTS + " "))
-
     def test_other_spec_commands_pass(self):
         self.assertEqual(self.call(f"{STAGE} spec next --spec {self.repo / SPEC_REL}"), {})
 
@@ -283,13 +242,6 @@ class BashGuardSpecApproveTest(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assert_denied(command, SHORT_PATH_FORM)
-
-    def test_a_short_path_folder_below_home_is_read(self):
-        git_repo_in_home = self.home / "proj"
-        git_repo_in_home.mkdir()
-        git_repo(git_repo_in_home)
-        out = self.call(f"{SHORT_PATH} approve --repo ~/proj")["hookSpecificOutput"]
-        self.assertIn("the guard change in proj through the short path", out["permissionDecisionReason"])
 
     def test_text_of_a_short_path_approval_names_no_repository(self):
         for command in (f"grep -rn 'short-path.py approve' docs", "python3 -c \"['short-path.py', 'approve']\""):

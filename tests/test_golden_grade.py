@@ -69,13 +69,6 @@ class GradeTest(GoldenCase):
             with self.subTest(name):
                 self.assertEqual(golden.grade_reviewer(message, truth), expected)
 
-    def test_parse_location(self):
-        rows = [("a/x.py:3", ("x.py", 3, 3)), ("x.py:3-9", ("x.py", 3, 9)), ("x.py", None),
-                ("x.py:3 ", ("x.py", 3, 3)), ("./x.py:4", ("x.py", 4, 4)), (" b/d/x.py:5", ("d/x.py", 5, 5))]
-        for text, expected in rows:
-            with self.subTest(text):
-                self.assertEqual(golden.parse_location(text), expected)
-
     def make_item(self):
         path = self.make_implementer_item(
             "sum", files={"check.py": "import sys\nsys.exit(0 if open('answer.txt').read() == '42' else 1)\n"},

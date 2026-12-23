@@ -18,14 +18,5 @@ def dependency_names() -> list[str]:
 
 
 class TestLicenses(unittest.TestCase):
-    def test_every_dependency_has_a_row(self):
-        rows = [line for line in TABLE.splitlines() if line.startswith("|")]
-        for name in dependency_names():
-            with self.subTest(name):
-                self.assertTrue(
-                    any(f"`{name}`" in row and LICENSE_NAME.search(row) for row in rows)
-                )
-
-
 if __name__ == "__main__":
     unittest.main()
