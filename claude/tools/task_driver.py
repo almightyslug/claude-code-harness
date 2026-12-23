@@ -23,7 +23,7 @@ import _models  # noqa: E402
 import _reports  # noqa: E402
 from _assessment import is_dangerous_path  # noqa: E402
 from _findings_log import (  # noqa: E402
-    entry_assessment, log_entry, log_path, put_entry, read_log, refused_places, shown_path,
+    entry_assessment, kept_closed_reason, log_entry, log_path, put_entry, read_log, refused_places, shown_path,
     stopped_assessments,
 )
 from _languages import LANGUAGES, language_of  # noqa: E402
@@ -35,7 +35,7 @@ from _proposals import (  # noqa: E402
 from _settled import (  # noqa: E402
     action_lines, continue_message, dispatch_items, numbered_items, opened_record, refused_file_lines, sync_records,
 )
-from _stage_questions import Stopped, file_matter, file_permission, stop_matter  # noqa: E402
+from _stage_questions import Stopped, file_matter, file_permission, owner_kept_closed, stop_matter  # noqa: E402
 from _state import append_lines, load_json, replace_json, state_lock  # noqa: E402
 from report import CHECK_STEP, DESCRIBE_STEP, fix_block, stopped_classes, workspace_script  # noqa: E402
 from spec_steps import Refusal, Usage, run_tool  # noqa: E402
@@ -928,7 +928,12 @@ def accept_task(ctx: Context, state: dict, task: dict, number: int) -> list[str]
         "where": stop["where"], "what": f"the task stopped ({stop['cause']}); the owner accepted the stop",
         "why": "the cause stays open", "fix_cost": "unknown",
     }
-    log_task_entry(ctx, item, current, "accepted by the owner")
+    path = offered_file(task, project_root(str(ctx.cwd)))
+    execution, _ = load_json(ctx.folder / "execution.json")
+    extra = None
+    if path is not None and owner_kept_closed(execution, path, current):
+        extra = {"Reason": kept_closed_reason(path)}
+    log_task_entry(ctx, item, current, "accepted by the owner", extra)
     task.pop("checks_failed", None)
     if "accepted_stop" not in task and stopped_before_push(ctx, phase, stop["where"], number):
         task.update(accepted_stop=True, phase="checks")
@@ -1174,10 +1179,10 @@ def findings_log(ctx: Context) -> Path:
     return log_path(run_script("git", ["git", "rev-parse", "--show-toplevel"], ctx.cwd).strip(), ctx.plan)
 
 
-def log_task_entry(ctx: Context, item: dict, number: int, status: str) -> None:
-    """Append the item to the findings log of the plan as an entry of task number with the status."""
+def log_task_entry(ctx: Context, item: dict, number: int, status: str, extra: dict[str, str] | None = None) -> None:
+    """Append the item, with the lines of extra, to the findings log as an entry of task number with the status."""
     put_entry(findings_log(ctx), lambda entry: False,
-              lambda new: log_entry(new, item, f"Task {number}", status))
+              lambda new: log_entry(new, item, f"Task {number}", status, extra=extra))
 
 
 def failed_cause(task: dict, where: str, cause: str) -> str:

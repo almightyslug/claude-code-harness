@@ -379,6 +379,11 @@ def shown_path(path: str) -> str:
     return path if path == one_line(path) else json.dumps(path)
 
 
+def kept_closed_reason(path: str) -> str:
+    """Return the Reason of an entry that stays undone because the owner kept the file closed."""
+    return f"{OWNER_KEPT}{shown_path(path)} closed"
+
+
 def settled_line(record: dict) -> str:
     """Return the line of an entry that names the item of a settled record."""
     if record["kind"] == "file":

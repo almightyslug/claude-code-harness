@@ -382,6 +382,55 @@ class AnswerChecksTest(unittest.TestCase):
         self.refused(d, ("answer", "--plan", PLAN_REL, "--accept", "1"),
                      "task answer --accept 1: task 1 is not the current task; the current task is 2")
 
+    def last_entry(self, d: DriverRepo) -> str:
+        return self.findings(d).split("## F")[-1].partition(". ")[2]
+
+    def stop_entry(self, where: str = "blocked", cause: str = "c", kept: str | None = None) -> str:
+        """Return the entry of the accepted stop of task 1, with the file that the owner kept closed."""
+        reason = f"- Reason: the owner kept {kept} closed\n" if kept else ""
+        return ENTRY.format(where=where, cause=cause, n=1).partition(". ")[2] + reason
+
+    def test_an_accepted_stop_names_the_file_that_the_owner_kept_closed(self):
+        rules = "file:CLAUDE.md"
+        kept = {"matter": rules, "label": KEEP_CLOSED}
+        failed = {"where": "tests", "cause": "c"}
+        rows = [
+            ("the option", {}, kept, "CLAUDE.md"),
+            ("the option with words", {}, {**kept, "text": "not in this cycle"}, "CLAUDE.md"),
+            ("no record", {}, None, None),
+            ("a record of the stage", {}, {**kept, "by": "stage"}, None),
+            ("a record of another task", {}, {**kept, "task": 2}, None),
+            ("a record of another file", {}, {**kept, "matter": "file:AGENTS.md"}, None),
+            ("the option to open the file", {}, {**kept, "label": OPEN_RULES}, None),
+            ("words and no option", {}, {"matter": rules, "label": None, "text": KEEP_CLOSED}, None),
+            ("a stop of a reviewer", {"return_phase": "review"}, kept, None),
+            ("failed checks", {"phase": "checks", "checks_failed": failed}, kept, None),
+            ("failed checks and a closed file with the name None", {"phase": "checks", "checks_failed": failed},
+             {**kept, "matter": "file:None"}, None),
+        ]
+        for name, fields, record, path in rows:
+            with self.subTest(name):
+                d = self.make()
+                self.refused_file_state(d, **{"path": "CLAUDE.md", **fields})
+                if record:
+                    self.answered(d, **record)
+                self.run_ok(d, "answer", "--plan", PLAN_REL, "--accept", "1")
+                where = "tests" if "checks_failed" in fields else "blocked"
+                self.assertEqual(self.last_entry(d), self.stop_entry(where, kept=path))
+
+    def test_only_the_stop_on_the_closed_file_names_it(self):
+        accept = ("answer", "--plan", PLAN_REL, "--accept", "1")
+        d = self.make(ONE_TASK_PLAN)
+        self.refused_file_state(d, path="CLAUDE.md")
+        self.answered(d, "file:CLAUDE.md", KEEP_CLOSED)
+        self.run_ok(d, *accept)
+        self.assertEqual(self.last_entry(d), self.stop_entry(kept="CLAUDE.md"))
+        (self.tmp(d) / "done-code").write_text("2\n")
+        self.run_ok(d, "checks", "--plan", PLAN_REL)
+        failed = state(d)["tasks"]["1"]["checks_failed"]
+        self.run_ok(d, *accept)
+        self.assertEqual(self.last_entry(d), self.stop_entry(**failed))
+
     def test_answer_accept_after_failed_orchestrator_checks(self):
         checks = ("checks", "--plan", PLAN_REL, "--")
         d = self.make()

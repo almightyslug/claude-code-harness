@@ -95,11 +95,11 @@ from _assessment import (  # noqa: E402
 from _debt_list import NotIgnored, debt_path, find_recorded, keep_out_of_git, record  # noqa: E402
 from _findings_log import (  # noqa: E402
     CLASS_STOP, CLOSED, EARLIER_ANSWER, ENTRY, FINAL_REVIEW, FIXED, FOLLOWS, LIMIT_ACCEPTED, NEEDS_ANSWER,
-    OPEN_AFTER_CAP, OWNER_ANSWER, OWNER_DECIDED, OWNER_KEPT, OWNER_QUESTION, SECURITY_QUESTION, STAGE_ANSWER,
+    OPEN_AFTER_CAP, OWNER_ANSWER, OWNER_DECIDED, OWNER_QUESTION, SECURITY_QUESTION, STAGE_ANSWER,
     STAGE_DECIDED, STOP_ACCEPTED, TECH_DEBT, assessed_entries, closed_places, entry_assessment, entry_value,
-    entry_values, followed_entry, has_answer, is_stop_of, log_entry, log_lock, log_path, one_line, open_entry, read_log,
-    refused_entries, refused_places, reopened, replace_entry, shown_path, split_entries, split_entry,
-    stopped_assessments, title_and_place, with_entries, write_log,
+    entry_values, followed_entry, has_answer, is_stop_of, kept_closed_reason, log_entry, log_lock, log_path, one_line,
+    open_entry, read_log, refused_entries, refused_places, reopened, replace_entry, shown_path, split_entries,
+    split_entry, stopped_assessments, title_and_place, with_entries, write_log,
 )
 from _paths import entry_matches, marker_root, owner_path, request_rel  # noqa: E402
 from _plan_files import SPEC_LINE  # noqa: E402
@@ -108,7 +108,7 @@ from _proposals import (  # noqa: E402
     next_try, proposal_defects, refused_line, repository_changes, reviewed_findings, round_of, round_outcome,
     save_answers, settle_round, start_file, start_round, step_line, unaccepted, with_lines, write_package,
 )
-from _stage_questions import FILE_PREFIX, KEEP_CLOSED, file_matter, find_answer  # noqa: E402
+from _stage_questions import FILE_PREFIX, file_matter, owner_kept_closed  # noqa: E402
 from _state import append_lines, load_json, replace_json  # noqa: E402
 from profile_check import HARNESS_SCHEMA, SCHEMA_NAME, check_profile, load_schema, parse_profile  # noqa: E402
 from threat_model import PROFILE_NAME, Model, NoModel, load_model  # noqa: E402
@@ -1214,14 +1214,6 @@ def set_answer(args: argparse.Namespace) -> None:
     change_entry(root, args, answered)
 
 
-def owner_kept_closed(root: str, plan: str, path: str) -> bool:
-    """Tell whether the owner chose in the final review of the plan to keep the file closed."""
-    state, _ = load_json(Path(marker_root(root), ".superpowers", "stages", Path(plan).stem, "final-review.json"))
-    answers = state.get("answers", []) if isinstance(state, dict) else []
-    record = find_answer(answers, file_matter(path), None)
-    return record is not None and (record["by"], record["label"]) == ("owner", KEEP_CLOSED)
-
-
 def refuse_dangerous(text: str, name: str) -> None:
     """Raise Refused when the block or the entry has a path of the level critical or high."""
     if is_dangerous_path(entry_assessment(text)):
@@ -1252,9 +1244,10 @@ def set_kept_closed(args: argparse.Namespace) -> None:
         path = request_rel(root, args.path)
     except ValueError as error:
         raise Refused(f"--path: {error}") from error
-    if not owner_kept_closed(root, args.plan, path):
+    state, _ = load_json(Path(marker_root(root), ".superpowers", "stages", Path(args.plan).stem, "final-review.json"))
+    if not isinstance(state, dict) or not owner_kept_closed(state, path, None):
         raise Refused(f"no answer of the owner keeps {shown_path(path)} closed; ask with the id {file_matter(path)}")
-    reason = f"{OWNER_KEPT}{shown_path(path)} closed"
+    reason = kept_closed_reason(path)
 
     def kept(entry: str) -> str:
         refuse_dangerous(entry, args.entry)

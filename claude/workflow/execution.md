@@ -86,9 +86,11 @@ the progress ledger and the findings log.
   the next task. No later question asks about it." The option stands only in a
   question that goes to the owner, and it is never the recommended one. The
   command logs the stop with the Status "accepted by the owner", completes the
-  task and prints the next action. The last task of the plan first pushes the
-  branch when it stopped before its push. The point of control is `task_driver.py`. The stage session
-  runs this command, so an agent can reach it. A stop that the owner did not
+  task and prints the next action. After the answer "Keep the file closed and go
+  on" the entry also has the line `- Reason: the owner kept <path> closed`. The
+  last task of the plan first pushes the branch when it stopped before its push.
+  The point of control is `task_driver.py`. The stage session runs this command,
+  so an agent can reach it. A stop that the owner did not
   accept can be logged as accepted: the owner loses the end-of-cycle question
   for it and the log names the owner falsely. The end-of-cycle message still
   lists the entry with "check it before the merge", and the owner still

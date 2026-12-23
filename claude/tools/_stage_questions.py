@@ -103,6 +103,15 @@ def file_permission(state: dict, path: str, task: int) -> str | None:
     return None
 
 
+def owner_kept_closed(state: dict, path: str, task: int | None) -> bool:
+    """Tell whether the owner chose to keep the file closed for the task, or in the final review when task is None.
+
+    state is the state of that stage, and path is the one that request_rel returns.
+    """
+    record = find_answer(state.get("answers", []), file_matter(path), task)
+    return record is not None and (record["by"], record["label"]) == ("owner", KEEP_CLOSED)
+
+
 def check_questions(data: object, scene: Scene) -> str | None:
     """Return None for a valid questions file of the stage, else the defect text."""
     if not isinstance(data, dict) or set(data) != {"stage", "questions"}:

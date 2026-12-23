@@ -298,6 +298,10 @@ class DocsTest(unittest.TestCase):
             with self.subTest(needle):
                 self.assertIn(needle, end)
 
+    def test_an_accepted_stop_on_a_closed_file_has_its_reason(self):
+        self.assertIn(f'After the answer "{KEEP_CLOSED}" the entry also has the line `- Reason: {OWNER_KEPT}<path> '
+                      'closed`.', joined(text("workflow/execution.md")))
+
     def test_a_part_that_the_owner_kept_closed_stands_in_one_place(self):
         end = execution_part("### 7. End of cycle", "4. First part, in the final review stage session")
         self.assertIn(
