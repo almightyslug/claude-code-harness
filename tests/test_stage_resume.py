@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -43,6 +44,11 @@ class ResumeCase(StartCase):
     def resume(self, stage: str = "plan") -> subprocess.CompletedProcess:
         option, value = ("--spec", SPEC_REL) if stage == "plan" else ("--plan", PLAN_REL)
         return run_stage(["resume", stage, option, value], self.repo, self.home, self.env)
+
+    def run_named_command(self, refusal: subprocess.CompletedProcess) -> subprocess.CompletedProcess:
+        """Run the stage.py command that ends the text of a refusal."""
+        command = refusal.stderr.strip().rpartition("run python3 ~/.claude/tools/stage.py ")[2]
+        return run_stage(shlex.split(command), self.repo, self.home, self.env)
 
     def stop(self, stage: str = "plan") -> subprocess.CompletedProcess:
         option, value = ("--spec", SPEC_REL) if stage == "plan" else ("--plan", PLAN_REL)
@@ -97,6 +103,35 @@ class TestRestart(ResumeCase):
                 self.assertNotEqual(session, "old-session")
                 (call,) = self.calls()
                 self.assertEqual(call["argv"][1:3], ["--session-id", session])
+
+
+    def test_invalid_questions_name_a_command_that_goes_on(self):
+        valid = questions_file("plan")["questions"][0]
+        old = {key: value for key, value in valid.items() if key not in ("why", "cost")}
+        rows = [
+            ("the old format", json.dumps({"stage": "plan", "questions": [{**old, "id": "q1"}]})),
+            ("a lost entry of the log", json.dumps({"stage": "plan", "questions": [{**valid, "id": "F3"}]})),
+            ("not JSON", "{oops"),
+            ("missing", None),
+        ]
+        self.install({"write": writes("plan", "result", result_file("plan"))})
+        for name, text in rows:
+            with self.subTest(name):
+                (self.work / "calls.jsonl").unlink(missing_ok=True)
+                self.waiting(answers=[earlier_answer()])
+                self.answer("{}")
+                path = self.folder / "plan-questions.json"
+                path.unlink() if text is None else path.write_text(text)
+                refused = self.resume()
+                self.assertEqual((refused.returncode, refused.stderr), (
+                    4, "stage.py: plan-questions.json is not valid; "
+                       f"run python3 ~/.claude/tools/stage.py start plan --spec {SPEC_REL} --restart\n"))
+                done = self.run_named_command(refused)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                state = self.state("plan")
+                self.assertEqual((state["status"], state["answers"]), ("done", []))
+                (call,) = self.calls()
+                self.assertEqual(call["argv"][1:3], ["--session-id", state["session_id"]])
 
 
 class TestInterrupted(ResumeCase):

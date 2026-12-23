@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.helpers import TOOLS
-from tests.stage_helpers import SPEC_REL, clear_stage_files, load_stage_module, stage_env
+from tests.stage_helpers import PLAN_REL, SPEC_REL, clear_stage_files, load_stage_module, stage_env
 from tests.test_stage_questions import question
 from tests.test_stage_resume import CONTINUE_PROMPT, ResumeCase
 from tests.test_stage_retry import LIMIT_RETRY
@@ -247,12 +247,17 @@ class OwnerQuestionsTest(AnswersCase):
 
 class FirstPromptTest(AnswersCase):
     def test_the_first_prompt_holds_the_earlier_answers(self):
+        (self.repo / PLAN_REL).write_text(
+            f"# Plan\n\n**Spec:** `{SPEC_REL}`\n\n### Task 1: One\n\nWork.\n\n### Task 2: Two\n\nWork.\n")
         self.install(self.asks("date-format"), self.ends())
         self.assertEqual(self.start("plan").returncode, 0)
         self.assertNotIn(AGAIN, self.prompts()[0])
         self.assertNotIn(DATA, self.prompts()[0])
         (self.work / "calls.jsonl").unlink()
-        self.install({"write": {DRIVER: {"task": 2, "session_end": True}}}, self.ends("execution"))
+        complete = {"phase": "complete"}
+        end = self.ends("execution")
+        end["write"][DRIVER] = {"task": 2, "tasks": {"1": complete, "2": complete}}
+        self.install({"write": {DRIVER: {"task": 2, "tasks": {"1": complete}, "session_end": True}}}, end)
         self.assertEqual(self.start("execution").returncode, 0)
         prompts = self.prompts()
         (self.work / "calls.jsonl").unlink()

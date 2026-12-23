@@ -673,11 +673,8 @@ def read_file(path: Path) -> str:
 def open_tasks(cycle: Cycle) -> list[int]:
     """Return the tasks of the present plan that are not finished; raise Refusal when a file cannot be read."""
     plan = read_file(cycle.root / plan_file(cycle))
-    numbers = task_numbers(plan)
-    if not numbers:
-        return []
     found = progress(read_driver(cycle.folder), plan)
-    return [number for number in numbers if number not in found.kept or number == found.in_work]
+    return [number for number in task_numbers(plan) if number not in found.kept or number == found.in_work]
 
 
 def all_finished(cycle: Cycle) -> bool:
@@ -891,7 +888,7 @@ def check_start(cycle: Cycle, stage: str, state: dict | None, restart: bool, gra
         command = new_session_command(cycle, "execution", repo_path(cycle, cycle.spec))
         raise Refusal(f"task {left[0]} of the plan is not finished; run {command}")
     status = state.get("status") if state else None
-    if status == "questions":
+    if status == "questions" and not restart:
         raise Refusal(f"the {stage} stage waits for answers: use resume")
     if status == "done" and not restart and (stage != "execution" or all_finished(cycle)):
         raise Refusal(f"the {stage} stage is done: use --restart to run it again")
@@ -1477,7 +1474,8 @@ def check_resume(cycle: Cycle, stage: str, state: dict | None) -> list[tuple[Ask
     file, questions_defect = load_json(cycle.folder / f"{stage}-questions.json")
     scene = read_scene(cycle, stage, state)
     if questions_defect or check_questions(file, scene):
-        raise Refusal(f"{stage}-questions.json is not valid: use start --restart")
+        command = new_session_command(cycle, stage, repo_path(cycle, cycle.spec))
+        raise Refusal(f"{stage}-questions.json is not valid; run {command} --restart")
     defect = check_answers(data, file)
     if defect:
         raise Refusal(f"{answers_path.name}: {defect}")

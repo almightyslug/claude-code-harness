@@ -336,6 +336,19 @@ class UpdateStageTest(ResumeCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.state("plan")["spec_sha256"], sha256(self.repo / SPEC_REL))
 
+    def test_invalid_questions_of_an_update_name_a_command_that_goes_on(self):
+        self.ask_owner()
+        (self.folder / "plan-questions.json").write_text("{oops")
+        self.steps(self.done_step(status="blocked"))
+        refused = self.resume()
+        self.refused(refused, f"plan-questions.json is not valid; run {UPDATE} --restart\n")
+        self.plan.write_text(changed(t5=task(5, "Half.")))
+        ended = self.run_named_command(refused)
+        self.assertEqual(ended.returncode, 3, ended.stderr)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertIn("+One more rule.\n", (self.folder / "spec-change.diff").read_text())
+        self.assertEqual((self.folder / "plan-before.md").read_text(), BEFORE)
+
     def test_a_new_approval_before_the_end_of_an_update(self):
         for status in ("running", "failed", "questions"):
             with self.subTest(status):
