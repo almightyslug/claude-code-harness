@@ -1,21 +1,33 @@
 """Tests for the findings log of a plan and the lock of its writers."""
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import json
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from tests.driver_helpers import PLAN_REL, PLAN_STEM, DriverRepo, driver_repo_for, git, reviewer_report
-from tests.helpers import TOOLS
+from tests.helpers import TOOLS, git as run_git, write
+from tests.test_report_security import SLUG, SecurityCase, security
 
 sys.path.insert(0, str(TOOLS))
 from _findings_log import (  # noqa: E402
     OWNER_DECIDED, OWNER_QUESTION, STAGE_DECIDED, decision_counts, entry_values, log_entry, log_lock, log_path,
-    put_entry, refused_places, settled_entry,
+    has_answer, open_entry, put_entry, question_entry, refused_places, reopened, review_counts, settled_entry,
+    split_entry, stage_choices,
 )
+from _assessment import assessment_line  # noqa: E402
+import task_driver  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("cycle_stats", TOOLS / "cycle-stats.py")
+cycle_stats = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cycle_stats)
 
 ITEM = {"title": "Title", "where": "src/a.py:3", "what": "what", "why": "why", "fix_cost": "small",
         "severity": "important", "class": "class-a"}
@@ -189,6 +201,9 @@ class FindingsLogTest(unittest.TestCase):
             ("by the owner", settled(OWNER_DECIDED), (0, 0)),
             ("ruling", stopped.rstrip("\n") + "\n" + RULING, (0, 1)),
             ("ruling with an owner answer", stopped.rstrip("\n") + "\n" + RULING + "- Owner answer: Keep\n", (0, 0)),
+            ("ruling with a stage answer", stopped.rstrip("\n") + "\n" + RULING + "- Stage answer: Keep\n", (0, 0)),
+            ("ruling with an earlier stage answer",
+             stopped.rstrip("\n") + "\n" + RULING + "- Earlier stage answer: Keep\n", (0, 0)),
             ("other entries", others, (0, 0)),
             ("ruling below a note by hand", stopped + "A note.\n" + RULING + "\n" + others, (0, 1)),
         ]
@@ -200,6 +215,35 @@ class FindingsLogTest(unittest.TestCase):
         ruled = log_entry(1, ITEM, "Task 1", "class stop") + "- Ruling: close: x\n"
         self.assertEqual(decision_counts(ruled), (0, 1))
         self.assertEqual(decision_counts(ruled + "- Refused proposals: 3\n"), (0, 0))
+
+    def test_stage_choices(self):
+        def entry(number: int, source: str, choice: str, status: str = STAGE_DECIDED, key: str = "Question") -> str:
+            values = [(key, "Q?"), ("Choice", choice), ("Source", source), ("Status", status)]
+            return question_entry(number, values, "T")
+
+        text = "# Findings log: x\n\n" + "\n".join([
+            entry(1, "plan stage", "A"), entry(2, "Task 3", "B"), entry(3, "execution stage", "C"),
+            entry(4, "Task 3", "D", OWNER_DECIDED), entry(5, "Task 3", "E", key="File"),
+            log_entry(6, ITEM, "Task 1", STAGE_DECIDED),
+        ])
+        rows = [
+            (("plan stage",), ["A"]),
+            (("execution stage", "Task "), ["B", "C"]),
+            (("final review stage",), []),
+        ]
+        for sources, expected in rows:
+            with self.subTest(sources=sources):
+                self.assertEqual(stage_choices(text, sources), expected)
+        self.assertEqual(stage_choices("", ("Task ",)), [])
+
+    def test_question_entry(self):
+        values = [("Question", "Q?"), ("Choice", "A"), ("Other options", "B | C"), ("Matter", 'file:"a  b"'),
+                  ("Task", "2"), ("Source", "execution stage"), ("Status", STAGE_DECIDED)]
+        entry = question_entry(4, values, "Question of the stage: Q?")
+        self.assertEqual(entry, "## F4. Question of the stage: Q?\n\n- Question: Q?\n- Choice: A\n"
+                         "- Other options: B | C\n- Matter: file:\"a  b\"\n- Task: 2\n- Source: execution stage\n"
+                         "- Status: decided by the stage\n")
+        self.assertEqual(split_entry(entry + "- My note.\n"), (entry, "- My note.\n"))
 
     def test_refused_places(self):
         def entry(source: str = "Task 2", status: str = "open after cap", **extra: str) -> str:
@@ -220,6 +264,8 @@ class FindingsLogTest(unittest.TestCase):
             ("technical debt", entry(status="technical debt"), None, own),
             ("not refused", log_entry(1, ITEM, "Task 2", "open after cap"), None, {}),
             ("answered", entry(**{"Owner answer": "Accept the gap"}), None, {}),
+            ("answered by the stage", entry(**{"Stage answer": "Accept the gap"}), None, {}),
+            ("an answer that did not help", entry(**{"Earlier stage answer": "Close the class"}), None, own),
             ("class stop", entry(status="class stop"), None, {}),
             ("its source", entry(), "Task 2", own),
             ("another source", entry(source="Task 20"), "Task 2", {}),
@@ -231,6 +277,64 @@ class FindingsLogTest(unittest.TestCase):
         for name, text, source, expected in rows:
             with self.subTest(name):
                 self.assertEqual(refused_places("# Findings log: x\n\n" + text, source), expected)
+
+
+class WhoAnsweredTest(unittest.TestCase):
+    OWNER, STAGE, EARLIER = (f"- {name} answer: Fix it now\n" for name in ("Owner", "Stage", "Earlier stage"))
+
+    def test_has_answer(self):
+        rows = [(self.OWNER, True), (self.STAGE, True), (self.EARLIER, False), ("", False)]
+        for line, expected in rows:
+            with self.subTest(line):
+                self.assertEqual(has_answer(entry_values(log_entry(1, ITEM, "Task 1", "open after cap") + line)), expected)
+
+    def test_open_entry(self):
+        item = security()
+        assessment = assessment_line(item, "critical")
+        wanted = json.loads(assessment)
+        for line, is_open in ((self.OWNER, False), (self.STAGE, False), (self.EARLIER, True)):
+            with self.subTest(line):
+                text = log_entry(1, item, "Task 1", "security question", extra={"Assessment": assessment}) + line
+                found = open_entry(text, (item["title"], item["where"]), wanted, True, False, set())
+                self.assertEqual(found is not None, is_open)
+
+    def test_review_counts(self):
+        rows = [("open after cap", self.OWNER, (0, 1, 0, 0)), ("open after cap", self.STAGE, (0, 0, 0, 0)),
+                ("open after cap", self.EARLIER, (0, 1, 0, 0)), ("technical debt", self.OWNER, (0, 1, 0, 0)),
+                ("technical debt", self.STAGE, (0, 0, 1, 0)), ("fixed", self.OWNER, (1, 1, 0, 0)),
+                ("fixed", self.STAGE, (1, 0, 0, 0)), ("fixed", self.EARLIER, (1, 0, 0, 0))]
+        for status, line, expected in rows:
+            with self.subTest(line, status=status):
+                self.assertEqual(review_counts(log_entry(1, ITEM, "Task 1", status) + line), expected)
+
+    def test_reopened(self):
+        place = ("Title", "src/a.py:3")
+        answered = log_entry(1, ITEM, "Task 1", "fixed") + self.STAGE
+        other = log_entry(2, {**ITEM, "where": "src/b.py:1"}, "Task 1", "fixed") + self.STAGE
+        by_owner = log_entry(3, ITEM, "Task 1", "fixed") + self.OWNER
+        text = "\n".join(["# Findings log: x\n", answered, other, by_owner])
+        self.assertEqual(reopened(text, {place}), text.replace(self.STAGE, self.EARLIER, 1))
+        self.assertEqual(reopened(text, set()), text)
+
+
+class WorktreeLogTest(SecurityCase):
+    def test_a_worktree_uses_the_log_of_the_main_checkout(self):
+        main, linked = self.repo, self.work / "linked"
+        run_git(main, "worktree", "add", "-q", "--detach", str(linked))
+        main_log = main / "docs" / "superpowers" / "findings" / f"{SLUG}.md"
+        text = self.plan.read_text()
+        self.repo, self.plan = linked, linked / self.plan.relative_to(main)
+        self.write_plan(text)
+        write(linked, "src/worktree-only.py", "one\n")
+        self.assertEqual({log_path(linked, self.plan), log_path(main, self.plan)}, {main_log})
+        self.assertIn("logged: 1\n", self.route(security(outside=["src/worktree-only.py:1"])))
+        self.assertIn("- Where: src/worktree-only.py:1", self.entry())
+        ctx = SimpleNamespace(cwd=str(linked), plan=str(self.plan))
+        self.assertEqual(task_driver.findings_log(ctx), main_log)
+        with contextlib.chdir(linked):
+            relative, log_text = cycle_stats._plan_log(str(self.plan))
+        self.assertEqual((main / relative, log_text), (main_log, main_log.read_text()))
+        self.assertFalse((linked / "docs" / "superpowers" / "findings").exists())
 
 
 if __name__ == "__main__":

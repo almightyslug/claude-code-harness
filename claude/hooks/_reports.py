@@ -173,7 +173,7 @@ SCHEMA_TEXT = {
   "scope": "task | re-review | branch | plan",
   "verdict": "approve | changes_requested | blocked",
   "findings": [{
-    "id": "", "title": "", "severity": "critical | important | minor",
+    "id": "<one unique word with no space, such as F1>", "title": "", "severity": "critical | important | minor",
     "kind": "spec | quality | security",
     "where": "", "what": "", "why": "",
     "in_task": true, "state": "open | addressed | not_addressed",
@@ -233,6 +233,7 @@ CLOSES = ("case", "class")
 PATH_TEXTS = ("component", "who", "entry", "reaches", "class_point")
 PATH_CHOICES = {"stride": STRIDE, "damage": DAMAGES, "ease": EASES, "closes": CLOSES}
 PROFILE_GAP = "profile-gap"
+FINDING_ID = re.compile(r"\S+")
 CLASS_LABEL = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 TEST_KEYS = ("id", "red", "green")
 PARKED_KEYS = ("what", "where", "why")
@@ -357,7 +358,9 @@ def _kept_findings(line):
     except ValueError:
         return []
     findings = report.get("findings")
-    return [item for item in findings if isinstance(item, dict)] if isinstance(findings, list) else []
+    items = [item for item in findings if isinstance(item, dict)] if isinstance(findings, list) else []
+    shared = _shared_ids(items)
+    return [{**item, "id": ""} if is_finding_id(item.get("id")) and item["id"] in shared else item for item in items]
 
 
 def lost_findings(refused, findings):
@@ -376,9 +379,14 @@ def _is_held(refused, findings):
               for place in _places([item["where"], *item.get("outside", [])])}
     if places and places <= listed:
         return True
-    if isinstance(finding_id, str) and finding_id:
+    if is_finding_id(finding_id):
         return any(item["id"] == finding_id for item in findings)
     return not (title or places) or any(_one_line(item["title"]) == title for item in findings)
+
+
+def is_finding_id(value):
+    """Return True when the heading of a fix-round block can hold the value as its id."""
+    return isinstance(value, str) and bool(FINDING_ID.fullmatch(value))
 
 
 def is_label(value):
@@ -627,6 +635,31 @@ def _merge_key(finding, scope):
     return finding["class"], finding["assessment"]["component"], finding["assessment"]["result"]
 
 
+def _shared_ids(findings):
+    """Return the indexes of the findings behind each id that several findings have or that a ruled class can take.
+
+    An open finding makes a block with its id, and a ruling makes a block with the class of an open finding.
+    """
+    holders, classes = {}, {}
+    for i, f in enumerate(findings):
+        if is_finding_id(f.get("id")):
+            holders.setdefault(f["id"], []).append(i)
+        if is_open(f) and is_label(f.get("class")):
+            classes.setdefault(f["class"], []).append(i)
+    shared = {}
+    for finding_id, indexes in holders.items():
+        ruled = classes.get(finding_id, []) if any(is_open(findings[i]) for i in indexes) else []
+        together = sorted({*indexes, *ruled})
+        if len(together) > 1:
+            shared[finding_id] = together
+    return shared
+
+
+def _shared_id_defects(findings):
+    return [" and ".join("findings[" + str(i) + "]" for i in indexes) + " share an id: give each finding an id of "
+            "its own that is not the class of another finding" for indexes in _shared_ids(findings).values()]
+
+
 def _merge_defects(findings, scope):
     first = {}
     defects = []
@@ -659,6 +692,8 @@ def _validate_finding(finding, index, scope):
         defects += [label + " " + d for d in _enum(finding["state"], STATES, "state")]
     elif scope == "re-review":
         defects.append(label + " lacks state, which a re-review needs on every finding")
+    if not is_finding_id(finding["id"]):
+        defects.append(label + " id must be one word with no space, such as F1")
     if not CLASS_LABEL.match(finding["class"]):
         defects.append(label + " class must be a lowercase label of words joined by hyphens")
     defects += [label + " " + d for d in _outside_defects(finding, scope)]
@@ -689,7 +724,7 @@ def _validate_reviewer(report, scope):
         defects += _validate_finding(item, i, scope)
     if defects:
         return defects
-    defects += _merge_defects(findings, scope)
+    defects += _shared_id_defects(findings) + _merge_defects(findings, scope)
     blocking = any(_blocking(f) for f in findings)
     if report["verdict"] == "approve" and blocking:
         defects.append("verdict approve permits no open in-task critical or important finding")

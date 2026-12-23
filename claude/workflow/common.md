@@ -95,19 +95,22 @@ same round.
 ### 5. Decisions
 
 `check`, and `route` without `--task`, print the decisions of a report under a
-`Decisions:` heading. Turn the `Decisions:` lines of one output into one
-choice-form message to the owner, and send the answers back in one message.
+`Decisions:` heading. The stage writes the `Decisions:` lines of one output as
+questions into one questions file, each with an `id` that names its matter, and
+`stage.py` decides who answers: "When the stage stops for the owner" in
+`~/.claude/workflow/execution.md` has the cases. Send the answers back to the
+agent in one message that keeps the mark `stage` or `owner` of each answer.
 
-- An implementer with `needs_decision`: do the action that the driver prints,
-  `action: settle` or `action: ask`, at once. "Decisions the stage settles" in
-  `~/.claude/workflow/execution.md` describes both. The task goes on after the
-  printed `stage.py task settle` command.
+- An implementer with `needs_decision`: the driver prints `action: settle`. Do
+  it at once, as "Decisions the stage settles" in
+  `~/.claude/workflow/execution.md` says. The task goes on after the printed
+  `stage.py task settle` command.
 - A question of a task reviewer or a re-reviewer of a task waits in the findings
   log for the end of the cycle, and the work goes on. When the implementer
   cannot fix a finding without the answer, it hands the question back, and the
-  driver prints the action. The plan review and the final review print their
-  questions under `Decisions:`; the stage asks the owner before the next fix
-  round.
+  driver prints the action. The questions of the plan review and the final
+  review go into the questions file before the next fix round, and `stage.py`
+  decides who answers.
 
 ### 6. Stall watch
 

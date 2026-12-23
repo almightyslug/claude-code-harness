@@ -39,12 +39,11 @@ A repo's own CLAUDE.md wins on conflict.
    When a task changes a folder that a document describes (its first line is
    `<!-- describes: <folder>/ ... -->`), its file list names this document, and
    the task corrects what becomes untrue in it.
-   Missing analyzers of `practices-check.py`: Task 1 names them in one line
-   `Analyzers: <item id>, ...` and its `Modify:` line names each file that a
-   command item calls; an analyzer that `Checks:` cannot reach goes into that
-   line. Task 1 records old findings as exceptions at the line or item, as
-   `~/.claude/practices/common.md` says, formats the whole repository, and
-   names the command that lists the exceptions in `CLAUDE.md` or `AGENTS.md`.
+   The project decides about its analyzers. The plan check prints one
+   `Recommended:` line for each analyzer that `practices-check.py` does not
+   find. The plan adds one only when the spec or the owner asks for it.
+   A task that adds an analyzer records old findings as exceptions at the line
+   or item, as `~/.claude/practices/common.md` says.
 3. Plan check: run `node ~/.claude/tools/plan-check.mjs check <plan>` first.
    Fix every reported defect and read every `No test:` reason. When the check
    exits 0, dispatch `subagent_type: plan-reviewer` on Opus 5.5 (opus)
@@ -54,3 +53,42 @@ A repo's own CLAUDE.md wins on conflict.
    follows the same steps with `--round 1` and `--round 2` for the re-reviews;
    its dispatch prompt names `plan-fix-round.md`, and the reviewer reads only
    the amended tasks and the tasks that share a file with them.
+   The plan needs no approval of the owner: the plan check and the plan reviewer
+   check it.
+
+## The update of a plan
+
+A finished plan belongs to the version of the spec that it was written for.
+After the owner approves a changed spec, each stage refuses to start until
+`python3 ~/.claude/tools/stage.py start plan --update --spec <spec>` ends with
+`done`. The update starts when neither the execution stage nor the final review
+runs. Its session gets the plan, the difference of the spec
+(`spec-change.diff` in the cycle folder) and the numbers of the tasks that are
+finished or in work. It changes only the part of the plan that the difference
+affects:
+
+1. Name each task that the difference affects, and each task that uses a file, a
+   function or a result of such a task.
+2. Write again only those of them that did not start. The session can also add,
+   remove and renumber tasks that did not start.
+3. A task that is finished or in work keeps its number and its text. When the
+   difference affects it, the plan gets a new task that brings its result to the
+   new spec, before the first task that needs this result and after the task in
+   work. The number of a new task is higher than the number of each task that is
+   finished or in work.
+4. When the difference affects no task, the plan stays as it is.
+
+When no task is in work, the branch is not pushed yet and no task is left to do,
+the plan gets a last task with `Model: orchestrator`. It runs the tests that
+`Checks:` leaves out, and its checks push the branch and open the pull request.
+
+The update ends with step 3, the plan check and the plan review. The plan check
+reads the whole plan. Before each review, write the difference of the plan with
+the `git diff` command of the prompt, and name `spec-change.diff` and
+`plan-change.diff` in the prompt of the reviewer. The result file names `needs`
+for the whole plan, also when no task changed.
+
+`plan-before.md` in the cycle folder holds the plan from before the update; leave
+it as it is. `stage.py` compares the plan with it. When a task that is finished or
+in work has another number or text, or when the last task is missing, the session
+corrects the plan one time; a second defect stops the stage with `failed`.

@@ -490,7 +490,7 @@ STAGE_LOG = """# Findings log: 2026-10-19-x
 
 def decisions(files: int = 0, questions: int = 0) -> str:
     return (f"The stage made {files + questions} decisions without you: {files} files and {questions} questions. The full "
-            f"record is in {LOG_REL}, until the worktree of this cycle is deleted.")
+            f"record is in {LOG_REL}.")
 
 
 def finding(number: int, *lines: str, severity: str = "important") -> str:
@@ -505,7 +505,7 @@ def reviews(rounds: int = 0, fixed: int = 0, asked: int = 0, recorded: int = 0, 
 
 ANSWER = "- Owner answer: Fix it now"
 SETTLED = "## F1. Question of the agent: Q?\n\n- Question: Q?\n- Owner answer: yes\n- Status: decided by the owner\n"
-CLOSED_LINE = (f"The closed findings and their proofs are in {LOG_REL}, until the worktree of this cycle is deleted.")
+CLOSED_LINE = f"The closed findings and their proofs are in {LOG_REL}."
 LOCKED = "Another run already counts the cycle summary. Run the command again after it ends."
 HAND = "start given by hand"
 LATE = "counted after the fact"
@@ -966,7 +966,7 @@ class CloseTest(unittest.TestCase):
     def test_last_line_counts_the_decisions_of_the_stage(self):
         worktree = self.tmp / "worktree"
         subprocess.run(["git", "worktree", "add", "-q", str(worktree)], cwd=self.repo, env=self.env(), check=True)
-        log = worktree / LOG_REL
+        log = self.repo / LOG_REL
         log.parent.mkdir(parents=True)
         log.write_text(STAGE_LOG)
         folder = worktree / "src"
@@ -976,6 +976,19 @@ class CloseTest(unittest.TestCase):
             with self.subTest(name):
                 result = self.close(extra=extra, repo=folder)
                 self.assertEqual((result.returncode, result.stdout.splitlines()[-1]), (code, decisions(2, 1)))
+
+    def test_the_two_messages_of_close_name_the_log(self):
+        worktree = self.tmp / "worktree"
+        subprocess.run(["git", "worktree", "add", "-q", str(worktree)], cwd=self.repo, env=self.env(), check=True)
+        log = self.repo / LOG_REL
+        log.parent.mkdir(parents=True)
+        log.write_text(STAGE_LOG + "\n" + finding(4, "- Status: closed: no path", severity="minor"))
+        for name, folder in (("main checkout", self.repo), ("worktree", worktree)):
+            with self.subTest(name):
+                lines = self.close(extra=["--start", START, "--end", END], repo=folder).stdout.splitlines()
+                self.assertIn(CLOSED_LINE, lines)
+                self.assertEqual(lines[-1], decisions(2, 1))
+                self.assertNotIn("worktree", CLOSED_LINE + lines[-1])
 
     def test_review_counts_line(self):
         arguments = ["--start", START, "--end", END]
@@ -1011,6 +1024,21 @@ class CloseTest(unittest.TestCase):
             self.assertGreater(at_reviews, lines.index("Sub-agent outcomes: none in the outcome log"))
             self.assertEqual(lines[-1], decisions(1))
             self.assertEqual(self.line()["reviews"], {"fix_rounds": 3, "fixed": 2, "asked": 4, "recorded": 1, "closed": 1})
+
+    def test_questions_that_a_stage_answered(self):
+        log = self.repo / LOG_REL
+        log.parent.mkdir(parents=True)
+        log.write_text("# Findings log: x\n\n" + "".join([
+            finding(1, "- Status: decided by the stage", "- Stage answer: fix now"),
+            "## F2. Question of the agent: Q?\n\n- Question: Q?\n- Source: Task 1\n- Status: decided by the stage\n\n",
+            "## F3. Question of the stage: Fix F1?\n\n- Question: Fix F1?\n- Matter: F1\n"
+            "- Source: final review stage\n- Status: decided by the stage\n\n",
+            "## F4. Question of the stage: Which date?\n\n- Question: Which date?\n- Owner answer: ISO dates\n"
+            "- Matter: date-format\n- Source: plan stage\n- Status: decided by the owner\n\n",
+        ]))
+        lines = self.close(extra=["--start", START, "--end", END]).stdout.splitlines()
+        self.assertEqual(lines[-1], decisions(questions=2))
+        self.assertIn(reviews(), lines)
 
     def test_review_count_of_one_entry(self):
         rows = [

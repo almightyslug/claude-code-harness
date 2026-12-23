@@ -16,6 +16,7 @@ Steps:
 4. Contradictions: between the plan and the spec, between two tasks, and between the plan and the current code (a file, a name or a signature that the plan expects and the repository does not have). Report a number that the plan adds or changes and the `## Added or changed numbers` section of the spec does not list or lists with another value. Report a range whose only reason is a type, database or protocol limit, also when the plan matches the spec ("Numbers" in `~/.claude/practices/common.md`).
 5. Task order: each task uses only what earlier tasks give; each `Depends on:` line names the tasks whose output the task uses; a signature used in a later task matches its definition in the earlier task.
 6. Review-rules scan (~/.claude/RULES.md): no-consumer symbols, single-value parameters, duplicated rules, tests that assert nothing or duplicate, a failing-test step whose Expected line the test cannot give. Check scan: `Checks:` holds the short check only, and a step of the last task that changes code runs each test of the repository that `Checks:` leaves out. Security scan. Placeholder scan (TBD/TODO, names used before definition).
+7. When the prompt names the difference of the spec and the difference of the plan, answer one more question: does a task that stays as it was contradict the new spec? Report such a task as a finding.
 
 APPROVE is a valid verdict. Your final message is the JSON report of the report contract below, and nothing else.
 
@@ -37,7 +38,7 @@ Your final hand-back is one bare JSON object with no Markdown fence and no text 
   "scope": "task | re-review | branch | plan",
   "verdict": "approve | changes_requested | blocked",
   "findings": [{
-    "id": "", "title": "", "severity": "critical | important | minor",
+    "id": "<one unique word with no space, such as F1>", "title": "", "severity": "critical | important | minor",
     "kind": "spec | quality | security",
     "where": "", "what": "", "why": "",
     "in_task": true, "state": "open | addressed | not_addressed",

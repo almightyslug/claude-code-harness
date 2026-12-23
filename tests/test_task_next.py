@@ -12,7 +12,7 @@ from pathlib import Path
 
 from tests.driver_helpers import (
     issued_prompt,
-    PLAN_REL, SID, DriverRepo, accept_fixes, driver_repo_for, git, implementer_report, lines, run_driver, state, values,
+    PLAN_REL, PLAN_TEXT, SID, DriverRepo, accept_fixes, driver_repo_for, git, implementer_report, lines, run_driver, state, values,
 )
 from tests.helpers import HOOKS, TOOLS
 
@@ -20,6 +20,7 @@ sys.path.insert(0, str(HOOKS))
 sys.path.insert(0, str(TOOLS))
 import task_driver  # noqa: E402
 from _findings_log import STAGE_DECIDED, log_path  # noqa: E402
+from _stage_questions import Stopped  # noqa: E402
 
 CMD = "python3 ~/.claude/tools/stage.py task"
 PRACTICES = " Practices: read ~/.claude/practices/common.md before you start."
@@ -40,6 +41,11 @@ ALREADY_RUNS = (
     "or clear the mark with stage.py task reset."
 )
 NO_DISPATCH = "no dispatch is issued for this plan task. Run stage.py task next."
+
+
+def refused(path: str) -> dict:
+    """Return what the driver reads of the record of a file that the stage refused."""
+    return {"kind": "file", "path": path, "outcome": "refuse"}
 
 
 def claim_worker(folder: str, barrier, queue) -> None:
@@ -441,9 +447,7 @@ class TaskNextTest(DriverTest):
         self.assertEqual(self.ledger(d).count("Task 3: complete"), 1)
 
         self.write_decisions(d)
-        summary = ("summary: The stage decided 3 things without you (2 files, 1 questions). "
-                   "You get the list before the merge.")
-        self.assertEqual(lines(self.next_ok(d)), ["task 3 of 3: complete", "action: done", summary])
+        self.assertEqual(lines(self.next_ok(d)), ["task 3 of 3: complete", "action: done"])
 
         d = self.make()
         self.next_ok(d)
@@ -452,6 +456,43 @@ class TaskNextTest(DriverTest):
         self.assertEqual(lines(cp)[:2], ["task 2 of 3: implement", "action: self"])
         self.assertEqual(self.ledger(d)[-2:], ["Task 1: complete", "Task 2: start"])
         self.assertEqual(state(d)["task"], 2)
+
+    def test_stopped_task(self):
+        dangerous = json.dumps({"result": "path", "level": "critical"})
+        failed = {"checks_failed": {"where": "w", "cause": "c"}}
+        stopped = {"phase": "blocked", "return_phase": "fix", "cause": "c", "round": 1}
+        rows = [
+            ("a task in work", {}, "", None),
+            ("a task that waits for outcomes", {"phase": "decision", "return_phase": "implement"}, "", None),
+            ("a blocked task", stopped, "", Stopped(1, "task-1-stopped", None, False)),
+            ("failed checks", {"phase": "checks", **failed}, "", Stopped(1, "task-1-stopped", None, False)),
+            ("failed checks with a refused protected file",
+             {"phase": "checks", **failed, "settled": [refused("CLAUDE.md")]}, "",
+             Stopped(1, "task-1-stopped", None, False)),
+            ("a protected file", {**stopped, "settled": [refused("CLAUDE.md")]}, "",
+             Stopped(1, "file:CLAUDE.md", "CLAUDE.md", False)),
+            ("a file that is not protected",
+             {**stopped, "settled": [refused("src/x.py")], "offered_file": "src/x.py"}, "",
+             Stopped(1, "task-1-stopped", "src/x.py", False)),
+            ("a dangerous defect", stopped, f"## F1. T\n\n- Class: a\n- Assessment: {dangerous}\n",
+             Stopped(1, "task-1-stopped", None, True)),
+        ]
+        for name, fields, fix_text, expected in rows:
+            with self.subTest(name):
+                d = self.make()
+                self.next_ok(d)
+                self.set_task(d, 1, **fields)
+                (d.workspace / "task-1-fix-round-1.md").write_text(fix_text)
+                self.assertEqual(task_driver.stopped_task(d.folder, d.repo), expected)
+
+    def test_stopped_task_without_a_task(self):
+        d = self.make()
+        self.assertIsNone(task_driver.stopped_task(d.folder, d.repo))
+        self.next_ok(d)
+        data = state(d)
+        data["task"] = 2
+        (d.folder / "driver.json").write_text(json.dumps(data))
+        self.assertIsNone(task_driver.stopped_task(d.folder, d.repo))
 
     def test_refusals(self):
         d = self.make()
@@ -485,6 +526,97 @@ class TaskNextTest(DriverTest):
         d = self.make()
         cp = run_driver(d, "next", "--plan", "docs/none.md")
         self.assertEqual(cp.returncode, 64, cp.stderr)
+
+
+class ChangedPlanTest(DriverTest):
+    """The driver goes on from its place after an update of the plan."""
+
+    HEAD = PLAN_TEXT.split("### Task 1:")[0]
+    DONE_SCRIPT = '#!/usr/bin/env bash\ntouch "{}"\n'
+
+    def task(self, number: int, text: str = "Do it.") -> str:
+        return f"### Task {number}: T{number}\n\n**Model:** sonnet\n\n{text}\n"
+
+    def write_plan(self, d: DriverRepo, *numbers: int, **texts: str) -> None:
+        """Write a plan of the numbered tasks; t3 is another text for task 3."""
+        tasks = [self.task(number, texts.get(f"t{number}", "Do it.")) for number in numbers]
+        self.plan(d).write_text(self.HEAD + "\n---\n\n".join(tasks))
+
+    def at(self, current: int, phase: str | None) -> DriverRepo:
+        """Return a repository with a plan of 5 tasks: those below current are complete, current is in the phase."""
+        d = self.make()
+        self.write_plan(d, 1, 2, 3, 4, 5)
+        self.next_ok(d, "--from", str(current))
+        data = state(d)
+        task = data["tasks"].pop(str(current))
+        data["tasks"] = {str(number): {**task, "phase": "complete"} for number in range(1, current)}
+        if phase:
+            data["tasks"][str(current)] = {**task, "phase": phase, "round": 1, "implementer": "agent-impl"}
+            (d.workspace / f"task-{current}-fix-round-1.md").write_text("# Fix round\n")
+        data["issued"] = None
+        (d.folder / "driver.json").write_text(json.dumps(data))
+        return d
+
+    def test_the_next_action(self):
+        rows = [
+            ("a changed task that did not start", 3, None, (1, 2, 3, 4, 5), {"t3": "Other."}, 3, "implement"),
+            ("a new task in place of the next ones", 3, None, (1, 2, 4), {}, 4, "implement"),
+            ("a later task changed", 3, "fix", (1, 2, 3, 4, 5), {"t4": "Other."}, 3, "fix"),
+            ("a new task after the last one in work", 5, "fix", (1, 2, 3, 4, 5, 6), {}, 5, "fix"),
+            ("the later tasks removed", 3, "fix", (1, 2, 3), {}, 3, "fix"),
+            ("a new task after the end", 5, "complete", (1, 2, 3, 4, 5, 6), {}, 6, "implement"),
+        ]
+        for name, current, phase, numbers, texts, number, shown in rows:
+            with self.subTest(name):
+                d = self.at(current, phase)
+                self.write_plan(d, *numbers, **texts)
+                cp = self.next_ok(d)
+                self.assertEqual(lines(cp)[0], f"task {number} of {len(numbers)}: {shown}")
+                self.assertEqual(values(cp, "action"), ["resume" if shown == "fix" else "dispatch"])
+                self.assertEqual(state(d)["task"], number)
+                self.assertEqual(state(d)["plan_sha256"], hashlib.sha256(self.plan(d).read_bytes()).hexdigest())
+                if shown == "implement":
+                    self.assertEqual(Path(self.brief(d, number)).read_text(),
+                                     task_driver.task_block(self.plan(d).read_text(), number))
+
+    def test_a_changed_text_of_the_task_in_work_waits_for_a_reset(self):
+        d = self.at(3, "fix")
+        self.write_plan(d, 1, 2, 3, 4, 5, t3="Do it. And more.")
+        self.assertEqual(lines(self.next_ok(d)), [
+            "task 3 of 5: fix", "action: wait",
+            f"note: The text of task 3 changed in the plan. Run {CMD} reset --plan {PLAN_REL}.",
+        ])
+
+    def test_no_new_task_after_the_end(self):
+        d = self.at(5, "complete")
+        ledger = d.workspace / "progress.md"
+        ledger.write_text("Task 5: complete\nA line of a later stage\n")
+        self.write_plan(d, 1, 2, 3, 4, 5)
+        self.plan(d).write_text(self.plan(d).read_text().replace("**Spec:**", "A new line.\n\n**Spec:**"))
+        for _ in range(2):
+            self.assertEqual(lines(self.next_ok(d)), ["task 5 of 5: complete", "action: done"])
+            self.assertEqual(self.ledger(d), ["Task 5: complete", "A line of a later stage"])
+
+    def test_the_checks_of_the_first_command_after_the_update(self):
+        for name, current, phase, numbers, pushes, after in (
+            ("a new last task", 5, "complete", (1, 2, 3, 4, 5, 6), True, "Task 6: complete"),
+            ("a task in work that is now the last one", 3, "checks", (1, 2, 3), True, "Task 3: complete"),
+            ("a task in work with later tasks", 3, "checks", (1, 2, 3, 4), False, "Task 4: start"),
+        ):
+            with self.subTest(name):
+                d = self.at(current, phase)
+                self.write_plan(d, *numbers)
+                pushed = d.repo.parent / "pushed"
+                (d.home / ".claude" / "tools" / "task-done.sh").write_text(self.DONE_SCRIPT.format(pushed))
+                if phase == "complete":
+                    self.next_ok(d)
+                    self.set_task(d, 6, phase="checks")
+                done = run_driver(d, "checks", "--plan", PLAN_REL)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(pushed.exists(), pushes)
+                self.assertEqual(self.ledger(d)[-1], after)
+                if not pushes:
+                    self.assertEqual(self.ledger(d)[-2], "Task 3: complete")
 
 
 class ClaimTest(DriverTest):
@@ -564,6 +696,15 @@ class ClaimTest(DriverTest):
         (d.folder / "execution.json").write_text(json.dumps({"status": "running", "session_id": SID}))
         (d.folder / "driver.json").unlink()
         self.assertIsNone(task_driver.driver_folder(str(d.repo), SID))
+
+
+class TaskTextTest(unittest.TestCase):
+    def test_the_lines_between_two_tasks_belong_to_neither(self):
+        text = "### Task 1: One\n\nBefore.\n\n---\n\nThe last sentence."
+        for end in ("", "\n", "\n\n \n", "\n\n---\n\n", "\n---"):
+            with self.subTest(end):
+                self.assertEqual(task_driver.task_text(text + end), text)
+        self.assertEqual(task_driver.task_text(""), "")
 
 
 if __name__ == "__main__":

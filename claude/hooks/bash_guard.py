@@ -13,6 +13,7 @@ while its prompt is open is denied, a guard folder asks on every run, and the
 first write to other agent configuration in a session and project asks. A
 session with a stage grant passes the guard paths. Every ask of one command
 shows in one joined prompt. `short-path.py approve` asks on every run, with the counts of the change.
+An approval of the spec stage or of the short path is denied unless it is the whole command in its plain form.
 PostToolUse marks a released or deferred entry done and writes the approval marks
 that config_gate.py also reads: one per approved guard file, and the session marker
 for other configuration; PostToolUseFailure marks a released or deferred entry failed
@@ -35,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import NamedTuple
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -50,9 +52,10 @@ except Exception as _exc:
 try:
     from _destructive import _SHELLS, Verdict, _shell_args, classify  # noqa: E402
     from _paths import (  # noqa: E402
-        FOLDER_TEXT, GUARD_TEXT, HOME, REPEAT_TEXT, SEPARATE_TEXT, STAGE_SESSION_VAR, STATE_DIR, approve_guards,
-        cleanup, focus_allows, focus_denial, focus_file, guard_asks, guard_hits, has_grant, is_protected, load_focus,
-        main_repo_root, marker_path, marker_root, plain_word, release_prompt, ungranted_guards, unreadable_focus,
+        FOLDER_TEXT, GUARD_TEXT, HOME, REPEAT_TEXT, SEPARATE_TEXT, STAGE_SESSION_VAR, STATE_DIR, TOOLS_DIR,
+        approve_guards, cleanup, focus_allows, focus_denial, focus_file, guard_asks, guard_hits, has_grant,
+        is_protected, load_focus, main_repo_root, marker_path, marker_root, plain_word, release_prompt,
+        ungranted_guards, unreadable_focus,
     )
     from _shell import TMP_MARKER, ParseError, Segment, command_word, expand, parse, substitutions  # noqa: E402
     _PARSER_READY = True
@@ -68,12 +71,27 @@ except Exception as _exc:
 _GIT_OPTIONS_WITH_ARG = {"-c", "--git-dir", "--work-tree", "--namespace"}
 _HEREDOC_MESSAGE = re.compile(r"\$\(\s*cat\s*<<-?\s*(['\"]?)(\w+)\1[ \t]*\n(.*?)\n[ \t]*\2[ \t]*\n?\s*\)", re.S)
 _SHORT_MESSAGE_FLAGS = re.compile(r"-[a-zA-Z]*m")
-_SPEC_APPROVE = re.compile(r"spec\s+approve\b")
-_SPEC_APPROVE_KIND = re.compile(r"spec\s+approve\s+(contract|coverage|no-ux|logic-review|no-analyzers)\b")
-_SPEC_OPTION = re.compile(r"--spec\s+(\S+)")
+_SPEC_APPROVE = re.compile(r"""spec[\s'"\\,]+approve\b""")
+_SPEC_APPROVE_DENIAL = (
+    "run each approval of the spec stage as its own Bash call, with nothing before or after it, in exactly this form: "
+    "python3 ~/.claude/tools/stage.py spec approve <kind> --spec <spec>"
+)
+_SPEC_APPROVE_TEXT_ONLY = (
+    "this command holds the text of a spec approval, and the prompt cannot tell what the command approves. It can "
+    "approve the finished spec of a cycle, and then the plan, the code and the final review follow each other "
+    "without your approval. Decline, unless the command only handles this text."
+)
+# The shell expands ~ only at the start of a word, so a word has one of the two leads.
+_LITERAL_LEAD = re.compile(r"^(?:~/|--[a-z]+=)")
 _APPROVE_WORD = re.compile(r"\bapprove\b")
-_REPO_OPTION = re.compile(r"--repo(?:=|\s+)(\S+)")
-_TYPE_OPTION = re.compile(r"--type(?:=|\s+)([a-z]+)\b")
+_SHORT_PATH_DENIAL = (
+    "run a short path approval as its own Bash call, with nothing before or after it, in exactly this form: "
+    "python3 ~/.claude/tools/short-path.py approve [--repo <folder>] [--type <type>]"
+)
+_SHORT_PATH_TEXT_ONLY = (
+    "this command holds the text of a short path approval, and the prompt cannot tell which change the command "
+    "lets the agent commit. Decline, unless the command only handles this text."
+)
 _GUARD_PATH = re.compile(r"[A-Za-z0-9._/-]+", re.ASCII)
 _SHORT_PATH_TOOL = "~/.claude/tools/short-path.py"
 _SHORT_PATH_TIMEOUT = 10
@@ -90,17 +108,24 @@ _SPEC_APPROVE_TEXTS = {
         "this records that the plan stage of {name} may start although Jev returned {count} errors. "
         "Declining records nothing."
     ),
-    "no-ux": (
-        "this records that the spec of {name} changes nothing a user sees, so the UX review is skipped. "
-        "Declining records nothing."
-    ),
     "logic-review": (
         "this records that you decided the findings that are open after round 2 of the logic review "
         "of {name}. Declining records nothing."
     ),
-    "no-analyzers": (
-        "this records that the plan check of {name} skips the analyzer check for this cycle. "
-        "Declining records nothing."
+    "spec": (
+        "this approves the finished spec of {name}. {change} After this, the plan, the code and the final review "
+        "follow each other without your approval. They wait for you only when a question comes back, when a "
+        "protected file is needed, or when a dangerous security finding needs your decision. If the plan edits "
+        "~/.claude, you are asked for that permission at the start of the code and of the final review. "
+        "{plan}Declining records nothing."
+    ),
+}
+_SPEC_CHANGE_TEXTS = {
+    "yes": "The spec says that it changes what a user sees or does.",
+    "no": "The spec says that it changes nothing that a user sees or does, so no UX review ran.",
+    None: (
+        "It could not be read whether the spec changes something for a user. Decline, and ask the agent to "
+        "check the path and the line User-visible change."
     ),
 }
 _SPEC_APPROVE_GENERIC = "this records an approval of the spec stage. Declining records nothing."
@@ -553,52 +578,69 @@ def _link_dirs(args: list[str]) -> list[str]:
 
 
 GRANT_FLAG = "--grant-config"
-_STAGE_FORM = re.compile(r"stage\.py['\"]?\s+(start|resume)\s+([\w-]+)")
+_STAGE_NAME = re.compile(r"[a-z][a-z-]*")
+_GRANT_TEXT_ONLY = (
+    f"this command holds {GRANT_FLAG}, the flag that gives a stage session the right to edit "
+    "agent configuration (~/.claude, .claude/, CLAUDE.md). Declining runs nothing."
+)
 
 
-def _is_grant_word(word: str | None) -> bool:
-    return word is not None and (word == GRANT_FLAG or word.startswith(GRANT_FLAG + "="))
-
-
-def _holds_grant_flag(command: str, cwd: str) -> bool:
-    """Return whether the command text or any word of a segment that runs is the grant flag."""
-    if GRANT_FLAG in command:
-        return True
+def _visits(command: str, cwd: str) -> list[_Visit]:
+    """Return each segment that the command runs, nested ones included; invalid shell ends the list."""
     visits: list[_Visit] = []
     try:
         write_targets(parse(command), {}, cwd, visits)
     except ParseError:
-        return False
-    for visit in visits:
-        if any(_is_grant_word(word) for word in visit.seg.argv):
-            return True
-        if any(_is_grant_word(expand(raw, visit.env)) for raw in visit.seg.raw_argv):
-            return True
-    return False
+        return visits
+    return visits
 
 
-def _grant_reason(command: str) -> str:
-    match = _STAGE_FORM.search(command)
-    if match is None:
-        return (
-            f"this command holds {GRANT_FLAG}, the flag that gives a stage session the right to edit "
-            "agent configuration (~/.claude, .claude/, CLAUDE.md). Declining runs nothing."
-        )
-    verb = "starts" if match.group(1) == "start" else "continues"
+def _words(visit: _Visit) -> list[str]:
+    """Return the expanded words of a segment; a word that does not resolve keeps its dequoted text."""
+    expanded = (expand(raw, visit.env) for raw in visit.seg.raw_argv)
+    return [word if value is None else value for word, value in zip(visit.seg.argv, expanded)]
+
+
+def _tool_words(visit: _Visit, tool: str) -> list[str]:
+    """Return the words after the first word that names the file of the tool."""
+    words = _words(visit)
+    names = [os.path.basename(word) for word in words]
+    return words[names.index(tool) + 1:] if tool in names else []
+
+
+def _is_grant_word(word: str) -> bool:
+    return word == GRANT_FLAG or word.startswith(GRANT_FLAG + "=")
+
+
+def _grant_reason(visit: _Visit) -> str:
+    verb, stage = [*_tool_words(visit, "stage.py"), "", ""][:2]
+    if verb not in ("start", "resume") or not _STAGE_NAME.fullmatch(stage):
+        return _GRANT_TEXT_ONLY
     return (
-        f"this {verb} the {match.group(2)} stage with the right to edit agent configuration "
-        "(~/.claude, .claude/, CLAUDE.md) until the stage ends, because the plan edits such files. "
+        f"this {'starts' if verb == 'start' else 'continues'} the {stage} stage with the right to edit agent "
+        "configuration (~/.claude, .claude/, CLAUDE.md) until the stage ends, because the plan edits such files. "
         "Declining starts nothing."
     )
 
 
-def _installer_reason(command: str, cwd: str) -> str | None:
-    """Return the ask text when the command runs the install.sh of a harness checkout, else None."""
-    visits: list[_Visit] = []
-    try:
-        write_targets(parse(command), {}, cwd, visits)
-    except ParseError:
-        return None
+def _grant_reasons(command: str, visits: list[_Visit]) -> list[str]:
+    """Return one prompt text for each stage that gets the grant flag, and one for a flag outside these calls."""
+    reasons: list[str] = []
+    rest = command
+    for visit in visits:
+        flags = [_is_grant_word(word) for word in _words(visit)]
+        if any(flags):
+            reasons.append(_grant_reason(visit))
+            others = [raw for raw, is_flag in zip(visit.seg.raw_argv, flags) if not is_flag]
+            rest = " ".join([rest.replace(visit.seg.raw, ""), *others])
+    if GRANT_FLAG in rest:
+        reasons.append(_GRANT_TEXT_ONLY)
+    return list(dict.fromkeys(reasons))
+
+
+def _installer_reasons(visits: list[_Visit]) -> list[str]:
+    """Return one ask text for each effect of the install.sh of a harness checkout that the command runs."""
+    reasons: list[str] = []
     previous: list[str] | None = None
     for visit in visits:
         argv = command_word(visit.seg)
@@ -614,12 +656,13 @@ def _installer_reason(command: str, cwd: str) -> str | None:
             continue
         if "--link-only" in hit:
             dirs = ", ".join(_link_dirs(hit))
-            return (
+            reasons.append(
                 f"this command links ~/.claude, guards included, into {dirs}; "
                 f"approve only if {dirs} is a config folder of yours."
             )
-        return "this command replaces the guards in ~/.claude with the files of the repository"
-    return None
+        else:
+            reasons.append("this command replaces the guards in ~/.claude with the files of the repository")
+    return list(dict.fromkeys(reasons))
 
 
 def _git_call(argv: list[str], cwd: str) -> tuple[str, list[str], str] | None:
@@ -838,27 +881,71 @@ def _json_object(path: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _spec_approve_reason(command: str, cwd: str) -> str:
-    """Return the prompt text for a spec approval command; unreadable files show ? in the counts."""
-    kind = _SPEC_APPROVE_KIND.search(command)
-    option = _SPEC_OPTION.search(command)
-    if not kind or not option:
+def _spec_sentences(spec_arg: str, cwd: str) -> tuple[str, str]:
+    """Return the prompt sentences about the user-visible change and about a plan for an earlier version."""
+    sys.path.insert(0, TOOLS_DIR)
+    try:
+        from spec_steps import PLAN_EXISTS, has_earlier_plan, locate, user_visible_change
+        cycle = locate(spec_arg, Path(cwd))
+        change = _SPEC_CHANGE_TEXTS[user_visible_change(cycle.spec)]
+        return change, f"{PLAN_EXISTS} " if has_earlier_plan(cycle.folder, cycle.spec) else ""
+    except Exception:
+        # The prompt itself tells the owner to decline.
+        return _SPEC_CHANGE_TEXTS[None], ""
+
+
+def _is_literal(raw: str) -> bool:
+    return plain_word(_LITERAL_LEAD.sub("", raw))
+
+
+def _plain_call(command: str, tool: str) -> Segment | None:
+    """Return the segment when a command is one `python3 <path>/<tool>` call of literal words and nothing else."""
+    segment = parse(command)[0]
+    raw_argv = segment.raw_argv
+    if " ".join(raw_argv) != command.strip() or raw_argv[0] != "python3":
+        return None
+    if not all(map(_is_literal, raw_argv)):
+        return None
+    return segment if os.path.basename(expand(raw_argv[1], {}) or "") == tool else None
+
+
+def _spec_approval(command: str, cwd: str, visits: list[_Visit]) -> tuple[str, str] | None:
+    """Return the decision and its text for a command that holds a spec approval, else None."""
+    if not any("approve" in _tool_words(visit, "stage.py") for visit in visits):
+        if "stage.py" in command and _SPEC_APPROVE.search(command):
+            return "ask", _SPEC_APPROVE_TEXT_ONLY
+        return None
+    call = _plain_call(command, "stage.py")
+    if call is None or len(call.argv) != 7 or call.raw_argv[2:4] != ["spec", "approve"]:
+        return "deny", _SPEC_APPROVE_DENIAL
+    kind, option, _ = call.argv[4:]
+    if option != "--spec":
+        return "deny", _SPEC_APPROVE_DENIAL
+    return "ask", _spec_approve_reason(kind, expand(call.raw_argv[6], {}) or "", cwd)
+
+
+def _spec_approve_reason(kind: str, spec_arg: str, cwd: str) -> str:
+    """Return the prompt text for a spec approval; unreadable files show ? in the counts."""
+    if kind not in _SPEC_APPROVE_TEXTS:
         return _SPEC_APPROVE_GENERIC
-    spec = os.path.realpath(os.path.join(cwd, option.group(1).strip("'\"")))
+    spec = os.path.realpath(os.path.join(cwd, spec_arg))
     base = os.path.basename(spec)
     name = base[: -len("-design.md")] if base.endswith("-design.md") else base
     shown: object = "?"
-    if kind.group(1) == "contract":
+    change = plan = ""
+    if kind == "contract":
         items = _json_object(os.path.join(os.path.dirname(spec), f"{name}-contract.json")).get("items")
         if isinstance(items, list):
             shown = sum(1 for item in items if isinstance(item, dict) and "question" not in item)
-    elif kind.group(1) == "coverage":
+    elif kind == "coverage":
         repo = main_repo_root(cwd)
         jev = _json_object(os.path.join(repo, ".superpowers", "stages", name, "spec.json")).get("jev") if repo else None
         errors = jev.get("errors") if isinstance(jev, dict) else None
         if isinstance(errors, int) and not isinstance(errors, bool):
             shown = errors
-    return _SPEC_APPROVE_TEXTS[kind.group(1)].format(name=name, count=shown)
+    elif kind == "spec":
+        change, plan = _spec_sentences(spec_arg, cwd)
+    return _SPEC_APPROVE_TEXTS[kind].format(name=name, count=shown, change=change, plan=plan)
 
 
 def _short_path_counts(folder: str, change_type: list[str]) -> str | None:
@@ -885,13 +972,41 @@ def _short_path_counts(folder: str, change_type: list[str]) -> str | None:
     return "; ".join(parts) + "."
 
 
-def _short_path_reason(command: str, cwd: str) -> str:
-    """Return the prompt text for short-path.py approve; an unreadable change shows ? in the counts."""
-    option = _REPO_OPTION.search(command)
-    folder = os.path.join(cwd, os.path.expanduser(option.group(1).strip("'\""))) if option else cwd
+def _short_path_options(call: Segment) -> dict[str, str] | None:
+    """Return the words of a short path approval by option name, or None when a word is not of the accepted form."""
+    options: dict[str, str] = {}
+    raws = iter(call.raw_argv[2:])
+    for raw in raws:
+        name, equals, value = raw.partition("=")
+        if raw not in ("approve", "--"):
+            if name not in ("--repo", "--type"):
+                return None
+            value = value if equals else next(raws, "")
+            if not value:
+                return None
+        if name in options:
+            return None
+        options[name] = expand(value, {}) or ""
+    return options if "approve" in options else None
+
+
+def _short_path_approval(command: str, cwd: str, visits: list[_Visit]) -> tuple[str, str] | None:
+    """Return the decision and its text for a command that holds a short path approval, else None."""
+    if not any("approve" in _tool_words(visit, "short-path.py") for visit in visits):
+        if "short-path.py" in command and _APPROVE_WORD.search(command):
+            return "ask", _SHORT_PATH_TEXT_ONLY
+        return None
+    call = _plain_call(command, "short-path.py")
+    options = _short_path_options(call) if call else None
+    if options is None:
+        return "deny", _SHORT_PATH_DENIAL
+    return "ask", _short_path_reason(os.path.join(cwd, options.get("--repo", "")), options.get("--type"))
+
+
+def _short_path_reason(folder: str, change_type: str | None) -> str:
+    """Return the prompt text for a short path approval; an unreadable change shows ? in the counts."""
     name = os.path.basename(main_repo_root(folder) or os.path.realpath(folder))
-    typed = _TYPE_OPTION.search(command)
-    counts = _short_path_counts(folder, ["--type", typed.group(1)] if typed else [])
+    counts = _short_path_counts(folder, ["--type", change_type] if change_type else [])
     lead = _SHORT_PATH_LEAD.format(name=name)
     return lead + (counts + _SHORT_PATH_TAIL if counts else _SHORT_PATH_UNREAD)
 
@@ -923,15 +1038,17 @@ def _pre_tool_use(command: str, cwd: str, git_root: str | None, root: str, sessi
     denial = _focus_denial(targets, words, root, session_id)
     if denial:
         return denial
-    if _holds_grant_flag(command, cwd):
-        once.append(_grant_reason(command))
-    if "stage.py" in command and _SPEC_APPROVE.search(command):
-        once.append(_spec_approve_reason(command, cwd))
-    if "short-path.py" in command and _APPROVE_WORD.search(command):
-        once.append(_short_path_reason(command, cwd))
-    installer = _installer_reason(command, cwd)
-    if installer and not has_grant(session_id or "no-session"):
-        once.append(installer)
+    visits = _visits(command, cwd)
+    once += _grant_reasons(command, visits)
+    for approval in (_spec_approval(command, cwd, visits), _short_path_approval(command, cwd, visits)):
+        if approval is None:
+            continue
+        kind, text = approval
+        if kind == "deny":
+            return _decision("deny", text)
+        once.append(text)
+    if not has_grant(session_id or "no-session"):
+        once += _installer_reasons(visits)
     guards, label = _config_targets(command, targets, unknown, cwd, root)
     files: list[str] = []
     if guards or label is not None:

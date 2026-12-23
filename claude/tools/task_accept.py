@@ -171,12 +171,12 @@ def read_report(ctx: task_driver.Context, running: dict, agent_id: str, file: st
 
 
 def numbered_findings(report: dict) -> dict:
-    """Return a copy of the report in which each string finding id is `finding <index>`, 1-based."""
+    """Return a copy of the report in which each string finding id is `finding-<index>`, 1-based."""
     findings = report.get("findings")
     if not isinstance(findings, list):
         return report
     numbered = [
-        {**item, "id": f"finding {index}"} if isinstance(item, dict) and isinstance(item.get("id"), str) else item
+        {**item, "id": f"finding-{index}"} if isinstance(item, dict) and isinstance(item.get("id"), str) else item
         for index, item in enumerate(findings, 1)
     ]
     return {**report, "findings": numbered}

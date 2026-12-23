@@ -3,16 +3,17 @@ from __future__ import annotations
 
 import json
 import shutil
-import sys
 import unittest
 
-from tests.helpers import TOOLS, temp_home
+from tests.helpers import temp_home
 from tests.stage_helpers import (
     APPROVED_ITEM,
     CONTRACT_REL,
     HAS_PROFILE_LIBS,
     NEEDS_PROFILE_LIBS,
+    QUESTION_ITEM,
     SPEC_REL,
+    approve_spec,
     build_spec_cycle,
     fake_claude,
     fake_node,
@@ -20,9 +21,6 @@ from tests.stage_helpers import (
     stage_repo,
 )
 from tests.test_stage_start import STAGE_DIR, result_file, tmp_dir, writes
-
-sys.path.insert(0, str(TOOLS))
-from spec_steps import STEP_NAMES  # noqa: E402
 
 PLAN_RESULT = writes("plan", "result", result_file("plan"))
 
@@ -38,58 +36,59 @@ class SpecGateCase(unittest.TestCase):
     def start_plan(self, *extra: str):
         return run_stage(["start", "plan", "--spec", SPEC_REL, *extra], self.repo, self.home, self.env)
 
-    def refusal(self, closed: int) -> str:
-        return (
-            "stage.py: the spec stage is not done: "
-            f"step {closed + 1} ({STEP_NAMES[closed]}) is open; run stage.py spec next\n"
-        )
+    def assert_unapproved(self, document: str, *extra: str) -> None:
+        proc = self.start_plan(*extra)
+        refusal = (f"stage.py: the owner has not approved the present version of {document}; "
+                   f"run stage.py spec next --spec {SPEC_REL}\n")
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (4, "", refusal))
 
 
 class TestSpecGate(SpecGateCase):
     def test_refused_for_each_open_step(self):
-        for closed in range(8):
+        for closed in range(9):
             with self.subTest(closed=closed):
                 if closed == 1 and not HAS_PROFILE_LIBS:
                     self.skipTest(NEEDS_PROFILE_LIBS)
                 build_spec_cycle(self.repo, closed)
-                proc = self.start_plan()
-                self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (4, "", self.refusal(closed)))
+                self.assert_unapproved(CONTRACT_REL if closed < 4 else SPEC_REL)
                 self.assertFalse((self.repo / STAGE_DIR / "plan.json").exists())
                 self.assertFalse((self.work / "calls.jsonl").exists())
                 self.assertFalse((self.work / "jev-calls.jsonl").exists())
 
     def test_changed_file_is_named(self):
-        build_spec_cycle(self.repo, 8)
+        build_spec_cycle(self.repo, 9)
         contract = self.repo / CONTRACT_REL
-        data = json.loads(contract.read_text())
         original = contract.read_text()
-        data["items"][0] = {**APPROVED_ITEM, "check": "the tool prints Z"}
-        contract.write_text(json.dumps(data, indent=2))
+        data = json.loads(original)
+        contract.write_text(json.dumps({**data, "items": [{**APPROVED_ITEM, "check": "the tool prints Z"}, QUESTION_ITEM]}))
+        self.assert_unapproved(CONTRACT_REL)
+        contract.write_text(json.dumps({**data, "items": [APPROVED_ITEM, {**QUESTION_ITEM, "check": "the tool keeps Z"}]}))
         proc = self.start_plan()
-        self.assertEqual(proc.returncode, 4)
-        self.assertTrue(
-            proc.stderr.endswith("; 2026-10-19-x-contract.json changed after the contract approval\n"), proc.stderr
-        )
+        self.assertEqual((proc.returncode, proc.stderr), (4, (
+            "stage.py: the spec stage is not done: step 6 (coverage) is open; run stage.py spec next; "
+            "2026-10-19-x-contract.json changed after the coverage check\n")))
         contract.write_text(original)
         spec = self.repo / SPEC_REL
         spec.write_text(spec.read_text() + "\nMore text.\n")
+        self.assert_unapproved(SPEC_REL)
+
+    def test_open_step_of_an_approved_spec_is_named(self):
+        build_spec_cycle(self.repo, 9)
+        (self.repo / SPEC_REL).write_text("# Spec with a format defect\n")
+        approve_spec(self.repo)
         proc = self.start_plan()
-        self.assertEqual(proc.returncode, 4)
-        self.assertTrue(
-            proc.stderr.endswith("; 2026-10-19-x-design.md changed after the coverage check\n"), proc.stderr
-        )
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (4, "", (
+            "stage.py: the spec stage is not done: step 5 (spec format) is open; run stage.py spec next\n")))
 
     def test_restart_runs_the_check(self):
-        build_spec_cycle(self.repo, 8)
+        build_spec_cycle(self.repo, 9)
         self.assertEqual(self.start_plan().returncode, 0)
         spec = self.repo / SPEC_REL
         spec.write_text(spec.read_text() + "\nMore text.\n")
-        proc = self.start_plan("--restart")
-        self.assertEqual(proc.returncode, 4)
-        self.assertIn("step 6 (", proc.stderr)
+        self.assert_unapproved(SPEC_REL, "--restart")
 
     def test_started_when_all_steps_closed(self):
-        build_spec_cycle(self.repo, 8)
+        build_spec_cycle(self.repo, 9)
         proc = self.start_plan()
         self.assertEqual((proc.returncode, proc.stderr), (0, ""))
         self.assertTrue((self.work / "calls.jsonl").exists())

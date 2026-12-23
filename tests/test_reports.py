@@ -277,6 +277,51 @@ class ValidatorTests(unittest.TestCase):
         report = reviewer(findings=[finding(**{"class": "Bad Label"})])
         self.assertTrue(any("class" in d for d in check(report, "task-reviewer")))
 
+    def test_finding_id_is_one_word(self):
+        want = ["findings[0] id must be one word with no space, such as F1"]
+        for scope in ("task", "re-review", "branch"):
+            for fid in ("", " ", "\t\n", "\u00a0", "F 1", "F1 ", " F1", "F1\n", "F1\u2003b", "F1\x1fb"):
+                with self.subTest(scope=scope, id=fid):
+                    self.assertEqual(defects_of(finding(id=fid), scope), want)
+            for fid in ("F1", "T6-1", "T2-R1-3", "K1", "P-1", "B1-plan-text", "literal-entry", "F1.", "#3"):
+                with self.subTest(scope=scope, id=fid):
+                    self.assertEqual(defects_of(finding(id=fid), scope), [])
+        self.assertEqual(defects_of(finding(id="", where="Task 3"), "plan"), want)
+        self.assertEqual(defects_of(finding(id="", severity="minor")), want)
+
+    def test_each_id_names_one_finding(self):
+        def item(fid, label, **over) -> dict:
+            return finding(id=fid, where="Task 3, src/a.py:3", **{"class": label, **over})
+
+        first, done = item("F1", "class-a"), {"state": "addressed"}
+        rows = [
+            ("two blocking findings", [first, item("F1", "class-b")], "findings[0] and findings[1]"),
+            ("a blocking and a minor finding", [first, item("F1", "class-b", severity="minor")],
+             "findings[0] and findings[1]"),
+            ("a finding outside the task", [first, item("F1", "class-b", in_task=False)],
+             "findings[0] and findings[1]"),
+            ("an open and an addressed finding", [first, item("F1", "class-b", **done)],
+             "findings[0] and findings[1]"),
+            ("two addressed findings", [first, item("F2", "class-b", **done), item("F2", "class-c", **done)],
+             "findings[1] and findings[2]"),
+            ("three findings", [first, item("F1", "class-b"), item("F2", "class-c"), item("F1", "class-d")],
+             "findings[0] and findings[1] and findings[3]"),
+            ("the class of another finding", [first, item("class-a", "class-b")], "findings[0] and findings[1]"),
+            ("the class of a later finding", [item("class-b", "class-a"), item("F2", "class-b")],
+             "findings[0] and findings[1]"),
+            ("ids of their own", [first, item("F2", "class-b")], None),
+            ("its own class", [item("class-a", "class-a"), item("F2", "class-b")], None),
+            ("addressed with its own class, and a new finding of the class",
+             [item("class-a", "class-a", **done), item("F2", "class-a")], None),
+            ("the class of an addressed finding", [item("class-b", "class-a"), item("F2", "class-b", **done)], None),
+        ]
+        for agent, (role, scope) in _reports.SCHEMA_AGENTS.items():
+            for name, findings, places in rows if role == "reviewer" else ():
+                with self.subTest(name, agent=agent):
+                    want = [f"{places} share an id: give each finding an id of its own that is not the class of "
+                            "another finding"] if places else []
+                    self.assertEqual(check(reviewer(scope=scope, findings=findings), agent), want)
+
     def test_outside_is_file_line_list(self):
         def defects(outside, scope="task", agent="task-reviewer"):
             return check(reviewer(scope=scope, findings=[finding(outside=outside)]), agent)

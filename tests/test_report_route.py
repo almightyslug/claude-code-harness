@@ -14,6 +14,7 @@ from tests.helpers import GIT_ENV, TOOLS, git, git_repo, write
 
 sys.path.insert(0, str(TOOLS))
 from _findings_log import entry_values, log_entry  # noqa: E402
+from _proposals import blocks  # noqa: E402
 
 SLUG = "plan-x"
 LOG_HEAD = """# Findings log: plan-x
@@ -292,6 +293,39 @@ class ReportRouteTest(unittest.TestCase):
         self.assertNotIn("Traceback", res.stderr)
         self.assertEqual(self.log.read_text(), before)
         self.assertFalse(self.workspace.exists())
+
+    def test_finding_with_an_unreadable_id_writes_nothing(self) -> None:
+        before = self.log.read_text()
+        for fid in ("", " ", "F 1", " F1", "F1\n"):
+            for rnd in (0, 2):
+                with self.subTest(id=fid, rnd=rnd):
+                    minor = finding("M1", severity="minor")
+                    res = self.task_route(self.report([minor, finding("I1", id=fid)]), rnd)
+                    self.assertEqual((res.returncode, res.stdout),
+                                     (1, "defect: findings[1] id must be one word with no space, such as F1\n"))
+                    self.assertEqual(self.log.read_text(), before)
+                    self.assertFalse(self.workspace.exists())
+
+    def test_a_shared_id_writes_nothing(self) -> None:
+        before = self.log.read_text()
+        first = finding("F1", **{"class": "class-a"})
+        rows = [("two blocking findings", [first, finding("F1", **{"class": "class-b"})]),
+                ("a minor finding", [first, finding("F1", severity="minor", **{"class": "class-b"})]),
+                ("the class of another finding", [first, finding("class-a", **{"class": "class-b"})])]
+        for name, findings in rows:
+            for rnd in (0, 2):
+                with self.subTest(name, rnd=rnd):
+                    res = self.task_route(self.report(findings), rnd)
+                    self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                    self.assertIn("defect: findings[0] and findings[1] share an id: ", res.stdout)
+                    self.assertEqual(self.log.read_text(), before)
+                    self.assertFalse(self.workspace.exists())
+
+    def test_the_fix_round_file_gives_back_each_valid_id(self) -> None:
+        ids = ["F1", "T6-1", "K1", "B1-plan-text", "F1.", "#3"]
+        findings = [finding(fid, **{"class": f"class-{number}"}) for number, fid in enumerate(ids)]
+        self.assertEqual(self.task_route(self.report(findings)).returncode, 0)
+        self.assertEqual([block.label for block in blocks(self.fix_file("task-2-fix-round-1.md").read_text())], ids)
 
     def test_non_object_report_refused(self) -> None:
         res = self.route("not json")
@@ -594,11 +628,35 @@ class ReportRouteTest(unittest.TestCase):
                 self.assertIn(f"- Ruling: {option}: RULING TEXT\n- Owner answer: {label}\n"
                               "- Cost if wrong: COST TEXT\n", self.log.read_text())
 
-    def test_rule_without_owner_answer_has_no_owner_line(self) -> None:
+    def test_rule_without_an_answer_has_no_answer_line(self) -> None:
+        for option in ("close", "accept"):
+            with self.subTest(option):
+                self.setUp()
+                self.stop()
+                res = self.rule("task-2-fix-round-2.md", "a-b", option, "--task", "2")
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertNotRegex(self.log.read_text(), "(?i)(owner|stage) answer:")
+
+    def test_rule_with_a_stage_answer(self) -> None:
+        for option in ("close", "accept", "drop"):
+            with self.subTest(option):
+                self.setUp()
+                self.stop()
+                res = self.rule("task-2-fix-round-2.md", "a-b", option, "--task", "2", "--stage-answer", "Label")
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertIn(f"- Ruling: {option}: RULING TEXT\n- Stage answer: Label\n- Cost if wrong: COST TEXT\n",
+                              self.log.read_text())
+
+    def test_rule_refuses_two_answers_and_a_broken_stage_answer(self) -> None:
         self.stop()
-        res = self.rule("task-2-fix-round-2.md", "a-b", "close", "--task", "2")
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertNotIn("- Owner answer:", self.log.read_text())
+        before = self.log.read_bytes()
+        for answers in (("--stage-answer", "x", "--owner-answer", "x"), ("--stage-answer", " "),
+                        ("--stage-answer", "a\nb")):
+            with self.subTest(answers):
+                res = self.rule("task-2-fix-round-2.md", "a-b", "close", "--task", "2", *answers)
+                self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+                self.assertIn("--stage-answer", res.stderr)
+                self.assertEqual(self.log.read_bytes(), before)
 
     def test_rule_text_stays_on_one_line_of_the_log(self) -> None:
         self.stop()

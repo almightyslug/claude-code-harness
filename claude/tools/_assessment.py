@@ -30,6 +30,7 @@ LAST_ROUND = 2
 OUTSIDE_REASON = "the defect is older than this work and outside its task"
 ROUNDS_REASON = "two fix rounds did not close it"
 FIX = "Fix it now"
+CLOSE_CLASS = "Close the class"
 RECORD = "Record it in the local list"
 LEAVE = "Leave it recorded"
 ACCEPT = "It is meant to be so"
@@ -99,8 +100,11 @@ def place(finding: dict, found: str, rnd: int) -> Place:
 
 def options(finding: dict, model: Model | None, recorded: bool) -> list[str]:
     """Return the answers that the owner can give about the finding, the recommended one first."""
+    first = [FIX, RECORD]
+    if recorded:
+        first = [FIX, LEAVE] if finding["in_task"] else [LEAVE, FIX]
     can_accept = model is not None and model.takes_limits and finding["assessment"]["component"] != NO_COMPONENT
-    return [*([LEAVE, FIX] if recorded else [FIX, RECORD]), *([ACCEPT] if can_accept else []), REJECT]
+    return [*first, *([ACCEPT] if can_accept else []), REJECT]
 
 
 def assessment_line(finding: dict, found: str) -> str:

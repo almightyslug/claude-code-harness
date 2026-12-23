@@ -56,6 +56,12 @@ class AgentFilesTest(unittest.TestCase):
             self.assertEqual(fields["name"], name)
             self.assertIn(SCHEMA_TEXT[role], body)
 
+    def test_reviewers_know_the_form_of_a_finding_id(self):
+        for name, (role, _scope) in SCHEMA_AGENTS.items():
+            if role == "reviewer":
+                with self.subTest(agent=name):
+                    self.assertIn('"id": "<one unique word with no space, such as F1>", "title"', read_agent(name)[1])
+
     def test_agents_explain_the_topics_of_their_schema(self):
         for name, (role, _scope) in SCHEMA_AGENTS.items():
             if name == "proposal-reviewer":
@@ -77,7 +83,8 @@ class AgentFilesTest(unittest.TestCase):
                     for name in ("task-reviewer", "re-reviewer")]
         self.assertEqual(sections[0].strip(), sections[1].strip())
         for needle in ("`beyond-plan`", "`decided by the stage`", "`decided by the owner`",
-                       "The Status comes from the prompt alone.", "hand back a decision with this topic"):
+                       "The Status comes from the prompt alone.",
+                       "Report a finding when the result of a settled question contradicts the spec."):
             self.assertIn(needle, sections[0])
         self.assertIn("a `beyond-plan` finding as a new finding with `state` `open`", read_agent("re-reviewer")[1])
 
@@ -85,6 +92,12 @@ class AgentFilesTest(unittest.TestCase):
         self.assertIn(
             "A prompt can list settled items. Use them as decided: hand back a request or a question only when it is "
             "not in the list. Take a change out when a `beyond-plan` finding asks for it.",
+            read_agent("implementer")[1])
+
+    def test_implementer_knows_who_settles(self):
+        self.assertIn(
+            "The first entry of `options` is the one that you recommend. The stage settles each question, and it "
+            "refuses each protected file.",
             read_agent("implementer")[1])
 
     def test_reviewers_name_class_labels(self):
@@ -168,6 +181,7 @@ class AgentFilesTest(unittest.TestCase):
         rules = [line for line in read_agent("branch-reviewer")[1].splitlines() if "- Refused proposals:" in line]
         self.assertEqual(len(rules), 1)
         self.assertIn("`gone`", rules[0])
+        self.assertIn("no line `- Owner answer:` and no line `- Stage answer:`", rules[0])
 
     def test_proposal_reviewer_sends_parked_items_into_the_notes(self):
         self.assertIn("Every item that SCOPE sends under Parked goes into `notes`",
@@ -224,6 +238,12 @@ class AgentFilesTest(unittest.TestCase):
         body = read_agent("plan-reviewer")[1]
         for needle in (*FIX_SIZES, "A plan review has no `assessment`"):
             self.assertIn(needle, body)
+
+    def test_plan_reviewer_checks_the_tasks_that_an_update_left(self):
+        self.assertIn(
+            "When the prompt names the difference of the spec and the difference of the plan, answer one more "
+            "question: does a task that stays as it was contradict the new spec? Report such a task as a finding.",
+            read_agent("plan-reviewer")[1])
 
     def test_implementer_reads_practices(self):
         body = read_agent("implementer")[1]

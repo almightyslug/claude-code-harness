@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "hooks"))
+from _paths import marker_root  # noqa: E402
 from _state import state_lock  # noqa: E402
 
 STAGE_DECIDED = "decided by the stage"
@@ -22,19 +24,25 @@ SECURITY_QUESTION = "security question"
 CLOSED = "closed"
 STOP_ACCEPTED = "accepted by the owner"
 LIMIT_ACCEPTED = f"{CLOSED}: {STOP_ACCEPTED}"
+OWNER_KEPT = "the owner kept "
 FIXED = "fixed"
 CLASS_STOP = "class stop"
 OPEN_AFTER_CAP = "open after cap"
 NEEDS_ANSWER = (SECURITY_QUESTION, OPEN_AFTER_CAP)
 OPEN_STATUSES = (*NEEDS_ANSWER, TECH_DEBT)
+OWNER_ANSWER = "Owner answer"
+STAGE_ANSWER = "Stage answer"
+EARLIER_ANSWER = "Earlier stage answer"
+FOLLOWS = "Follows"
+FINAL_REVIEW = "final review"
 JUDGEMENT = ("component", "class", "result", "level")
-ENTRY_HEADING = re.compile(r"^## F(\d+)\. (.*)$")
 # Each key that the entry of a finding, and of a settled item, can have; put_entry keeps a line with another key
 # as a line by hand.
 ENTRY_KEYS = ("Where", "What is wrong", "Risk", "Cost", "Source", "Class", "Status", "Assessment", "Reason",
               "Asked by", "Missing facts", "Recorded before", "Changed", "Lines", "Fix round",
               "Refused proposals", "Refused because", "Counts for", "Earlier ids", "Options")
-SETTLED_KEYS = ("File", "Question", "Choice", "Why", "Cost if wrong", "Owner answer", "Source", "Status")
+SETTLED_KEYS = ("File", "Question", "Choice", "Other options", "Why", "Cost if wrong", "Owner answer", "Matter", "Task",
+                "Source", "Status")
 # The heading, one empty line and the lines up to the next empty line or heading.
 ENTRY = re.compile(r"^## F(\d+)\. .*\n?(?:\r?\n)?(?:(?!## |\r?\n).+\n?)*", re.MULTILINE)
 WRITTEN_LINE = re.compile(rf"## F\d+\. |\r?\n|- (?:{'|'.join(ENTRY_KEYS)}):")
@@ -46,9 +54,9 @@ def one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def log_path(top: str | Path, plan: str | Path) -> Path:
-    """Return the path of the findings log of a plan in the git top level folder."""
-    return Path(top) / "docs" / "superpowers" / "findings" / f"{Path(plan).stem}.md"
+def log_path(folder: str | Path, plan: str | Path) -> Path:
+    """Return the path of the findings log of a plan in the main checkout of folder, outside git in folder itself."""
+    return Path(marker_root(str(folder))) / "docs" / "superpowers" / "findings" / f"{Path(plan).stem}.md"
 
 
 @contextmanager
@@ -60,22 +68,23 @@ def log_lock(path: Path) -> Iterator[None]:
 
 
 def read_log(path: str) -> tuple[str, int, set[tuple[str, str]]]:
-    """Return the text of the log, its highest entry number and the title and place of each entry not ruled closed."""
+    """Return the text of the log, its highest entry number and the title and place of each entry that still counts.
+
+    An entry ruled closed does not count, nor a settled one whose stage answer did not help.
+    """
     text = ""
     if os.path.exists(path):
         with open(path, encoding="utf-8", newline="") as handle:
             text = handle.read()
-    highest, seen, title, key = 0, set(), None, None
-    for line in text.splitlines():
-        match = ENTRY_HEADING.match(line)
-        if match:
-            highest, title = max(highest, int(match.group(1))), match.group(2)
-        elif title is not None and line.startswith("- Where: "):
-            key = (title, line[len("- Where: "):])
-            seen.add(key)
-            title = None
-        elif line.startswith("- Ruling: close: "):
+    highest, seen = 0, set()
+    for entry in split_entries(text)[1:]:
+        highest = max(highest, int(ENTRY.match(entry).group(1)))
+        values = entry_values(entry)
+        key = values["Title"], values.get("Where", "")
+        if any(line.startswith("- Ruling: close: ") for line in entry.splitlines()):
             seen.discard(key)
+        elif not is_settled_in_vain(values):
+            seen.add(key)
     return text, highest, seen
 
 
@@ -98,6 +107,54 @@ def entry_values(block: str) -> dict[str, str]:
 def entry_value(entry: str, key: str) -> str | None:
     """Return the value of the first line `- <key>:` of an entry, or None when the entry has no such line."""
     return entry_values(entry).get(key)
+
+
+def has_answer(values: dict[str, str]) -> bool:
+    """Tell whether the owner or the stage answered the entry with these values."""
+    return OWNER_ANSWER in values or STAGE_ANSWER in values
+
+
+def is_settled_in_vain(values: dict[str, str]) -> bool:
+    """Tell whether a stage answer settled the entry and a review then reported its finding again."""
+    status = values.get("Status")
+    return (EARLIER_ANSWER in values and status not in NEEDS_ANSWER
+            and (status == FIXED or not has_answer(values)))
+
+
+def reopened(text: str, places: set[tuple[str, str]]) -> str:
+    """Return the text of the log in which no stage answer of an entry with one of the titles and places counts."""
+    entries = split_entries(text)
+    for i, entry in enumerate(entries):
+        values = entry_values(entry)
+        if (values["Title"], values.get("Where", "")) in places:
+            entries[i] = re.sub(rf"(?m)^- {STAGE_ANSWER}: ", f"- {EARLIER_ANSWER}: ", entry)
+    return "".join(entries)
+
+
+def closed_places(text: str) -> set[tuple[str, str]]:
+    """Return the title and place of each entry that stays undone because the owner kept a file closed."""
+    entries = [entry_values(entry) for entry in split_entries(text)[1:]]
+    return {(values["Title"], values.get("Where", "")) for values in entries
+            if values.get("Status") == STOP_ACCEPTED and values.get("Reason", "").startswith(OWNER_KEPT)}
+
+
+def followed_entry(text: str, item: dict, source: str) -> str | None:
+    """Return the newest entry, as F<n>, that the stage answered about the finding, else about its class and source."""
+    same_place = same_class = None
+    for entry in split_entries(text)[1:]:
+        values = entry_values(entry)
+        if STAGE_ANSWER not in values and EARLIER_ANSWER not in values:
+            continue
+        number = entry.partition(". ")[0].removeprefix("## ")
+        if (values["Title"], values.get("Where")) == title_and_place(item):
+            same_place = number
+        elif values.get("Class") == one_line(item["class"]) and _is_of_source(values, source):
+            same_class = number
+    return same_place or same_class
+
+
+def _is_of_source(values: dict[str, str], source: str) -> bool:
+    return values.get("Source", "").startswith(f"{source} (")
 
 
 def entry_assessment(entry: str) -> dict:
@@ -174,7 +231,7 @@ def _findings_at(text: str, key: tuple[str, str]) -> list[_Assessed]:
 
 
 def _is_open_judgement(values: dict[str, str]) -> bool:
-    return values.get("Status") in OPEN_STATUSES and "Owner answer" not in values and "Ruling" not in values
+    return values.get("Status") in OPEN_STATUSES and not has_answer(values) and "Ruling" not in values
 
 
 def title_and_place(item: dict) -> tuple[str, str]:
@@ -186,7 +243,7 @@ def is_stop_of(entry: str, label: str, source: str) -> bool:
     """Tell whether the entry of the log is a class stop with the class and the source."""
     values = entry_values(entry)
     return (values.get("Class") == label and values.get("Status") == CLASS_STOP
-            and values.get("Source", "").startswith(f"{source} ("))
+            and _is_of_source(values, source))
 
 
 def stopped_assessments(text: str, label: str, source: str) -> list[tuple[tuple[str, str], dict]]:
@@ -201,16 +258,17 @@ def stopped_assessments(text: str, label: str, source: str) -> list[tuple[tuple[
 
 
 def refused_entries(text: str, source: str | None = None) -> dict[tuple[str, str], dict[str, str]]:
-    """Return each title and place of a refused finding without an owner answer, with the values of its entry.
+    """Return each title and place of a refused finding without an answer, with the values of its entry.
 
+    An entry that a stage answer settled in vain does not count.
     The pairs of `- Counts for:` are included; an entry of the finding itself wins over one that only counts it.
     With source, only the entries of that source count.
     """
     found: dict[tuple[str, str], dict[str, str]] = {}
     for entry in split_entries(text)[1:]:
         values = entry_values(entry)
-        if ("Refused proposals" not in values or "Owner answer" in values or values.get("Status") == CLASS_STOP
-                or (source and not values.get("Source", "").startswith(f"{source} ("))):
+        if ("Refused proposals" not in values or has_answer(values) or is_settled_in_vain(values)
+                or values.get("Status") == CLASS_STOP or (source and not _is_of_source(values, source))):
             continue
         for pair in _counted_pairs(values):
             found.setdefault(pair, values)
@@ -234,19 +292,28 @@ def _counted_pairs(values: dict[str, str]) -> list[tuple[str, str]]:
 def decision_counts(text: str) -> tuple[int, int]:
     """Return how many files and how many questions of the log the stage decided without the owner.
 
-    A ruling with no owner answer counts as a question, unless the reviewer refused the fix of the entry.
+    A ruling that follows no question counts as a question, unless the reviewer refused the fix of the entry.
     """
+    not_alone = {f"- {key}" for key in (OWNER_ANSWER, STAGE_ANSWER, EARLIER_ANSWER, "Refused proposals")}
     files = questions = 0
     for entry in split_entries(text):
         lines = entry.splitlines()
         keys = {line.partition(":")[0] for line in lines}
         by_stage = f"- Status: {STAGE_DECIDED}" in lines
-        ruled_alone = "- Ruling" in keys and not keys & {"- Owner answer", "- Refused proposals"}
+        ruled_alone = "- Ruling" in keys and not keys & not_alone
         if by_stage and "- File" in keys:
             files += 1
         elif (by_stage and "- Question" in keys) or ruled_alone:
             questions += 1
     return files, questions
+
+
+def stage_choices(text: str, sources: tuple[str, ...]) -> list[str]:
+    """Return the choice of each question that the stage decided and whose Source starts with one of sources."""
+    entries = [entry_values(entry) for entry in split_entries(text)[1:]]
+    return [values.get("Choice", "") for values in entries
+            if "Question" in values and values.get("Status") == STAGE_DECIDED
+            and values.get("Source", "").startswith(sources)]
 
 
 def review_counts(text: str) -> tuple[int, int, int, int]:
@@ -259,10 +326,10 @@ def review_counts(text: str) -> tuple[int, int, int, int]:
         if SETTLED_ENTRY.match(entry):
             continue
         values = entry_values(entry)
-        status, answered = values.get("Status", ""), "Owner answer" in values
+        status, by_owner = values.get("Status", ""), OWNER_ANSWER in values
         fixed += status == FIXED
-        asked += answered or _needs_question(values)
-        recorded += status == TECH_DEBT and not answered
+        asked += by_owner or _needs_question(values)
+        recorded += status == TECH_DEBT and not by_owner
         closed += status.startswith(CLOSED) and status != LIMIT_ACCEPTED
     return fixed, asked, recorded, closed
 
@@ -272,7 +339,7 @@ def _needs_question(values: dict[str, str]) -> bool:
     decided = status in (STOP_ACCEPTED, STAGE_DECIDED, OWNER_DECIDED, FIXED, TECH_DEBT) or status.startswith(CLOSED)
     is_security = status == SECURITY_QUESTION or (status == OPEN_AFTER_CAP and "Assessment" in values)
     is_minor = values.get("Source", "").endswith("(minor)") and not is_security
-    return not decided and "Ruling" not in values and not is_minor
+    return not decided and not has_answer(values) and "Ruling" not in values and not is_minor
 
 
 def write_log(path: Path, text: str) -> None:
@@ -312,6 +379,11 @@ def shown_path(path: str) -> str:
     return path if path == one_line(path) else json.dumps(path)
 
 
+def kept_closed_reason(path: str) -> str:
+    """Return the Reason of an entry that stays undone because the owner kept the file closed."""
+    return f"{OWNER_KEPT}{shown_path(path)} closed"
+
+
 def settled_line(record: dict) -> str:
     """Return the line of an entry that names the item of a settled record."""
     if record["kind"] == "file":
@@ -329,11 +401,16 @@ def settled_entry(number: int, task: int, record: dict) -> str:
         title = f"Question of the agent: {one_line(record['question'])}"
     values = [("Choice", record["choice"]), ("Why", why), ("Cost if wrong", record["cost"])]
     if record["owner_answer"] is not None:
-        values.append(("Owner answer", record["owner_answer"]))
+        values.append((OWNER_ANSWER, record["owner_answer"]))
     values += [("Source", f"Task {task}"), ("Status", record["status"])]
     lines = [f"## F{number}. {title}", "", settled_line(record),
              *(f"- {key}: {one_line(value)}" for key, value in values)]
     return "\n".join(lines) + "\n"
+
+
+def question_entry(number: int, values: list[tuple[str, str]], title: str) -> str:
+    """Return the text of the entry of a question of a stage; the title and each value are on one line already."""
+    return "\n".join([f"## F{number}. {title}", "", *(f"- {key}: {value}" for key, value in values)]) + "\n"
 
 
 def is_settled_entry(chunk: str, task: int, record: dict) -> bool:

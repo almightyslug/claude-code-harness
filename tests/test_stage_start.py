@@ -15,12 +15,14 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-from tests.helpers import TOOLS, temp_home
+from tests.helpers import GIT_ENV, TOOLS, temp_home
 from tests.stage_helpers import (
     CONTRACT_REL,
     PLAN_REL,
     SPEC_FILES,
     SPEC_REL,
+    approve_spec,
+    build_spec_cycle,
     clear_stage_files,
     fake_claude,
     run_stage,
@@ -31,6 +33,7 @@ from tests.stage_helpers import (
 CYCLE = "2026-10-19-x"
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 STAGE_DIR = f".superpowers/stages/{CYCLE}"
+STAGES = ("plan", "execution", "final-review")
 ERROR_RESULT = {"type": "result", "is_error": True, "result": "boom"}
 
 
@@ -50,8 +53,15 @@ def result_file(stage: str, **changes) -> dict:
 
 def questions_file(stage: str) -> dict:
     option = {"label": "A", "description": "do a"}
-    question = {"id": "q1", "question": "Which one?", "options": [option, option], "recommended": 0}
+    question = {"id": "date-format", "question": "Which one?", "why": "short", "cost": "one more change",
+                "options": [option, {**option, "label": "B"}], "recommended": 0}
     return {"stage": stage, "questions": [question]}
+
+
+def earlier_answer(**fields) -> dict:
+    """Return the record of an answer of the stage from call 1 about the matter of questions_file."""
+    return {"matter": "date-format", "task": None, "question": "Which one?", "option": 0, "label": "A", "text": None,
+            "by": "stage", "call": 1, **fields}
 
 
 def writes(stage: str, kind: str, data: object) -> dict:
@@ -122,6 +132,72 @@ class StartCase(unittest.TestCase):
         return {p.name: p.read_bytes() for p in self.folder.iterdir() if p.suffix != ".lock" and p.name not in SPEC_FILES}
 
 
+class TestApproval(StartCase):
+    """Every start and resume needs the approval of the present contract and spec."""
+
+    def run_verb(self, verb: str, stage: str) -> subprocess.CompletedProcess:
+        option, value = ("--spec", SPEC_REL) if stage == "plan" else ("--plan", PLAN_REL)
+        return run_stage([verb, stage, option, value], self.repo, self.home, self.env)
+
+    def refusal(self, document: str) -> str:
+        return (f"stage.py: the owner has not approved the present version of {document}; "
+                f"run stage.py spec next --spec {SPEC_REL}\n")
+
+    def put_previous(self, stage: str) -> None:
+        for previous in STAGES[:STAGES.index(stage)]:
+            self.put_state(previous, status="done")
+
+    def test_no_stage_goes_on_without_the_approval_of_the_present_spec(self):
+        self.install({})
+        for stage in STAGES:
+            for closed in (8, 9):
+                for verb, status in (("start", None), ("start", "running"), ("resume", "questions")):
+                    with self.subTest(stage=stage, closed=closed, verb=verb, status=status):
+                        clear_stage_files(self.folder)
+                        build_spec_cycle(self.repo, closed)
+                        if closed == 9:
+                            spec = self.repo / SPEC_REL
+                            spec.write_bytes(spec.read_bytes() + b"x")
+                        self.put_previous(stage)
+                        if status:
+                            self.put_state(stage, status=status)
+                            questions = json.dumps(questions_file(stage))
+                            (self.folder / f"{stage}-questions.json").write_text(questions)
+                            answers = json.dumps({"answers": {"date-format": {"option": 0}}})
+                            (self.folder / f"{stage}-answers.json").write_text(answers)
+                        before = self.snapshot()
+                        refused = self.run_verb(verb, stage)
+                        self.assertEqual((refused.returncode, refused.stdout, refused.stderr),
+                                         (4, "", self.refusal(SPEC_REL)))
+                        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.calls(), [])
+
+    def test_execution_needs_only_the_two_approvals(self):
+        message = f"{STAGE_DIR}/final-review-message.md"
+        (self.repo / SPEC_REL).write_text("# Spec with a format defect\n")
+        approve_spec(self.repo)
+        self.install({})
+        refused = self.start("plan")
+        self.assertEqual(refused.returncode, 4)
+        self.assertIn("step 5 (spec format) is open", refused.stderr)
+        self.put_state("plan", status="done")
+        self.install({"write": writes("execution", "result", result_file("execution"))})
+        self.assertEqual(self.start("execution").returncode, 0)
+        review = result_file("final-review", artifacts=[message])
+        self.install({"write": {**writes("final-review", "result", review), message: "Done.\n"}})
+        (self.work / "calls.jsonl").unlink()
+        self.assertEqual(self.start("final-review").returncode, 0)
+
+        contract = self.repo / CONTRACT_REL
+        contract.write_text(contract.read_text().replace("the tool prints X", "the tool prints Z"))
+        (self.work / "calls.jsonl").unlink()
+        for stage in STAGES:
+            with self.subTest(stage=stage):
+                refused = self.start(stage, "--restart")
+                self.assertEqual((refused.returncode, refused.stderr), (4, self.refusal(CONTRACT_REL)))
+        self.assertEqual(self.calls(), [])
+
+
 class TestStart(StartCase):
     def test_first_start_done(self):
         self.install({"write": writes("plan", "result", result_file("plan"))})
@@ -153,6 +229,7 @@ class TestStart(StartCase):
         self.assertIn(".superpowers/", exclude)
 
     def test_questions_and_blocked(self):
+        self.put_state("plan", status="failed", answers=[earlier_answer()])
         self.install({"write": writes("plan", "questions", questions_file("plan"))})
         asked = self.start("plan")
         self.assertEqual(asked.returncode, 0, asked.stderr)
@@ -258,12 +335,61 @@ class TestStart(StartCase):
         self.assertEqual(executed.returncode, 0, executed.stderr)
         paths = [entry["path"] for entry in self.state("execution")["docs"]]
         self.assertEqual(paths, [PLAN_REL, SPEC_REL])
+        self.assertNotIn("step", self.state("execution"))
         message = f"{STAGE_DIR}/final-review-message.md"
         review = result_file("final-review", artifacts=[message])
         self.install({"write": {**writes("final-review", "result", review), message: "Done.\n"}})
         reviewed = self.start("final-review")
         self.assertEqual(reviewed.returncode, 0, reviewed.stderr)
         self.assertEqual(self.state("final-review")["status"], "done")
+
+    def final_review_writes(self) -> dict:
+        message = f"{STAGE_DIR}/final-review-message.md"
+        review = result_file("final-review", artifacts=[message])
+        return {**writes("final-review", "result", review), message: "Done.\n"}
+
+    def test_final_review_starts_at_its_first_step(self):
+        self.put_state("plan", status="done")
+        self.put_state("execution", status="done")
+        self.install({"write": self.final_review_writes()})
+        for small in (False, True):
+            if small:
+                for command in (["checkout", "-q", "-b", "feature"], ["add", "src"], ["commit", "-q", "-m", "work"]):
+                    if command[0] == "add":
+                        (self.repo / "src").mkdir()
+                        (self.repo / "src" / "a.py").write_text("x\n")
+                    subprocess.run(["git", *command], cwd=self.repo, env={**os.environ, **GIT_ENV}, check=True,
+                                   capture_output=True)
+            with self.subTest(small=small):
+                clear_stage_files(self.folder)
+                self.put_state("plan", status="done")
+                self.put_state("execution", status="done")
+                self.put_state("final-review", status="failed", step="final-report")
+                done = self.start("final-review")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(self.state("final-review")["step"], "fixes" if small else "branch-review")
+
+    def test_step_of_the_final_review_stays_after_the_writes_of_the_runner(self):
+        self.put_state("plan", status="done")
+        self.put_state("execution", status="done")
+        release = self.work / "release"
+        self.install({"wait_for": str(release), "write": self.final_review_writes()})
+        runner = subprocess.Popen(
+            [sys.executable, str(TOOLS / "stage.py"), "start", "final-review", "--plan", PLAN_REL],
+            cwd=self.repo, env=stage_env(self.home, self.env),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(runner.wait)
+        self.addCleanup(runner.kill)
+        deadline = time.monotonic() + 30
+        while not self.calls():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        self.assertEqual(run_stage(["step", "fixes", "--plan", PLAN_REL], self.repo, self.home).returncode, 0)
+        release.touch()
+        self.assertEqual(runner.wait(30), 0)
+        state = self.state("final-review")
+        self.assertEqual((state["status"], state["step"]), ("done", "fixes"))
 
     def test_rotation(self):
         self.put_state("plan", status="failed", calls=3)
@@ -307,6 +433,13 @@ class TestStart(StartCase):
                                       "at most 4 questions"]),
         }
         self.assertNotIn("every plan task with its reviews", execution)
+        common += [
+            '"id": "date-format", "question": "<text>", "why": "<text>", "cost": "<text>"',
+            "stage.py decides who answers",
+            "id is the matter of the question: F<n> for an entry of the findings log, file:<path> for a request to "
+            "change a protected file, else a short name with words, such as date-format. A second question about the "
+            "same matter has the same id.",
+        ]
         for stage, (prompt, own) in needles.items():
             for needle in common + own:
                 with self.subTest(stage=stage, needle=needle):
@@ -339,8 +472,9 @@ class TestStageSession(StartCase):
                 )
                 if outer:
                     self.env["HARNESS_STAGE_SESSION"] = outer
+                self.put_state("plan", status="failed", answers=[earlier_answer()])
                 self.start("plan")
-                answers = json.dumps({"answers": {"q1": {"option": 1}}})
+                answers = json.dumps({"answers": {"date-format": {"option": 1}}})
                 (self.folder / "plan-answers.json").write_text(answers)
                 done = run_stage(["resume", "plan", "--spec", SPEC_REL], self.repo, self.home, self.env)
                 self.assertEqual(done.returncode, 0, done.stderr)

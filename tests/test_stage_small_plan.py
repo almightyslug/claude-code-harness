@@ -4,12 +4,16 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import GIT_ENV, git_repo
+from tests.helpers import GIT_ENV, TOOLS, git_repo
 from tests.stage_helpers import PLAN_REL, SPEC_REL, load_stage_module
+
+sys.path.insert(0, str(TOOLS))
+from _stage_questions import KEEP_CLOSED, OPEN_FOR_FIX, PROTECTED_QUESTION, STOP_WORK  # noqa: E402
 
 SKIP = ("The whole-branch review did not run: the plan has 3 tasks (at most 4), no task is marked as risky, "
         "and the branch changes no protected file (hooks, settings, the stage tools).")
@@ -23,6 +27,10 @@ SECURITY = (
     '"security question"', "record-debt", "threat_model.py", '"Fixed without a question"', '"Recorded, not fixed"',
     "report.py answer", "report.py fixed", '"- Asked by: main session"', "Your merge also accepts this limit.",
     '"- Asked by: final review"', '"open after cap"', "chore(profile): add an accepted limit",
+    "the number F<n> of the entry as the id of the question",
+    "--stage-answer for an answer that the message marks with stage and with --owner-answer for one that it marks with "
+    "owner",
+    'an "- Owner answer:" line or a "- Stage answer:" line already',
     '--option record for "Record it in the local list" and "Leave it recorded"',
 )
 REFUSED = (
@@ -31,8 +39,26 @@ REFUSED = (
     '--option fix for "Close the class" and --option leave for "Defer to TODO.md" and "Accept the gap"',
     'Leave each class-stop entry with a "- Refused proposals:" line out of "Decided without you".',
 )
+PROTECTED = (
+    '"protected file: <path>"', '"protected file: ask with the id file:<path>"',
+    PROTECTED_QUESTION.format(path="<path>"), f'"{OPEN_FOR_FIX.format(path="<path>")}"', f'"{KEEP_CLOSED}"',
+    f'"{STOP_WORK}"', f"report.py keep-closed --plan {PLAN_REL} --path <path>",
+    '"A protected file" in end of cycle step 2 of execution.md',
+)
+DECIDED = (
+    'Ask nothing about an entry that has an "- Owner answer:" line or a "- Stage answer:" line already.',
+    '"<n>. The agent asked: <question>. The stage chose: <choice>, because <why>. If this is wrong: <cost>."',
+    '"<n>. The question was: <question>. The stage chose: <choice>, because <why>. The other options were: <labels>. '
+    'If this is wrong: <cost>."',
+    'An entry with the line "- Matter: F<n>" ends with the result of that finding, and that finding has no item of its own.',
+)
 MODEL = "threat_model.py --out"
 ACCEPTED = "stop accepted by the owner, the cause is still open: check it before the merge"
+KEPT = (
+    'An entry with the Status "accepted by the owner" whose "- Reason:" line starts with "the owner kept " stands only '
+    'under "Decided by you", with the text "Not done, because you kept <path> closed: <what is missing>." '
+    f'Each other entry with this Status has the result "{ACCEPTED}".'
+)
 
 
 def plan_text(tasks: int, risky: int | None = None, fenced: bool = False) -> str:
@@ -144,6 +170,31 @@ class SmallPlanTest(unittest.TestCase):
             for needle in REFUSED:
                 with self.subTest(name, needle=needle):
                     self.assertIn(needle, text)
+
+    def test_the_decisions_in_the_message(self):
+        for name, text in self.both_prompts():
+            for needle in (*DECIDED, KEPT):
+                with self.subTest(name, needle=needle):
+                    self.assertIn(needle, text)
+
+    def test_a_protected_file_in_the_prompt(self):
+        for name, text in self.both_prompts():
+            for needle in PROTECTED:
+                with self.subTest(name, needle=needle):
+                    self.assertIn(needle, text)
+
+    def test_the_prompt_names_the_step_of_each_part(self):
+        command = "python3 ~/.claude/tools/stage.py step {} --plan " + PLAN_REL
+        for name, text in self.both_prompts():
+            with self.subTest(name):
+                fixes, final = text.index(command.format("fixes")), text.index(command.format("final-report"))
+                self.assertLess(fixes, text.index("report.py answer"))
+                self.assertLess(final, text.index("end-of-cycle message"))
+                if name == "small":
+                    self.assertNotIn("step branch-review", text)
+                else:
+                    self.assertLess(text.index(command.format("branch-review")),
+                                    text.index("Run end of cycle steps 1 to 3"))
 
     def test_the_model_is_built_after_the_answers(self):
         for name, text in self.both_prompts():

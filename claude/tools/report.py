@@ -4,15 +4,19 @@
 Usage:
   report.py check <report.json> --agent <id> --agent-type <type> --base <sha> [--plan <plan> --task <N> [--red] [--widened <path>]...] [--fix-round <file>]
   report.py route <report.json> --agent <id> --agent-type <type> --plan <plan> --head <commit> [--fix-base <commit>] [--task <N>] [--round <R>]
-  report.py rule <fix-round file> --class <label> --option close|accept|drop --ruling <text> --cost <text> --plan <plan> [--task <N>] [--owner-answer <label>]
+  report.py rule <fix-round file> --class <label> --option close|accept|drop --ruling <text> --cost <text> --plan <plan> [--task <N>] [--owner-answer <label> | --stage-answer <label>]
   report.py fixed --plan <plan> --entry F<n> --base <commit> --changed <text>
-  report.py answer --plan <plan> --entry F<n> --option fix|record|accept|reject|leave --owner-answer <text> [--name <name> --text <text>]
+  report.py answer --plan <plan> --entry F<n> --option fix|record|accept|reject|leave (--owner-answer <text> | --stage-answer <label>) [--name <name> --text <text>]
+  report.py keep-closed --plan <plan> --path <path> (--finding <id> | --entry F<n>)
   report.py record-debt --plan <plan> [--unanswered]
   report.py proposal start --plan <plan> --round <r> [--task <N>]
-  report.py proposal check <report> --plan <plan> --round <r> [--task <N>]
+  report.py proposal check <report> --plan <plan> --round <r> [--task <N>] [--agent <id>]
   report.py proposal answer <report>|--saved --plan <plan> --round <r> [--task <N>]
 
 check prints one "defect:" or "warning:" line per finding, then the decisions the report asks for.
+check without --task, and proposal check with --agent and without --task, print "protected file: <path>" for the first
+request of an agent for a protected file. For its second request, or when it then hands back blocked, they print
+"protected file: ask with the id file:<path>".
 route writes reviewer findings to the findings log and to a fix-round file.
 route checks the assessment of each security finding against the code and the profile, and decides its place.
 route --head names the commit that the review package ends with; an agent of the type plan-reviewer has none.
@@ -20,24 +24,32 @@ route --fix-base names the commit before the fix round; a re-reviewer needs it. 
 level critical or high gets an entry with the Status fixed, what changed and the changed lines without tests.
 route keeps each report that it refuses, and demands each finding of a refused report of the agent.
 route keeps each report of a task review and of the final review as a findings file in the workspace.
-route puts a finding whose fix the reviewer refused into no fix round while its entry in the log has no answer of the
-owner.
+route puts a finding whose fix the reviewer refused into no fix round while its entry in the log has no answer.
+route renames the line "- Stage answer:" of an entry whose finding the report has again to "- Earlier stage answer:",
+so the entry has no answer. A new entry of this finding, or of its class in the same source, names the entry in a line
+"- Follows:". An entry with such an earlier answer and a Status that is not open holds its finding back no longer.
 A security finding that a later review judges again keeps its entry: route replaces the judgement of the entry with the
-same title and place that waits for an answer of the owner or is technical debt. An entry that waits for an answer
+same title and place that waits for an answer or is technical debt. An entry that waits for an answer
 changes only for a finding of the same class.
 With several findings of one title and place in the report, the component, the class and the result must match too.
 With several of them in the log, a question stays open and the other judgement gets an entry of its own.
 route --task also writes each question of the report to the findings log and prints their number.
 rule records the orchestrator's ruling on a class stop in the fix-round file and the findings log.
-drop needs --owner-answer, the option label that the owner chose.
+drop needs --owner-answer or --stage-answer, the option label that the owner or the stage chose.
 A class stop with a security path of the level critical or high takes only --option close.
-fixed gives an entry of the findings log the Status fixed, after the owner approved its fix. --base is the commit
-before the fix.
-answer writes the answer of the owner to a security question or to an entry that is open after the cap. record makes
-it technical debt. leave keeps its Status and orders no fix. accept closes it and adds the accepted limit --name with
-the text --text to the profile.
+fixed gives an entry of the findings log the Status fixed, after its fix was approved. --base is the commit before the
+fix.
+answer writes the answer of the owner or of the stage to a security question or to an entry that is open after the cap.
+record makes it technical debt. leave keeps its Status and orders no fix. accept closes it and adds the accepted limit
+--name with the text --text to the profile; only the owner can accept. For a path of the level critical or high the
+stage can only choose fix. An entry with no Status, or a question for the owner, takes fix, leave and reject, and its
+Status then says who decided. An answer of the owner replaces an answer of the stage: after fix the entry is open after
+the cap until report.py fixed.
+keep-closed gives a finding of final-fix-round.md, or an entry of the log, the Status "accepted by the owner" after the
+owner chose in the final review to keep the protected file closed. A path of the level critical or high is refused.
+route puts a finding that stays undone this way into no fix round and adds no entry.
 record-debt writes the technical debt of the findings log into docs/superpowers/tech-debt.md of the main checkout,
-which git ignores. --unanswered also writes each security finding that waits for an answer of the owner.
+which git ignores. --unanswered also writes each security finding that waits for an answer.
 check --fix-round demands one fixes item and one accepted proposal per block of the fix-round file; the block of a
 failed check needs no proposal.
 check --widened adds a path to the task file list.
@@ -77,23 +89,26 @@ sys.path.insert(0, os.path.join(TOOLS_DIR, "..", "hooks"))
 import _reports  # noqa: E402
 from _accepted_limits import add_limit  # noqa: E402
 from _assessment import (  # noqa: E402
-    ACCEPT, DANGEROUS, FIX, LAST_ROUND, NO_COMPONENT, Place, approved_texts, assessment_line, code_defects, finding_level,
-    is_dangerous_path, known_assessment, no_model_reason, options, place, readable_lines,
+    ACCEPT, CLOSE_CLASS, DANGEROUS, FIX, LAST_ROUND, NO_COMPONENT, Place, approved_texts, assessment_line, code_defects,
+    finding_level, is_dangerous_path, known_assessment, no_model_reason, options, place, readable_lines,
 )
 from _debt_list import NotIgnored, debt_path, find_recorded, keep_out_of_git, record  # noqa: E402
 from _findings_log import (  # noqa: E402
-    CLASS_STOP, CLOSED, FIXED, LIMIT_ACCEPTED, NEEDS_ANSWER, OPEN_AFTER_CAP, OWNER_QUESTION, SECURITY_QUESTION,
-    TECH_DEBT, assessed_entries, entry_assessment, entry_value, entry_values, is_stop_of, log_entry, log_lock, log_path,
-    one_line, open_entry, put_entry, read_log, refused_entries, refused_places, replace_entry, split_entries,
-    stopped_assessments, title_and_place, with_entries, write_log,
+    CLASS_STOP, CLOSED, EARLIER_ANSWER, ENTRY, FINAL_REVIEW, FIXED, FOLLOWS, LIMIT_ACCEPTED, NEEDS_ANSWER,
+    OPEN_AFTER_CAP, OWNER_ANSWER, OWNER_DECIDED, OWNER_QUESTION, SECURITY_QUESTION, STAGE_ANSWER,
+    STAGE_DECIDED, STOP_ACCEPTED, TECH_DEBT, assessed_entries, closed_places, entry_assessment, entry_value,
+    entry_values, followed_entry, has_answer, is_stop_of, kept_closed_reason, log_entry, log_lock, log_path, one_line,
+    open_entry, read_log, refused_entries, refused_places, reopened, replace_entry, shown_path, split_entries,
+    split_entry, stopped_assessments, title_and_place, with_entries, write_log,
 )
-from _paths import entry_matches, marker_root  # noqa: E402
+from _paths import entry_matches, marker_root, owner_path, request_rel  # noqa: E402
 from _plan_files import SPEC_LINE  # noqa: E402
 from _proposals import (  # noqa: E402
-    MAX_PROPOSALS, Outcome, Refused as RefusedFix, Round, answer_defects, answers_file, has_answers, is_current,
+    MAX_PROPOSALS, Outcome, Refused as RefusedFix, Round, answer_defects, answers_file, blocks, has_answers, is_current,
     next_try, proposal_defects, refused_line, repository_changes, reviewed_findings, round_of, round_outcome,
     save_answers, settle_round, start_file, start_round, step_line, unaccepted, with_lines, write_package,
 )
+from _stage_questions import FILE_PREFIX, file_matter, owner_kept_closed  # noqa: E402
 from _state import append_lines, load_json, replace_json  # noqa: E402
 from profile_check import HARNESS_SCHEMA, SCHEMA_NAME, check_profile, load_schema, parse_profile  # noqa: E402
 from threat_model import PROFILE_NAME, Model, NoModel, load_model  # noqa: E402
@@ -110,14 +125,13 @@ TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[
 NOT_RUN = "defect: the red check did not run: "
 HOME_CLAUDE = "~/.claude/"
 NO_BASE = "{} is no commit before HEAD; give the commit before the fix"
-FINAL_REVIEW = "final review"
 MAIN_SESSION = "main session"
 ANSWER_STATUS = {"record": TECH_DEBT, "accept": LIMIT_ACCEPTED}
+FIX_RECORD = ("Changed", "Lines", "Fix round")
 RUN_AGAIN = "correct this, then run the command again"
 REFUSED_REASON = "the agents described a fix three times and the reviewer refused each one, the last time because {}. {}"
 NO_CODE = "No code was written for it."
 EARLIER_FIX = "An earlier fix is in the branch and does not close the defect."
-CLOSE_CLASS = "Close the class"
 DEFER = "Defer to TODO.md"
 ACCEPT_GAP = "Accept the gap"
 SAME_REFUSAL = ("Title", "Where", "What is wrong", "Class", "Status", "Assessment")
@@ -231,6 +245,30 @@ def decision_lines(report: dict) -> list[str]:
     return ["Decisions:"] + [
         one_line(f"- {item['question']} [{item['topic']}] ({item['where']}): " + " | ".join(item["options"]))
         for item in items]
+
+
+def protected_lines(report: dict, agent: str, root: str) -> list[str]:
+    """Return a line for each protected file that the agent requests for the first time, or that the owner decides.
+
+    The owner decides after a second request of the file, and when the agent is blocked after the first one.
+    Raises ValueError when a requested path names no file of the repository; the request then does not count.
+    """
+    record = _reports.gate_dir() / f"{agent}.protected"
+    before = load_json(record)[0] or []
+    requested = dict.fromkeys(request_rel(root, item["path"]) for item in report.get("focus_requests", []))
+    protected = [path for path in requested if owner_path(root, path)]
+    asked = before if report["status"] == "blocked" else [path for path in protected if path in before]
+    first = [path for path in protected if path not in before]
+    if asked or first:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        replace_json(record, [path for path in before if path not in asked] + first)
+    return [f"protected file: ask with the id {FILE_PREFIX}{path}" for path in asked] + [
+        f"protected file: {path}" for path in first]
+
+
+def repo_root() -> str:
+    """Return the resolved root of the checkout."""
+    return os.path.realpath(git("rev-parse", "--show-toplevel").stdout.strip())
 
 
 def check_against_git(report: dict, args: argparse.Namespace) -> tuple[list[str], list[str]]:
@@ -403,6 +441,11 @@ def cmd_check(args: argparse.Namespace) -> int:
                 defects += fix_round_defects(report, args.fix_round)
                 defects += [f"{label} has no accepted proposal" for label in unaccepted(Path(args.fix_round))]
             decisions = decision_lines(report)
+            if not args.task and not defects:
+                try:
+                    decisions = protected_lines(report, args.agent, repo_root()) + decisions
+                except ValueError as error:
+                    defects.append(f"focus_requests: {error}")
     red: list[str] = []
     if args.red and report is not None and not defects and report.get("status") in COMPLETED:
         red = red_check(report, args.plan, args.task, args.base)
@@ -550,6 +593,12 @@ class LogRow(NamedTuple):
             answers = [CLOSE_CLASS if answer == FIX else answer for answer in answers or [FIX, ACCEPT_GAP]]
         return log_entry(number, self.item, source, self.status, self.earlier, answers, self.extra)
 
+    def new_entry(self, number: int, source: str, text: str) -> str:
+        """Return the entry for the end of the log text; a finding names the entry that the stage answered before."""
+        entry = self.entry(number, source)
+        followed = followed_entry(text, self.item, source) if self.status != OWNER_QUESTION else None
+        return f"{entry}- {FOLLOWS}: {followed}\n" if followed else entry
+
 
 class Facts(NamedTuple):
     """What the project says about a security finding; no_model tells why there is no model."""
@@ -581,17 +630,17 @@ def write_rows(log: Path, source: str, rows: list[LogRow], shared: set[tuple[str
     A row with an assessment replaces the judgement of its open entry, and one entry takes at most one row; a class
     stop leaves that entry to the next review. Then each other row is added when the log lacks it: a row is known by
     its title and place, and a row with an assessment also by its judgement; for a refused row an entry with an answer
-    of the owner does not count. shared has each title and place that several findings of the report have.
+    does not count. shared has each title and place that several findings of the report have.
     """
     with log_lock(log):
         before, highest, seen = read_log(str(log))
         text, others = replace_judgements(before, source, rows, shared)
         judged = assessed_entries(text)
         unanswered = assessed_entries("".join(
-            entry for entry in split_entries(text)[1:] if "Owner answer" not in entry_values(entry)))
+            entry for entry in split_entries(text)[1:] if not has_answer(entry_values(entry))))
         entries: list[str] = []
         for row in others:
-            entry = row.entry(highest + len(entries) + 1, source)
+            entry = row.new_entry(highest + len(entries) + 1, source, text)
             judgement = assessed_entries(entry)
             key = title_and_place(row.item)
             known = unanswered if row.refused else judged
@@ -721,11 +770,28 @@ def shared_places(findings: list[dict]) -> set[tuple[str, str]]:
     return {key for key, count in Counter(map(title_and_place, parts)).items() if count > 1}
 
 
+def open_places(findings: list[dict]) -> set[tuple[str, str]]:
+    """Return the title and place of each finding, and of each part outside the task, that the report has open."""
+    return {title_and_place(part) for part in
+            (*filter(_reports.is_open, findings), *filter(None, map(outside_finding, findings)))}
+
+
+def reopen_entries(log: Path, places: set[tuple[str, str]]) -> str:
+    """Let no stage answer about a finding of the places count, and return the new text of the log."""
+    with log_lock(log):
+        before = read_log(str(log))[0]
+        text = reopened(before, places)
+        if text != before:
+            write_log(log, text)
+    return text
+
+
 def route_findings(report: dict, facts: Facts | None, labels: dict[str, list[str]], rnd: int,
-                   waiting: dict[tuple[str, str], str]) -> Routed:
+                   waiting: dict[tuple[str, str], str], closed: set[tuple[str, str]]) -> Routed:
     """Give each open finding its place; facts is None when no finding needs an assessment.
 
-    waiting has the reason of the last refusal for each title and place that waits for the owner.
+    waiting has the reason of the last refusal for each title and place that waits for an answer. closed has the
+    title and place of each finding that the owner left undone; a path of the level critical or high stays open there.
     """
     rows, fixes, joins, stopped = [], [], [], []
     for item in report["findings"]:
@@ -735,10 +801,13 @@ def route_findings(report: dict, facts: Facts | None, labels: dict[str, list[str
             continue
         earlier = labels.get(item["class"])
         because = waiting.get(title_and_place(item))
+        is_undone = title_and_place(item) in closed
         if _reports.needs_assessment(item, report["scope"]):
             found = finding_level(item, facts.model)
             if outside:
                 rows.append(assessed_row(outside, found, place(outside, found, rnd), facts))
+            if is_undone and not (item["assessment"]["result"] == "path" and found in DANGEROUS):
+                continue
             if because is not None and item["assessment"]["result"] == "path":
                 rows.append(refused_row(item, found, because, facts))
                 continue
@@ -757,7 +826,7 @@ def route_findings(report: dict, facts: Facts | None, labels: dict[str, list[str
         blocking = item["in_task"] is True and item["severity"] in ("critical", "important")
         if outside:
             rows.append(LogRow(outside))
-        if because is not None:
+        if because is not None or is_undone:
             continue
         if blocking and rnd == LAST_ROUND:
             rows.append(LogRow(item, OPEN_AFTER_CAP, earlier))
@@ -874,7 +943,9 @@ def route_report(args: argparse.Namespace) -> int:
 
     rnd = args.round or 0
     keep_findings(workspace, args.task, rnd, report)
-    rows, fixes, stopped = route_findings(report, facts, labels, rnd, refused_places(log_text))
+    log_text = reopen_entries(log, open_places(report["findings"]))
+    rows, fixes, stopped = route_findings(report, facts, labels, rnd, refused_places(log_text),
+                                         closed_places(log_text))
     entries = refused_entries(log_text)
     rows = [kept for row in rows if (kept := with_refusal(row, entries))]
     if fixed:
@@ -942,6 +1013,18 @@ def add_ruling_to_log(text: str, label: str, source: str, ruling_lines: str) -> 
     return "".join(chunks) if found else None
 
 
+def given_answer(args: argparse.Namespace) -> tuple[str, str] | None:
+    """Return the key of the log line and the text of the answer that the command got, or None when it got none."""
+    if args.stage_answer is not None:
+        return STAGE_ANSWER, args.stage_answer
+    return (OWNER_ANSWER, args.owner_answer) if args.owner_answer is not None else None
+
+
+def answer_option(key: str) -> str:
+    """Return the option of the command line that gives the answer of the log line."""
+    return "--" + key.lower().replace(" ", "-")
+
+
 def cmd_rule(args: argparse.Namespace) -> int:
     source = rule_source(args)
     if source is None:
@@ -959,8 +1042,9 @@ def cmd_rule(args: argparse.Namespace) -> int:
     summary, cost = one_line(f"{args.option}: {args.ruling}"), one_line(args.cost)
     root = git("rev-parse", "--show-toplevel").stdout.strip()
     log = log_path(root, args.plan)
-    owner_line = f"- Owner answer: {one_line(args.owner_answer)}\n" if args.owner_answer is not None else ""
-    lines = f"- Ruling: {summary}\n{owner_line}- Cost if wrong: {cost}\n"
+    answer = given_answer(args)
+    answer_line = f"- {answer[0]}: {one_line(answer[1])}\n" if answer else ""
+    lines = f"- Ruling: {summary}\n{answer_line}- Cost if wrong: {cost}\n"
     with log_lock(log):
         if not log.is_file():
             print(f"report.py: findings log {log} does not exist", file=sys.stderr)
@@ -991,18 +1075,27 @@ class Refused(Exception):
 
 
 def with_status(entry: str, status: str, *lines: str) -> str:
-    """Return the entry with the Status, and the lines below it."""
+    """Return the entry with the Status, and the lines below it; a new Status goes below the lines of the program."""
     written = "\n".join([f"- Status: {status}", *lines])
+    if entry_value(entry, "Status") is None:
+        block = ENTRY.match(entry)
+        return replace_entry(entry, block, with_lines(split_entry(block.group())[0], written))
     return re.sub(r"(?m)^- Status: [^\r\n]*", lambda _: written, entry, count=1)
+
+
+def without_lines(entry: str, keys: tuple[str, ...]) -> str:
+    """Return the entry without its lines of the keys; a note below its first empty line stays."""
+    end = ENTRY.match(entry).end()
+    return re.sub(rf"(?m)^- (?:{'|'.join(keys)}): .*\n?", "", entry[:end]) + entry[end:]
 
 
 def fixed_entry(entry: str, changed: str, lines: int) -> str:
     """Return the entry with the Status fixed, what the fix changed and its lines; raise Refused without an approval."""
     values = entry_values(entry)
     status = values.get("Status", "none")
-    if status != TECH_DEBT and not (status in NEEDS_ANSWER and "Owner answer" in values):
-        raise Refused(f'the entry has the Status "{status}" and no fix that the owner approved; name an entry with '
-                      f'the Status "{TECH_DEBT}", or a question with a line "- Owner answer:"')
+    if status != TECH_DEBT and not (status in NEEDS_ANSWER and has_answer(values)):
+        raise Refused(f'the entry has the Status "{status}" and no approved fix; name an entry with the Status '
+                      f'"{TECH_DEBT}", or a question with a line "- {OWNER_ANSWER}:" or "- {STAGE_ANSWER}:"')
     return with_status(entry, FIXED, f"- Changed: {changed}", f"- Lines: {lines}")
 
 
@@ -1059,29 +1152,117 @@ def accept_limit(root: Path, component: str, name: str, text: str) -> None:
     path.chmod(mode)
 
 
+def answer_defect(values: dict[str, str], option: str, by_stage: bool, dangerous: bool) -> str | None:
+    """Return why the entry with these values does not take the answer, and what to do; None when it takes it."""
+    if OWNER_ANSWER in values:
+        return f'the entry has the owner answer "{values[OWNER_ANSWER]}"; name an entry with no answer'
+    if by_stage:
+        if STAGE_ANSWER in values:
+            return f'the entry has the stage answer "{values[STAGE_ANSWER]}"; only --owner-answer replaces it'
+        if option == "accept":
+            return "only the owner accepts a limit; give --owner-answer, or choose another option"
+        if dangerous and option != "fix":
+            return "the entry is a path of the level critical or high; use --option fix, or give --owner-answer"
+    elif STAGE_ANSWER in values or EARLIER_ANSWER in values:
+        return None
+    status = values.get("Status", "none")
+    if status in ("none", OWNER_QUESTION):
+        return (f'the entry has the Status "{status}"; use --option fix, leave or reject' if option in ANSWER_STATUS
+                else None)
+    if status not in NEEDS_ANSWER:
+        return (f'the entry has the Status "{status}"; name an entry with the Status "{SECURITY_QUESTION}", '
+                f'"{OPEN_AFTER_CAP}" or "{OWNER_QUESTION}", or with no Status')
+    return None
+
+
+def with_answer(entry: str, option: str, by_stage: bool, answer: str) -> str:
+    """Return the entry with the answer in place of an answer of the stage, and with the Status that follows from it."""
+    values = entry_values(entry)
+    status = values.get("Status")
+    line = f"- {STAGE_ANSWER if by_stage else OWNER_ANSWER}: {answer}"
+    if option in ANSWER_STATUS:
+        status = ANSWER_STATUS[option]
+    elif status in (None, OWNER_QUESTION):
+        status = STAGE_DECIDED if by_stage else OWNER_DECIDED
+    elif option == "fix" and (STAGE_ANSWER in values or status not in NEEDS_ANSWER):
+        status = OPEN_AFTER_CAP
+    elif status == STAGE_DECIDED:
+        status = OWNER_DECIDED
+    stale = (STAGE_ANSWER, *(FIX_RECORD if values.get("Status") == FIXED != status else ()))
+    return with_status(without_lines(entry, stale), status, line)
+
+
 def set_answer(args: argparse.Namespace) -> None:
-    """Write the answer of the owner into the entry of the log; raise Refused when that is not possible."""
-    answer = one_line(args.owner_answer)
+    """Write the answer into the entry of the log; raise Refused when that is not possible."""
+    key, text = given_answer(args)
+    by_stage, answer = key == STAGE_ANSWER, one_line(text)
     if not answer:
-        raise Refused("--owner-answer is empty; give the answer of the owner")
+        raise Refused(f"{answer_option(key)} is empty; give the answer")
     if args.option == "accept" and (args.name is None or args.text is None):
         raise Refused("--option accept has no name or no text; give --name and --text")
     root = git("rev-parse", "--show-toplevel").stdout.strip()
 
     def answered(entry: str) -> str:
-        values = entry_values(entry)
-        status = values.get("Status", "none")
-        if status not in NEEDS_ANSWER:
-            raise Refused(f'the entry has the Status "{status}"; name an entry with the Status '
-                          f'"{SECURITY_QUESTION}" or "{OPEN_AFTER_CAP}"')
-        if "Owner answer" in values:
-            raise Refused(f'the entry has the owner answer "{values["Owner answer"]}"; name an entry with no answer')
+        assessment = entry_assessment(entry)
+        defect = answer_defect(entry_values(entry), args.option, by_stage, is_dangerous_path(assessment))
+        if defect:
+            raise Refused(defect)
         if args.option == "accept":
-            component = str(entry_assessment(entry).get("component", NO_COMPONENT))
-            accept_limit(Path(root), component, args.name, args.text)
-        return with_status(entry, ANSWER_STATUS.get(args.option, status), f"- Owner answer: {answer}")
+            accept_limit(Path(root), str(assessment.get("component", NO_COMPONENT)), args.name, args.text)
+        return with_answer(entry, args.option, by_stage, answer)
 
     change_entry(root, args, answered)
+
+
+def refuse_dangerous(text: str, name: str) -> None:
+    """Raise Refused when the block or the entry has a path of the level critical or high."""
+    if is_dangerous_path(entry_assessment(text)):
+        raise Refused(f"{name} is a path of the level critical or high, which cannot stay undone; fix it, or end the "
+                      "stage with blocked")
+
+
+def final_finding(workspace: Path, fid: str) -> dict:
+    """Return the finding of a block of final-fix-round.md from the newest findings file of the final review."""
+    fix_text = (workspace / "final-fix-round.md").read_text(encoding="utf-8")
+    block = next((block for block in blocks(fix_text) if block.label == fid), None)
+    if block is None:
+        raise Refused(f"final-fix-round.md has no finding {fid}; name its entry of the findings log with --entry")
+    refuse_dangerous(block.text, fid)
+    newest = max(workspace.glob("final-findings-*.json"), key=lambda path: int(path.stem.rpartition("-")[2]))
+    values = entry_values(block.text)
+    for item in load_json(newest)[0]["findings"]:
+        if item["id"] == fid and title_and_place(item) == (values["Title"], values.get("Where")):
+            return item
+    raise Refused(f"{newest.name} has another finding {fid} than final-fix-round.md; name its entry of the findings "
+                  "log with --entry")
+
+
+def set_kept_closed(args: argparse.Namespace) -> None:
+    """Record that a finding or an entry stays undone because the owner kept the file closed; raise Refused if not."""
+    root = repo_root()
+    try:
+        path = request_rel(root, args.path)
+    except ValueError as error:
+        raise Refused(f"--path: {error}") from error
+    state, _ = load_json(Path(marker_root(root), ".superpowers", "stages", Path(args.plan).stem, "final-review.json"))
+    if not isinstance(state, dict) or not owner_kept_closed(state, path, None):
+        raise Refused(f"no answer of the owner keeps {shown_path(path)} closed; ask with the id {file_matter(path)}")
+    reason = kept_closed_reason(path)
+
+    def kept(entry: str) -> str:
+        refuse_dangerous(entry, args.entry)
+        return with_status(without_lines(entry, ("Reason",)), STOP_ACCEPTED, f"- Reason: {reason}")
+
+    if args.entry is not None:
+        change_entry(root, args, kept)
+        return
+    item = final_finding(proposal_folders(args.plan)[0], args.finding)
+    log = log_path(root, args.plan)
+    with log_lock(log):
+        text, highest, _ = read_log(str(log))
+        if title_and_place(item) not in closed_places(text):
+            entry = log_entry(highest + 1, item, FINAL_REVIEW, STOP_ACCEPTED, extra={"Reason": reason})
+            write_log(log, with_entries(log, text, [entry]))
 
 
 def run_change(change: Callable[[argparse.Namespace], None], args: argparse.Namespace) -> int:
@@ -1104,6 +1285,10 @@ def cmd_fixed(args: argparse.Namespace) -> int:
 
 def cmd_answer(args: argparse.Namespace) -> int:
     return run_change(set_answer, args)
+
+
+def cmd_keep_closed(args: argparse.Namespace) -> int:
+    return run_change(set_kept_closed, args)
 
 
 def cmd_record_debt(args: argparse.Namespace) -> int:
@@ -1174,18 +1359,22 @@ def refusal_row(refused: RefusedFix, facts: Facts | None, stops: list[str]) -> L
 
 
 def put_refusal(log: Path, source: str, row: LogRow) -> None:
-    """Write the row of a refused finding with no assessment; an entry with an owner answer stays."""
+    """Write the row of a refused finding with no assessment; an entry with an answer stays."""
     wanted = entry_values(row.entry(0, source))
-    # put_entry shows is_same an entry without its owner answer, which it takes for a line by hand.
-    answered = {entry.splitlines()[0] for entry in split_entries(read_log(str(log))[0])[1:]
-                if "Owner answer" in entry_values(entry)}
 
     def is_same(entry: str) -> bool:
         values = entry_values(entry)
-        return ("Refused proposals" in values and entry.splitlines()[0] not in answered
+        return ("Refused proposals" in values and not has_answer(values)
                 and all(values.get(key) == wanted.get(key) for key in SAME_REFUSAL))
 
-    put_entry(log, is_same, lambda number: row.entry(number, source))
+    with log_lock(log):
+        before, highest, _ = read_log(str(log))
+        same = next((block for block in ENTRY.finditer(before) if is_same(block.group())), None)
+        if same:
+            text = replace_entry(before, same, row.entry(int(same.group(1)), source))
+        else:
+            text = with_entries(log, before, [row.new_entry(highest + 1, source, before)])
+        write_log(log, text)
 
 
 def log_refusals(args: argparse.Namespace, rnd: Round, root: Path, refusals: list[RefusedFix]) -> None:
@@ -1263,13 +1452,19 @@ def proposal_check(args: argparse.Namespace) -> int:
     if report is not None:
         defects += proposal_report_defects(rnd, report)
     asks = report is not None and report.get("status") in ASKING
+    protected: list[str] = []
+    if asks and args.agent is not None and not args.task and not defects:
+        try:
+            protected = protected_lines(report, args.agent, os.path.realpath(root))
+        except ValueError as error:
+            defects.append(f"focus_requests: {error}")
     changes, new_files = ([], []) if asks else repository_changes(rnd, root)
     defects += changes
     if defects:
         print("\n".join(f"defect: {defect}" for defect in defects))
         return 1
     if asks:
-        print("\n".join(["package: none", *decision_lines(report)]))
+        print("\n".join(["package: none", *protected, *decision_lines(report)]))
         return 0
     package = write_package(rnd, report, new_files, proposal_brief(rnd, args))
     final_step(args, rnd, CHECK_STEP)
@@ -1339,7 +1534,9 @@ def build_parser() -> argparse.ArgumentParser:
     rule.add_argument("--cost", required=True)
     rule.add_argument("--plan", required=True)
     rule.add_argument("--task")
-    rule.add_argument("--owner-answer")
+    who = rule.add_mutually_exclusive_group()
+    who.add_argument("--owner-answer")
+    who.add_argument("--stage-answer")
     rule.set_defaults(run=cmd_rule)
     fixed = commands.add_parser("fixed")
     fixed.add_argument("--plan", required=True)
@@ -1351,10 +1548,19 @@ def build_parser() -> argparse.ArgumentParser:
     answer.add_argument("--plan", required=True)
     answer.add_argument("--entry", required=True)
     answer.add_argument("--option", required=True, choices=("fix", "record", "accept", "reject", "leave"))
-    answer.add_argument("--owner-answer", required=True)
+    who = answer.add_mutually_exclusive_group(required=True)
+    who.add_argument("--owner-answer")
+    who.add_argument("--stage-answer")
     answer.add_argument("--name")
     answer.add_argument("--text")
     answer.set_defaults(run=cmd_answer)
+    keep_closed = commands.add_parser("keep-closed")
+    keep_closed.add_argument("--plan", required=True)
+    keep_closed.add_argument("--path", required=True)
+    target = keep_closed.add_mutually_exclusive_group(required=True)
+    target.add_argument("--finding")
+    target.add_argument("--entry")
+    keep_closed.set_defaults(run=cmd_keep_closed)
     record_debt = commands.add_parser("record-debt")
     record_debt.add_argument("--plan", required=True)
     record_debt.add_argument("--unanswered", action="store_true")
@@ -1364,6 +1570,7 @@ def build_parser() -> argparse.ArgumentParser:
     start.set_defaults(step=proposal_start)
     checked = steps.add_parser("check")
     checked.add_argument("report")
+    checked.add_argument("--agent")
     checked.set_defaults(step=proposal_check)
     answered = steps.add_parser("answer")
     source = answered.add_mutually_exclusive_group(required=True)
@@ -1400,12 +1607,12 @@ def main(argv: list[str]) -> int:
         print("report.py: --agent-type re-reviewer needs --fix-base <commit>", file=sys.stderr)
         return 2
     if args.command == "rule":
-        if args.option == "drop" and args.owner_answer is None:
-            print("report.py: --option drop needs --owner-answer", file=sys.stderr)
+        given = given_answer(args)
+        if args.option == "drop" and given is None:
+            print("report.py: --option drop needs --owner-answer or --stage-answer", file=sys.stderr)
             return 2
-        if args.owner_answer is not None and (
-                not args.owner_answer.strip() or "\n" in args.owner_answer or "\r" in args.owner_answer):
-            print("report.py: --owner-answer must be one line of text", file=sys.stderr)
+        if given and (not given[1].strip() or "\n" in given[1] or "\r" in given[1]):
+            print(f"report.py: {answer_option(given[0])} must be one line of text", file=sys.stderr)
             return 2
     return args.run(args)
 

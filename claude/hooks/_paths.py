@@ -172,7 +172,8 @@ def focus_denial(root: str, focus: dict, target: str, focus_path: str, word: str
         if word is not None and not plain_word(word) and (_is_added(focus, rel) or not _can_request(word, rel)):
             return PLAIN_NAME_TEXT.format(word=word)
         who = (
-            "This is a protected file: the owner decides, and the stage resumes you with the answer."
+            "This is a protected file: the stage refuses it, and you finish without it. When the work cannot be "
+            "finished without it, hand back blocked and name the file."
             if owner_path(root, target) else "The stage decides and resumes you."
         )
         return (

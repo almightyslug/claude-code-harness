@@ -34,7 +34,7 @@ def stage_repo(path: Path) -> Path:
         target = path / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
-    build_spec_cycle(path, 8)
+    build_spec_cycle(path, 9)
     env = {**os.environ, **GIT_ENV}
     # The owner's global git ignore holds docs/superpowers/.
     subprocess.run(["git", "add", "-f", "docs"], cwd=path, env=env, check=True, capture_output=True)
@@ -192,7 +192,10 @@ def fake_node(folder: Path, stdout: str, stderr: str = "", code: int = 0) -> dic
     return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
 
 
-SPEC_FILES = {"spec.json", "spec.lock", "spec-logic-review-1.md", "spec-logic-review-2.md", "spec-ux-review.md"}
+SPEC_FILES = {
+    "spec.json", "spec.lock", "spec-logic-review-1.md", "spec-logic-review-2.md", "spec-ux-review.md",
+    "spec-approved.md",
+}
 APPROVAL_TIME = "2026-10-19T10:00:00Z"
 SPEC_BODY = (
     "## 1. Intent\n\nToday the owner sees X. After this change the owner sees Y.\n\n"
@@ -200,6 +203,7 @@ SPEC_BODY = (
     "## 2. Changes\n\n### 2.1 One\n\n- Class: c.\n- Point of control: p.\n- Residual: r.\n"
 )
 SPEC_TEXT = "# Spec\n\nUser-visible change: no\n\n" + SPEC_BODY
+SPEC_FOR_THE_USER = "# Spec\n\nUser-visible change: yes\n\n" + SPEC_BODY
 SPEC_WITHOUT_CHANGE_LINE = "# Spec\n\n" + SPEC_BODY
 APPROVED_ITEM = {"id": "R1", "kind": "requirement", "source": "the owner", "check": "the tool prints X"}
 QUESTION_ITEM = {"id": "D1", "kind": "decision", "source": "q1 answer", "check": "the tool keeps Y", "question": "q1"}
@@ -242,7 +246,7 @@ def build_spec_cycle(repo: Path, closed: int, spec_rel: str = SPEC_REL) -> None:
     elif closed == 1:
         commit_profile(repo)
     spec.parent.mkdir(parents=True, exist_ok=True)
-    spec.write_text(SPEC_TEXT if closed >= 5 else SPEC_WITHOUT_CHANGE_LINE)
+    spec.write_text(SPEC_TEXT if closed >= 8 else SPEC_FOR_THE_USER if closed >= 5 else SPEC_WITHOUT_CHANGE_LINE)
     questions = {"questions": [{"id": "q1", "question": "Which store?"}]}
     write_or_remove(spec.with_name(f"{name}-questions.json"), json.dumps(questions) if closed >= 2 else None)
     contract_data = {"spec": spec_rel, "request": "print X", "items": [APPROVED_ITEM, QUESTION_ITEM]}
@@ -263,9 +267,22 @@ def build_spec_cycle(repo: Path, closed: int, spec_rel: str = SPEC_REL) -> None:
     write_or_remove(folder / "spec-logic-review-1.md", "# Review\n\nVerdict: Approve\n" if closed >= 7 else None)
     write_or_remove(folder / "spec-logic-review-2.md", None)
     write_or_remove(folder / "spec-ux-review.md", None)
-    if closed >= 8:
-        approvals["no-ux"] = {"time": APPROVAL_TIME}
+    write_or_remove(folder / "spec-approved.md", None)
+    write_or_remove(folder / "spec-of-plan.md", None)
     (folder / "spec.json").write_text(json.dumps(record, indent=2))
+    if closed >= 9:
+        approve_spec(repo, spec_rel)
+
+
+def approve_spec(repo: Path, spec_rel: str = SPEC_REL) -> None:
+    """Record the approval of the present spec and copy the spec to spec-approved.md."""
+    spec = repo / spec_rel
+    folder = repo / ".superpowers" / "stages" / spec.name[: -len("-design.md")]
+    record = json.loads((folder / "spec.json").read_text())
+    spec_hash = hashlib.sha256(spec.read_bytes()).hexdigest()
+    record["approvals"]["spec"] = {"time": APPROVAL_TIME, "spec_sha256": spec_hash}
+    (folder / "spec.json").write_text(json.dumps(record, indent=2))
+    (folder / "spec-approved.md").write_bytes(spec.read_bytes())
 
 
 def clear_stage_files(folder: Path) -> None:

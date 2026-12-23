@@ -82,13 +82,18 @@ class BashGuardShortPathTest(unittest.TestCase):
             ("repo option last, from another cwd", f"{TOOL} approve --repo {repo}", self.outer),
             ("repo option with =, from another cwd", f"{TOOL} --repo={repo} approve", self.outer),
             ("relative repo option", f"{TOOL} --repo proj approve", self.outer),
-            ("tool path in $HOME", 'python3 "$HOME/.claude/tools/short-path.py" approve', self.repo),
             ("absolute quoted tool path", f"python3 '{home}/.claude/tools/short-path.py' approve", self.repo),
             ("double dash, from another cwd", f"{TOOL} --repo {repo} -- approve", self.outer),
         ]
         for label, command, cwd in rows:
             with self.subTest(label):
                 self.assert_asks(command, text, cwd)
+
+    def test_a_tool_path_in_home_variable_is_denied(self):
+        self.change()
+        out = self.call('python3 "$HOME/.claude/tools/short-path.py" approve')["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn(f"{TOOL} approve [--repo <folder>] [--type <type>]", out["permissionDecisionReason"])
 
     def test_change_type_is_forwarded(self):
         self.change()

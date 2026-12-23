@@ -1,7 +1,20 @@
 from __future__ import annotations
 
+import sys
 import unittest
 from pathlib import Path
+
+from tests.helpers import TOOLS
+
+sys.path.insert(0, str(TOOLS))
+from _findings_log import (  # noqa: E402
+    CLASS_STOP, FIXED, LIMIT_ACCEPTED, OPEN_AFTER_CAP, OWNER_DECIDED, OWNER_KEPT, OWNER_QUESTION, SECURITY_QUESTION,
+    STAGE_DECIDED, STOP_ACCEPTED, TECH_DEBT,
+)
+from _stage_questions import (  # noqa: E402
+    ACCEPT_STOP, KEEP_CLOSED, OPEN_AND_GO_ON, OPEN_FOR_FIX, OPEN_FOR_TASK, PROTECTED_QUESTION, STOP_WORK,
+)
+from stage import STAGES  # noqa: E402
 
 CLAUDE = Path(__file__).resolve().parent.parent / "claude"
 STAGE_FILES = ("spec.md", "plan.md", "common.md", "execution.md", "stages.md")
@@ -41,7 +54,7 @@ MESSAGE_TEXTS = (
     'An agent can correct it when you ask for it."',
     '"No finding was recorded in this cycle."',
     '"The local list could not be written: <cause in words>. These findings are now only in <path of the findings log>, '
-    'which is deleted with the worktree. The worktree stays until the list is written."',
+    'which stays in the main checkout."',
     '"you are asked about it after this message; the merge does not wait"',
 )
 MERGE_PLAN_TEXTS = (
@@ -112,29 +125,95 @@ class DocsTest(unittest.TestCase):
         self.assertIn(
             "A question of a task reviewer or a re-reviewer of a task waits in the findings log for the end of the "
             "cycle, and the work goes on. When the implementer cannot fix a finding without the answer, it hands the "
-            "question back, and the driver prints the action. The plan review and the final review print their "
-            "questions under `Decisions:`; the stage asks the owner before the next fix round.",
+            "question back, and the driver prints the action. The questions of the plan review and the final review go "
+            "into the questions file before the next fix round, and `stage.py` decides who answers.",
             decisions,
         )
 
     def test_decisions_the_stage_settles(self):
         section = joined(text("workflow/execution.md").split("### Decisions the stage settles")[1].split("\n### ")[0])
         for needle in (
-            "`action: settle`", "`action: ask`", "`behaviour`", "`access`", "`data`", "`dependency`", "`safeguard`",
-            "protected file", "stage.py task settle", "| `item` |", "| `outcome` |", "| `text` |", "| `cost` |",
-            "| `owner_answer` |", "`<choice>, because <why>`", "at most four questions", "`done_with_concerns`",
+            "`action: settle`", "`(stage)`", "`(protected)`", "a question of any topic", "protected file",
+            "stage.py task settle", "| `item` |", "| `outcome` |", "| `text` |", "| `cost` |",
+            "`<choice>, because <why>`", "`done_with_concerns`",
         ):
             self.assertIn(needle, section)
+        for gone in ("action: ask", "owner_answer", "(owner)"):
+            self.assertNotIn(gone, section)
         for needle in ("counts as a returned report", "Open <path> and go on with the task",
-                       "stage.py task answer --plan <plan> --open <path>", "who refused"):
+                       "stage.py task answer --plan <plan> --open <path> --by-stage", "who refused",
+                       f'"{OPEN_FOR_TASK.format(path="<path>")}"', f'"{KEEP_CLOSED}"', f'"{STOP_WORK}"'):
             self.assertIn(needle, section)
         rounds = joined(text("workflow/execution.md").split("### 1. Two fix rounds per task")[1].split("\n### ")[0])
         self.assertIn("the task has a settled item", rounds)
+
+    def test_when_the_stage_stops_for_the_owner(self):
+        part = execution_part("### When the stage stops for the owner", "\n### ")
+        for needle in ("three cases only", "The same question came up twice", "`- Earlier stage answer:` or `- Follows:`",
+                       "protected file that the plan does not list", "`file:<path>`", "`- Asked by: final review`",
+                       'neither "Fix it now" nor "Close the class"', "has the same `id`",
+                       "Record an answer marked `stage` as a decision of the stage."):
+            with self.subTest(needle):
+                self.assertIn(needle, part)
+        for place in (part, execution_part("### 1. Two fix rounds per task", "\n### "),
+                      execution_part("### Class stop", "\n### "),
+                      execution_part("4. First part, in the final review stage session", "Second part:"),
+                      joined(text("workflow/common.md").split("### 5. Decisions")[1].split("\n### ")[0])):
+            with self.subTest(place[:40]):
+                self.assertIn("`stage.py` decides who answers", place)
+
+    def test_a_protected_file_in_the_final_review(self):
+        part = execution_part("**A protected file.**", "After the code comes a scoped re-review")
+        for needle in ("`protected file: <path>`", "fix the finding without the file",
+                       "`protected file: ask with the id file:<path>`", PROTECTED_QUESTION.format(path="<path>"),
+                       f'"{OPEN_FOR_FIX.format(path="<path>")}"', f'"{KEEP_CLOSED}"', f'"{STOP_WORK}"',
+                       "level critical or high", "the words of the owner verbatim", "the prompt of the re-reviewer",
+                       "report.py keep-closed --plan <plan> --path <path>", "`--finding <id>`", "`--entry F<n>`",
+                       "the status `blocked`"):
+            with self.subTest(needle):
+                self.assertIn(needle, part)
+        self.assertIn("report.py proposal check <report> --plan <plan> --round <r> --agent <id>",
+                      joined(text("workflow/execution.md")))
+
+    def test_only_questions_for_the_owner_reach_the_main_session(self):
+        questions = joined(text("workflow/stages.md").split("## Questions")[1].split("\n## ")[0])
+        for needle in ("Only the questions for the owner arrive here", "the reason that `show` prints, without the id",
+                       '"already tried"', '{"answers": {"date-format": {"option": <index>}}}',
+                       '{"option": 0, "text": "<the words of the owner>"}', "ask the owner again",
+                       "a text alone opens nothing"):
+            with self.subTest(needle):
+                self.assertIn(needle, questions)
+        self.assertNotIn('"q1"', questions)
+
+    def test_the_stages_follow_each_other(self):
+        stages = joined(text("workflow/stages.md"))
+        plan = joined(text("workflow/plan.md"))
+        for needle in (
+            "After the approval of the spec, the plan stage, the execution stage and the final review stage follow "
+            "each other", "starts the next stage in the same turn", "The stage decided",
+            "Only the merge and the grant for `~/.claude` stay with the owner, each through its native prompt",
+            "at the start of the execution stage and of the final review stage", "step: task 4 of 7",
+        ):
+            with self.subTest(needle):
+                self.assertIn(needle, stages)
+        for body in (stages, plan):
+            self.assertIn(
+                "The plan needs no approval of the owner: the plan check and the plan reviewer check it.", body)
 
     def test_plan_stage_names_depends_on_line(self):
         plan = joined(text("workflow/plan.md"))
         self.assertIn("`Depends on: none`", plan)
         self.assertIn("only earlier tasks", plan)
+
+    def test_plan_stage_describes_the_update_of_a_plan(self):
+        update = joined(text("workflow/plan.md")).split("## The update of a plan")[1]
+        for needle in (
+            "stage.py start plan --update --spec <spec>", "did not start", "keeps its number and its text",
+            "the plan stays as it is", "`Model: orchestrator`", "spec-change.diff", "plan-change.diff",
+            "plan-before.md", "the whole plan",
+        ):
+            with self.subTest(needle):
+                self.assertIn(needle, update)
 
     def test_workflow_describes_injected_rules_as_the_hook_gives_them(self):
         workflow = workflow_text()
@@ -165,8 +244,10 @@ class DocsTest(unittest.TestCase):
             "Drop the check",
             "records a decision already made at a class stop: by the owner when the entry has an"
             " `- Owner answer:` line",
-            "`drop` needs an owner answer",
-            "--owner-answer",
+            "`drop` needs an answer",
+            "[--owner-answer \"<the chosen option label, verbatim>\" | --stage-answer \"<the option label>\"]",
+            "--owner-answer \"<the answer, verbatim>\" | --stage-answer \"<the option label>\"",
+            "and none of the lines `- Owner answer:`, `- Stage answer:` and `- Ruling:`",
             "What happens to this check?",
             "Remove the check",
             "Keep the check and accept the gap",
@@ -183,7 +264,7 @@ class DocsTest(unittest.TestCase):
         end = joined(text("workflow/execution.md").split("### 7. End of cycle")[1])
         for needle in (
             "The stage made <N> decisions without you: <F> files and <Q> questions. The full record is in <path of the "
-            "findings log>, until the worktree of this cycle is deleted.",
+            "findings log>.",
             "<n>. The stage let the agent change <path>, because <reason>. If this is wrong: <cost>.",
             "did not let the agent change",
             "<n>. The agent asked: <question>. The stage chose: <choice>, because <why>. If this is wrong: <cost>.",
@@ -203,6 +284,77 @@ class DocsTest(unittest.TestCase):
             with self.subTest(needle):
                 self.assertIn(needle, end)
         self.assertIn("reply with its number", joined(text("workflow/stages.md")))
+
+    def test_the_list_of_decided_questions(self):
+        end = execution_part("### 7. End of cycle", "4. First part, in the final review stage session")
+        for needle in (
+            '"<n>. The question was: <question>. The stage chose: <choice>, because <why>. The other options were: '
+            '<labels>. If this is wrong: <cost>."',
+            "`- Matter: F<n>`", '"Result: fixed."', '"Result: deferred to TODO.md."', "has no item of its own",
+            '"Not done, because you kept <path> closed: <what is missing>."',
+            "none of the lines `- Owner answer:`, `- Stage answer:`, `- Earlier stage answer:` and "
+            "`- Refused proposals:`",
+        ):
+            with self.subTest(needle):
+                self.assertIn(needle, end)
+
+    def test_an_accepted_stop_on_a_closed_file_has_its_reason(self):
+        self.assertIn(f'After the answer "{KEEP_CLOSED}" the entry also has the line `- Reason: {OWNER_KEPT}<path> '
+                      'closed`.', joined(text("workflow/execution.md")))
+
+    def test_a_part_that_the_owner_kept_closed_stands_in_one_place(self):
+        end = execution_part("### 7. End of cycle", "4. First part, in the final review stage session")
+        self.assertIn(
+            f'An entry with the Status "{STOP_ACCEPTED}" whose `- Reason:` starts with "{OWNER_KEPT}" stands only under '
+            '"Decided by you". Each other entry with this Status has the result "stop accepted by the owner, the cause '
+            'is still open: check it before the merge".', end)
+
+    def test_a_reply_with_a_number(self):
+        for name in ("execution.md", "stages.md"):
+            end = joined(text(f"workflow/{name}").split("End of cycle\n")[-1])
+            for needle in (
+                "an implementer changes the branch as the owner says, a re-reviewer checks the change, and the pull "
+                "request becomes ready only after that",
+                "This holds for a decision of the plan stage and of the final review too.",
+                "`- Matter: F<n>`", "report.py answer --plan <plan> --entry F<n>", '--owner-answer "<the reply, verbatim>"',
+            ):
+                with self.subTest(name, needle=needle):
+                    self.assertIn(needle, end)
+
+    def test_a_dangerous_finding_in_older_code_stops_no_stage(self):
+        end = joined(text("workflow/stages.md").split("## End of cycle")[1])
+        for needle in ("In the same turn as the final report, and before the merge command, ask each `security question`",
+                       "the merge does not wait for the fix"):
+            with self.subTest(needle):
+                self.assertIn(needle, end)
+        self.assertLess(end.index("ask each `security question`"), end.index("follow the repo's merge path"))
+
+    def test_the_documents_use_the_constants_of_the_code(self):
+        execution, stages = joined(text("workflow/execution.md")), joined(text("workflow/stages.md"))
+        for constant in (PROTECTED_QUESTION, ACCEPT_STOP, OPEN_FOR_TASK, OPEN_FOR_FIX, KEEP_CLOSED, STOP_WORK,
+                         OPEN_AND_GO_ON):
+            with self.subTest(constant):
+                self.assertIn(f'"{constant.format(path="<path>")}', execution)
+        for status in (STAGE_DECIDED, OWNER_DECIDED, OWNER_QUESTION, TECH_DEBT, SECURITY_QUESTION, STOP_ACCEPTED,
+                       LIMIT_ACCEPTED, FIXED, CLASS_STOP, OPEN_AFTER_CAP):
+            with self.subTest(status):
+                self.assertTrue(f"`{status}`" in execution or f'"{status}"' in execution)
+        for stage in STAGES:
+            with self.subTest(stage):
+                self.assertIn(f"`{stage}`", stages)
+        self.assertIn("the reason that `show` prints", stages)
+        for path in (*CLAUDE.glob("workflow/*.md"), *CLAUDE.glob("agents/*.md")):
+            for gone in ("action: ask", "no-ux", "owner_answer", "until the worktree of this cycle is deleted"):
+                with self.subTest(path.name, gone=gone):
+                    self.assertNotIn(gone, joined(path.read_text()))
+
+    def test_readme_says_when_the_owner_takes_part(self):
+        readme = (CLAUDE.parent / "README.md").read_text()
+        item = joined(readme.split("- **Development cycle**")[1].split("\n- **")[0])
+        for needle in ("design", "approves the contract and the finished spec", "reads the final report", "merges",
+                       "the same question comes up twice", "protected file", "dangerous security finding"):
+            with self.subTest(needle):
+                self.assertIn(needle, item)
 
     def test_end_of_cycle_security_texts(self):
         end = joined(text("workflow/execution.md").split("### 7. End of cycle")[1])
@@ -243,8 +395,8 @@ class DocsTest(unittest.TestCase):
     def test_no_stop_for_an_open_security_finding(self):
         execution = joined(text("workflow/execution.md"))
         self.assertIn(
-            "If a later task builds on the open finding, stop and ask the user, except for a finding of the kind "
-            "`security`: its question waits for the one batch at the end of the cycle.", execution)
+            "If a later task builds on the open finding, write a question with the id `F<n>` of its entry, except for a "
+            "finding of the kind `security`: its question waits for the one batch at the end of the cycle.", execution)
         class_stop = execution.split("### Class stop")[1].split("### 2. Findings log")[0]
         self.assertIn("A class with a security path of the level critical or high has only the option `close`",
                       class_stop)
@@ -301,6 +453,7 @@ class DocsTest(unittest.TestCase):
                        '"Your merge also accepts this limit."'):
             self.assertIn(needle, end)
         self.assertLess(end.index("record-debt --unanswered"), end.rindex("remove the worktree"))
+        self.assertIn("Then remove the worktree; the findings log is in the main checkout and stays there.", end)
         self.assertLess(end.index("report.py fixed"), end.index("remove its entry from docs/superpowers/tech-debt.md"))
 
     def test_reply_with_a_number_of_a_recorded_finding(self):
@@ -503,7 +656,7 @@ class DocsTest(unittest.TestCase):
         self.assertIn("cycle-stats.py close --plan", end_of_cycle)
         self.assertIn(
             "Minor findings are recorded in the findings log <path of the log>. They need no decision. "
-            "The log is not committed and is deleted together with the worktree of this cycle.",
+            "The log is not committed and stays in the main checkout.",
             end_of_cycle,
         )
         self.assertIn("does not start with `- Source: plan review`", end_of_cycle)
@@ -520,6 +673,7 @@ class DocsTest(unittest.TestCase):
             spec,
         )
         self.assertIn("do what it prints", spec)
+        self.assertIn("The last step is the approval of the finished spec", spec)
         self.assertNotIn("jev-check", spec)
         self.assertNotIn("spec-ux-reviewer", spec)
 
@@ -544,6 +698,31 @@ class DocsTest(unittest.TestCase):
         for needle in needles:
             self.assertIn(needle, stages)
 
+    def test_stages_names_the_two_approvals_of_the_spec_stage(self):
+        approvals = joined(text("workflow/stages.md")).split("## Approvals")[1].split("## Questions")[0]
+        for needle in (
+            "The owner approves the contract and the finished spec, each in its own native prompt.",
+            "Run it as its own Bash call, exactly as printed",
+            "only after the reply of the owner",
+            "A changed spec needs a new approval.",
+            "the owner has not approved the present version of",
+        ):
+            self.assertIn(needle, approvals)
+        self.assertIn("the owner has not approved the present version of", text("tools/stage.py"))
+
+    def test_stages_after_a_changed_spec(self):
+        stages = joined(text("workflow/stages.md"))
+        self.assertIn("the start that `cycle next` prints with --grant-" + "config after an update of the plan", stages)
+        changed = stages.split("## After a changed spec")[1].split("## Questions")[0]
+        for needle in (
+            "stage.py start plan --update --spec <spec>",
+            "goes on from its place",
+            "A `run:` line below a `relay:` line is the command that sends the answers",
+            "A final review from before the change starts again",
+        ):
+            with self.subTest(needle):
+                self.assertIn(needle, changed)
+
     def test_end_of_cycle_splits_between_stage_and_main_session(self):
         execution = joined(text("workflow/execution.md"))
         end_of_cycle = execution.split("### 7. End of cycle")[1]
@@ -560,9 +739,9 @@ class DocsTest(unittest.TestCase):
         self.assertIn("project-profile.yaml", reviewer)
         self.assertIn("a zone, a group of people, a data item, a component or a flow", reviewer)
 
-    def test_plan_names_analyzers_rule(self):
+    def test_plan_leaves_the_analyzers_to_the_project(self):
         plan = joined(text("workflow/plan.md"))
-        for needle in ("Analyzers: <item id>, ...", "practices-check.py", "`CLAUDE.md` or `AGENTS.md`"):
+        for needle in ("The project decides about its analyzers", "`Recommended:`"):
             self.assertIn(needle, plan)
 
     def test_short_path_guarded_entry_steps(self):

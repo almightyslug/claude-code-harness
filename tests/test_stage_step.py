@@ -1,4 +1,4 @@
-"""Tests for the step of the plan stage in plan.json."""
+"""Tests for the step of a running stage in its state file."""
 from __future__ import annotations
 
 import fcntl
@@ -76,6 +76,24 @@ class StepCommand(StepCase):
                     self.assertFalse((self.folder / "state.lock").exists())
                 else:
                     self.assertEqual(self.plan_json.read_text(), text)
+
+    def test_step_changes_only_the_running_state_of_its_stage(self):
+        states = {name: self.folder / f"{name}.json" for name in ("plan", "final-review")}
+        rows = [("check", "plan"), ("fix", "plan"), ("branch-review", "final-review"), ("fixes", "final-review"),
+                ("final-report", "final-review")]
+        for value, owner in rows:
+            for status in ("running", "done"):
+                with self.subTest(value, status=status):
+                    for path in states.values():
+                        path.write_text(json.dumps({"status": "running"}))
+                    states[owner].write_text(json.dumps({"status": status}))
+                    before = {name: path.read_text() for name, path in states.items()}
+                    self.assert_silent(self.step(value))
+                    after = {name: path.read_text() for name, path in states.items()}
+                    if status == "running":
+                        self.assertEqual(json.loads(after.pop(owner)), {"status": "running", "step": value})
+                        before.pop(owner)
+                    self.assertEqual(after, before)
 
     def test_step_outside_git_writes_nothing(self):
         self.assert_silent(self.step("check", cwd=tmp_dir(self)))

@@ -17,7 +17,8 @@ class GuardPathsTest(unittest.TestCase):
     def test_the_accept_command_and_the_report_route_are_guard_paths(self):
         for path in ("claude/tools/task_accept.py", "claude/tools/report.py", "claude/tools/_findings_log.py",
                      "claude/tools/_settled.py", "claude/tools/_task_settle.py", "claude/tools/_assessment.py",
-                     "claude/tools/_debt_list.py"):
+                     "claude/tools/_debt_list.py", "claude/tools/spec_steps.py",
+                     "claude/tools/_stage_questions.py", "claude/tools/_plan_update.py"):
             self.assertTrue(is_guard(path), path)
 
     def test_the_sources_of_an_accepted_limit_are_guard_paths(self):
