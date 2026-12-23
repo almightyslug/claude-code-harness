@@ -447,9 +447,7 @@ class TaskNextTest(DriverTest):
         self.assertEqual(self.ledger(d).count("Task 3: complete"), 1)
 
         self.write_decisions(d)
-        summary = ("summary: The stage decided 3 things without you (2 files, 1 questions). "
-                   "You get the list before the merge.")
-        self.assertEqual(lines(self.next_ok(d)), ["task 3 of 3: complete", "action: done", summary])
+        self.assertEqual(lines(self.next_ok(d)), ["task 3 of 3: complete", "action: done"])
 
         d = self.make()
         self.next_ok(d)

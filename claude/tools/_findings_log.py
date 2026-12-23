@@ -300,6 +300,14 @@ def decision_counts(text: str) -> tuple[int, int]:
     return files, questions
 
 
+def stage_choices(text: str, sources: tuple[str, ...]) -> list[str]:
+    """Return the choice of each question that the stage decided and whose Source starts with one of sources."""
+    entries = [entry_values(entry) for entry in split_entries(text)[1:]]
+    return [values.get("Choice", "") for values in entries
+            if "Question" in values and values.get("Status") == STAGE_DECIDED
+            and values.get("Source", "").startswith(sources)]
+
+
 def review_counts(text: str) -> tuple[int, int, int, int]:
     """Return how many findings of the log are fixed, asked to the owner, recorded without a question, and closed.
 

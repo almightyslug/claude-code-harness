@@ -53,3 +53,5 @@ A repo's own CLAUDE.md wins on conflict.
    follows the same steps with `--round 1` and `--round 2` for the re-reviews;
    its dispatch prompt names `plan-fix-round.md`, and the reviewer reads only
    the amended tasks and the tasks that share a file with them.
+   The plan needs no approval of the owner: the plan check and the plan reviewer
+   check it.

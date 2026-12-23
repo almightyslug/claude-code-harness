@@ -46,7 +46,7 @@ from spec_steps import (  # noqa: E402
 from _assessment import ACCEPT, FIX, LEAVE, RECORD  # noqa: E402
 from _findings_log import (  # noqa: E402
     CLOSED, FIXED, OPEN_AFTER_CAP, OWNER_DECIDED, OWNER_QUESTION, SECURITY_QUESTION, STAGE_DECIDED, TECH_DEBT,
-    log_path, read_log,
+    log_path, read_log, stage_choices,
 )
 from _plan_files import SPEC_LINE  # noqa: E402
 from _stage_questions import (  # noqa: E402
@@ -71,6 +71,10 @@ from task_driver import (  # noqa: E402
 
 STAGES = ("plan", "execution", "final-review")
 PLAN_STEPS = ("write", "check", "review", "fix")
+FINAL_STEPS = {"branch-review": "review of the branch", "fixes": "fixes", "final-report": "final report"}
+DECIDED_SOURCES = {"plan": ("plan stage",), "execution": ("execution stage", "Task "),
+                   "final-review": ("final review stage",)}
+DECIDED_LINE = "The stage decided {count} questions without you: {choices}. The final report lists them with numbers."
 SUMMARY_MAX = 2000
 MAX_REPORT_LINES = 40
 LOG_TAIL_LINES = 20
@@ -294,13 +298,13 @@ def write_state(cycle: Cycle, stage: str, state: dict, own_step: bool = False) -
         replace_json(path, state)
 
 
-def set_plan_step(value: str, plan: str, cwd: Path) -> None:
-    """Set the step in plan.json of the cycle of a plan when that file holds a running state."""
+def set_step(value: str, plan: str, cwd: Path) -> None:
+    """Set the step in the state file of the stage that has this step, when that file holds a running state."""
     root = main_repo_root(str(cwd))
     if root is None:
         return
     folder = Path(root) / ".superpowers" / "stages" / re.sub(r"\.md$", "", os.path.basename(plan))
-    path = folder / "plan.json"
+    path = folder / ("plan.json" if value in PLAN_STEPS else "final-review.json")
     if not path.is_file():
         return
     with state_lock(folder):
@@ -366,12 +370,27 @@ def log_tail(path: Path) -> list[str]:
     return [line[:LOG_LINE_MAX] for line in lines[-LOG_TAIL_LINES:]]
 
 
+def step_text(cycle: Cycle, stage: str, state: dict) -> str | None:
+    """Return the step that a running stage is at, or None when nothing records it."""
+    if stage == "plan":
+        return state.get("step")
+    if stage == "final-review":
+        return FINAL_STEPS.get(state.get("step"))
+    position = driver_position(cycle)
+    if position is None:
+        return None
+    return f"task {position[0]} of {len(PLAN_TASK_HEADING.findall(cycle.plan.read_text()))}"
+
+
 def running_lines(cycle: Cycle, stage: str, state: dict) -> list[str]:
     lines = []
     if state.get("started"):
         started = parse_time(state["started"])
         minutes = int((now_utc() - started).total_seconds() // 60)
         lines.append(f"started: {local_time(started)} ({minutes} min ago)")
+    step = step_text(cycle, stage, state)
+    if step:
+        lines.append(f"step: {step}")
     if cycle.plan is not None and stage != "plan":
         entry = last_ledger_entry(cycle)
         if entry:
@@ -399,6 +418,10 @@ def report(cycle: Cycle, stage: str) -> str:
         if status == "failed" or (status == "blocked" and state.get("reason")):
             lines.append(f"reason: {state.get('reason', 'unknown')}")
             lines += log_tail(cycle.folder / f"{stage}.log")
+        if status == "done":
+            choices = stage_choices(findings_text(cycle), DECIDED_SOURCES[stage])
+            if choices:
+                lines.append(DECIDED_LINE.format(count=len(choices), choices="; ".join(choices)))
         if status in ("done", "blocked"):
             result, defect = load_json(cycle.folder / f"{stage}-result.json")
             if defect is None and isinstance(result, dict) and isinstance(result.get("summary"), str):
@@ -441,7 +464,6 @@ PROMPT_SCOPE = {
         "the end of your turn ends this session and stops every agent that still runs. "
         "When the action lists numbered items, do what \"Decisions the stage settles\" in execution.md says: "
         "settle each numbered item yourself. "
-        "When the driver prints a summary: line, the summary of the result holds its text. "
         "Stop before end of cycle step 1. "
     ),
     "final-review": (
@@ -480,6 +502,7 @@ PROMPT_SCOPE = {
         "as --base. "
         "Then run python3 ~/.claude/tools/report.py record-debt --plan {plan}, then "
         "python3 ~/.claude/tools/threat_model.py --out <workspace>/threat-model.md. "
+        "Before the final report, run python3 ~/.claude/tools/stage.py step final-report --plan {plan}. "
         "Then write the end-of-cycle message to {message}, in the owner's language, and name it "
         "in artifacts. In the message, list each entry with the Status \"accepted by the owner\" "
         "with the result \"{accepted_result}\". "
@@ -492,7 +515,9 @@ PROMPT_SCOPE = {
     ),
 }
 
+FIX_STEP = "Before the first fix, run python3 ~/.claude/tools/stage.py step fixes --plan {plan}. "
 FULL_STEPS = (
+    "Before the review of the branch, run python3 ~/.claude/tools/stage.py step branch-review --plan {plan}. "
     "Before the whole-branch review, run python3 ~/.claude/tools/threat_model.py --out <workspace>/threat-model.md. "
     "Run end of cycle steps 1 to 3 of execution.md and the first part of step 4: "
 )
@@ -593,6 +618,15 @@ def findings_text(cycle: Cycle) -> str:
         raise Refusal(f"{path}: {error}") from error
 
 
+def first_step(cycle: Cycle, stage: str) -> str | None:
+    """Return the step that a new session of the stage starts at, or None for a stage without steps."""
+    if stage == "plan":
+        return PLAN_STEPS[0]
+    if stage == "final-review":
+        return "branch-review" if small_plan_tasks(cycle) is None else "fixes"
+    return None
+
+
 def build_prompt(cycle: Cycle, stage: str, grant_config: bool) -> str:
     """Return the first prompt of a stage session; raise Refusal when the findings log cannot be read."""
     rules = "execution.md" if stage != "plan" else "plan.md"
@@ -638,7 +672,7 @@ def build_prompt(cycle: Cycle, stage: str, grant_config: bool) -> str:
         tasks = small_plan_tasks(cycle)
         values["tasks"] = tasks
         values["skip_line"] = SKIP_LINE.format(tasks=tasks)
-        scope = FULL_STEPS + scope if tasks is None else SMALL_STEPS + scope + SMALL_MESSAGE
+        scope = FIX_STEP + (FULL_STEPS + scope if tasks is None else SMALL_STEPS + scope + SMALL_MESSAGE)
     answers = earlier_answers(findings_text(cycle))
     earlier = EARLIER_ANSWERS.format(answers=answers) if answers else ""
     return (PROMPT_HEAD + scope + PROMPT_TAIL).format(**values) + earlier
@@ -1149,8 +1183,9 @@ def start(cycle: Cycle, stage: str, grant_config: bool, restart: bool) -> int:
             return continue_interrupted(cycle, stage, previous, lock_fd)
         prompt = build_prompt(cycle, stage, grant_config)
         state = new_state(cycle, grant_config, previous, restart)
-        if stage == "plan":
-            state["step"] = "write"
+        step = first_step(cycle, stage)
+        if step:
+            state["step"] = step
             write_state(cycle, stage, state, own_step=True)
         if grant_config:
             write_grant(state["session_id"])
@@ -1457,7 +1492,7 @@ def build_parser() -> argparse.ArgumentParser:
     cycle_commands = cycle_parser.add_subparsers(dest="cycle_command", required=True, parser_class=ArgumentParser)
     cycle_commands.add_parser("next").add_argument("--spec", required=True)
     step = commands.add_parser("step")
-    step.add_argument("value", choices=PLAN_STEPS)
+    step.add_argument("value", choices=(*PLAN_STEPS, *FINAL_STEPS))
     step.add_argument("--plan", required=True)
     commands.add_parser("segment")
     task = commands.add_parser("task")
@@ -1517,7 +1552,7 @@ def main(argv: list[str]) -> int:
                 return task_checks(args.plan, cwd, args.check_command)
             return task_reset(args.plan, cwd)
         if args.command == "step":
-            set_plan_step(args.value, args.plan, cwd)
+            set_step(args.value, args.plan, cwd)
             return 0
         if args.command == "show" and args.stage is None:
             if args.spec is not None or args.plan is not None:

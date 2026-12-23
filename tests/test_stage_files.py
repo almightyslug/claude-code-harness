@@ -4,12 +4,13 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from tests.helpers import GIT_ENV, temp_home
+from tests.helpers import GIT_ENV, TOOLS, temp_home
 from tests.stage_helpers import CONTRACT_REL, PLAN_REL, SPEC_FILES, SPEC_REL, load_stage_module, run_stage, stage_repo
 
 stage = load_stage_module()
@@ -40,6 +41,12 @@ def dead_pid() -> int:
     proc = subprocess.Popen(["true"])
     proc.wait()
     return proc.pid
+
+
+sys.path.insert(0, str(TOOLS))
+from _findings_log import (  # noqa: E402
+    OWNER_DECIDED, STAGE_DECIDED, log_path, question_entry, settled_entry,
+)
 
 
 class RepoCase(unittest.TestCase):
@@ -328,6 +335,73 @@ class Show(RepoCase):
                 self.assertNotIn("stopped:", self.show_exec())
         put(self.folder / "final-review.json", {"status": "done"})
         self.assertIn("message:", self.show("final-review", "--plan", PLAN_REL))
+
+    def test_step_of_a_running_stage(self):
+        self.five_task_plan()
+        rows = [
+            ("plan", {"step": "review"}, "step: review"),
+            ("plan", {}, None),
+            ("final-review", {"step": "branch-review"}, "step: review of the branch"),
+            ("final-review", {"step": "fixes"}, "step: fixes"),
+            ("final-review", {"step": "final-report"}, "step: final report"),
+            ("final-review", {}, None),
+            ("execution", {}, None),
+        ]
+        for name, fields, expected in rows:
+            with self.subTest(name, fields=fields):
+                put(self.folder / f"{name}.json", {"status": "running", "runner_pid": os.getpid(), **fields})
+                option = ("--spec", SPEC_REL) if name == "plan" else ("--plan", PLAN_REL)
+                steps = [line for line in self.show(name, *option).splitlines() if line.startswith("step:")]
+                self.assertEqual(steps, [expected] if expected else [])
+        self.driver(2, (1,))
+        self.assertIn("step: task 2 of 5\n", self.show_exec())
+        put(self.folder / "execution.json", {"status": "done"})
+        self.assertNotIn("step:", self.show_exec())
+
+    def put_log(self, *rows: tuple[str, str, str]):
+        """Write one entry per row (kind, source, choice); kind is question, file or owner."""
+        entries = []
+        for number, (kind, source, choice) in enumerate(rows, 1):
+            status = OWNER_DECIDED if kind == "owner" else STAGE_DECIDED
+            if source.startswith("Task "):
+                record = {"kind": "file" if kind == "file" else "question", "path": "a.py", "question": "Q?",
+                          "reason": "r", "choice": choice, "why": "w", "cost": "c", "owner_answer": None,
+                          "status": status}
+                entries.append(settled_entry(number, int(source.removeprefix("Task ")), record))
+            else:
+                values = [("Question", "Q?"), ("Choice", choice), ("Source", source), ("Status", status)]
+                entries.append(question_entry(number, values, "Question of the stage: Q?"))
+        put(log_path(self.repo, PLAN_REL), "# Findings log: x\n\n" + "\n".join(entries))
+
+    def decided_lines(self, name: str) -> list[str]:
+        put(self.folder / f"{name}.json", {"status": "done"})
+        put(self.folder / f"{name}-result.json",
+            {"stage": name, "status": "done", "summary": "ok", "artifacts": []})
+        option = ("--spec", SPEC_REL) if name == "plan" else ("--plan", PLAN_REL)
+        return [line for line in self.show(name, *option).splitlines() if line.startswith("The stage decided")]
+
+    def decided(self, count: int, choices: str) -> list[str]:
+        return [f"The stage decided {count} questions without you: {choices}. "
+                "The final report lists them with numbers."]
+
+    def test_done_stage_names_the_questions_that_it_decided(self):
+        self.put_log(("question", "plan stage", "A"), ("question", "plan stage", "B"),
+                     ("question", "execution stage", "C"), ("question", "Task 1", "D"),
+                     ("question", "Task 2", "E"), ("file", "Task 2", "F"), ("owner", "plan stage", "G"),
+                     ("question", "final review stage", "H"))
+        self.assertEqual(self.decided_lines("plan"), self.decided(2, "A; B"))
+        self.assertEqual(self.decided_lines("execution"), self.decided(3, "C; D; E"))
+        self.assertEqual(self.decided_lines("final-review"), self.decided(1, "H"))
+
+    def test_done_stage_with_no_decided_question_has_no_line(self):
+        for label, rows in (("no log", None), ("settled files", [("file", "Task 1", "F")]),
+                            ("owner answers", [("owner", "plan stage", "G"), ("owner", "Task 1", "H"),
+                                               ("owner", "execution stage", "I")])):
+            if rows is not None:
+                self.put_log(*rows)
+            for name in ("plan", "execution", "final-review"):
+                with self.subTest(label, stage=name):
+                    self.assertEqual(self.decided_lines(name), [])
 
     def test_show_lists_cycles(self):
         put(self.folder / "plan.json", {"status": "done"})

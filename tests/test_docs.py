@@ -165,6 +165,21 @@ class DocsTest(unittest.TestCase):
                 self.assertIn(needle, questions)
         self.assertNotIn('"q1"', questions)
 
+    def test_the_stages_follow_each_other(self):
+        stages = joined(text("workflow/stages.md"))
+        plan = joined(text("workflow/plan.md"))
+        for needle in (
+            "After the approval of the spec, the plan stage, the execution stage and the final review stage follow "
+            "each other", "starts the next stage in the same turn", "The stage decided",
+            "Only the merge and the grant for `~/.claude` stay with the owner, each through its native prompt",
+            "at the start of the execution stage and of the final review stage", "step: task 4 of 7",
+        ):
+            with self.subTest(needle):
+                self.assertIn(needle, stages)
+        for body in (stages, plan):
+            self.assertIn(
+                "The plan needs no approval of the owner: the plan check and the plan reviewer check it.", body)
+
     def test_plan_stage_names_depends_on_line(self):
         plan = joined(text("workflow/plan.md"))
         self.assertIn("`Depends on: none`", plan)

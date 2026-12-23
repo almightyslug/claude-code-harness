@@ -149,6 +149,19 @@ class SmallPlanTest(unittest.TestCase):
                 with self.subTest(name, needle=needle):
                     self.assertIn(needle, text)
 
+    def test_the_prompt_names_the_step_of_each_part(self):
+        command = "python3 ~/.claude/tools/stage.py step {} --plan " + PLAN_REL
+        for name, text in self.both_prompts():
+            with self.subTest(name):
+                fixes, final = text.index(command.format("fixes")), text.index(command.format("final-report"))
+                self.assertLess(fixes, text.index("report.py answer"))
+                self.assertLess(final, text.index("end-of-cycle message"))
+                if name == "small":
+                    self.assertNotIn("step branch-review", text)
+                else:
+                    self.assertLess(text.index(command.format("branch-review")),
+                                    text.index("Run end of cycle steps 1 to 3"))
+
     def test_the_model_is_built_after_the_answers(self):
         for name, text in self.both_prompts():
             with self.subTest(name):

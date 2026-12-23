@@ -20,7 +20,7 @@ sys.path.insert(0, str(TOOLS))
 from _findings_log import (  # noqa: E402
     OWNER_DECIDED, OWNER_QUESTION, STAGE_DECIDED, decision_counts, entry_values, log_entry, log_lock, log_path,
     has_answer, open_entry, put_entry, question_entry, refused_places, reopened, review_counts, settled_entry,
-    split_entry,
+    split_entry, stage_choices,
 )
 from _assessment import assessment_line  # noqa: E402
 import task_driver  # noqa: E402
@@ -215,6 +215,26 @@ class FindingsLogTest(unittest.TestCase):
         ruled = log_entry(1, ITEM, "Task 1", "class stop") + "- Ruling: close: x\n"
         self.assertEqual(decision_counts(ruled), (0, 1))
         self.assertEqual(decision_counts(ruled + "- Refused proposals: 3\n"), (0, 0))
+
+    def test_stage_choices(self):
+        def entry(number: int, source: str, choice: str, status: str = STAGE_DECIDED, key: str = "Question") -> str:
+            values = [(key, "Q?"), ("Choice", choice), ("Source", source), ("Status", status)]
+            return question_entry(number, values, "T")
+
+        text = "# Findings log: x\n\n" + "\n".join([
+            entry(1, "plan stage", "A"), entry(2, "Task 3", "B"), entry(3, "execution stage", "C"),
+            entry(4, "Task 3", "D", OWNER_DECIDED), entry(5, "Task 3", "E", key="File"),
+            log_entry(6, ITEM, "Task 1", STAGE_DECIDED),
+        ])
+        rows = [
+            (("plan stage",), ["A"]),
+            (("execution stage", "Task "), ["B", "C"]),
+            (("final review stage",), []),
+        ]
+        for sources, expected in rows:
+            with self.subTest(sources=sources):
+                self.assertEqual(stage_choices(text, sources), expected)
+        self.assertEqual(stage_choices("", ("Task ",)), [])
 
     def test_question_entry(self):
         values = [("Question", "Q?"), ("Choice", "A"), ("Other options", "B | C"), ("Matter", 'file:"a  b"'),

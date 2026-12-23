@@ -15,7 +15,7 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-from tests.helpers import TOOLS, temp_home
+from tests.helpers import GIT_ENV, TOOLS, temp_home
 from tests.stage_helpers import (
     CONTRACT_REL,
     PLAN_REL,
@@ -335,12 +335,61 @@ class TestStart(StartCase):
         self.assertEqual(executed.returncode, 0, executed.stderr)
         paths = [entry["path"] for entry in self.state("execution")["docs"]]
         self.assertEqual(paths, [PLAN_REL, SPEC_REL])
+        self.assertNotIn("step", self.state("execution"))
         message = f"{STAGE_DIR}/final-review-message.md"
         review = result_file("final-review", artifacts=[message])
         self.install({"write": {**writes("final-review", "result", review), message: "Done.\n"}})
         reviewed = self.start("final-review")
         self.assertEqual(reviewed.returncode, 0, reviewed.stderr)
         self.assertEqual(self.state("final-review")["status"], "done")
+
+    def final_review_writes(self) -> dict:
+        message = f"{STAGE_DIR}/final-review-message.md"
+        review = result_file("final-review", artifacts=[message])
+        return {**writes("final-review", "result", review), message: "Done.\n"}
+
+    def test_final_review_starts_at_its_first_step(self):
+        self.put_state("plan", status="done")
+        self.put_state("execution", status="done")
+        self.install({"write": self.final_review_writes()})
+        for small in (False, True):
+            if small:
+                for command in (["checkout", "-q", "-b", "feature"], ["add", "src"], ["commit", "-q", "-m", "work"]):
+                    if command[0] == "add":
+                        (self.repo / "src").mkdir()
+                        (self.repo / "src" / "a.py").write_text("x\n")
+                    subprocess.run(["git", *command], cwd=self.repo, env={**os.environ, **GIT_ENV}, check=True,
+                                   capture_output=True)
+            with self.subTest(small=small):
+                clear_stage_files(self.folder)
+                self.put_state("plan", status="done")
+                self.put_state("execution", status="done")
+                self.put_state("final-review", status="failed", step="final-report")
+                done = self.start("final-review")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(self.state("final-review")["step"], "fixes" if small else "branch-review")
+
+    def test_step_of_the_final_review_stays_after_the_writes_of_the_runner(self):
+        self.put_state("plan", status="done")
+        self.put_state("execution", status="done")
+        release = self.work / "release"
+        self.install({"wait_for": str(release), "write": self.final_review_writes()})
+        runner = subprocess.Popen(
+            [sys.executable, str(TOOLS / "stage.py"), "start", "final-review", "--plan", PLAN_REL],
+            cwd=self.repo, env=stage_env(self.home, self.env),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(runner.wait)
+        self.addCleanup(runner.kill)
+        deadline = time.monotonic() + 30
+        while not self.calls():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        self.assertEqual(run_stage(["step", "fixes", "--plan", PLAN_REL], self.repo, self.home).returncode, 0)
+        release.touch()
+        self.assertEqual(runner.wait(30), 0)
+        state = self.state("final-review")
+        self.assertEqual((state["status"], state["step"]), ("done", "fixes"))
 
     def test_rotation(self):
         self.put_state("plan", status="failed", calls=3)

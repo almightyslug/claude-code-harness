@@ -4,6 +4,10 @@ A repo's own CLAUDE.md wins on conflict.
 
 This file is for the main session. After the spec checks, the plan stage, the execution stage and the final review stage each run in their own headless session. The runner is `~/.claude/tools/stage.py`. The main session holds the spec discussion and one short summary per stage.
 
+After the approval of the spec, the plan stage, the execution stage and the final review stage follow each other. At `done`, the main session gives the owner the summary and starts the next stage in the same turn. Only the merge and the grant for `~/.claude` stay with the owner, each through its native prompt. When a plan task edits a file under `~/.claude`, the grant is asked at the start of the execution stage and of the final review stage.
+
+The plan needs no approval of the owner: the plan check and the plan reviewer check it.
+
 ## Names
 
 Use the stage names "plan", "execution" and "final review", translated into the owner's language, in every message and every form. The command names are `plan`, `execution` and `final-review`.
@@ -25,7 +29,7 @@ Run `python3 ~/.claude/tools/stage.py cycle next --spec <spec>` and do the line 
 
 After each exit, run `stage.py show <stage> (--spec <spec> | --plan <plan>)`. `show` prints at most 40 lines: the stage, the state, the summary and the path of a file to read.
 
-- `0` with `state: done`: give the owner the summary in the owner's language, at most 5 lines, and the next step. Example: "The plan stage is done: a plan of 7 tasks, the plan check passed. I start the execution stage." After the final review stage, show `final-review-message.md`.
+- `0` with `state: done`: give the owner the summary in the owner's language, at most 5 lines, and start the next stage in the same turn. When `show` prints a line that starts with "The stage decided", the summary holds this line. Example: "The plan stage is done: a plan of 7 tasks, the plan check passed. I start the execution stage." After the final review stage, show `final-review-message.md`.
 - `0` with `state: questions`: relay the questions (see "Questions").
 - `3` (blocked) and `1` (failed): `show` prints a `stopped:` line with the stage, the task, the cause, the finished tasks and the full command. Give it to the owner in the language of the owner. When a document changed during the stage, name the changed file and say that the stage output was not accepted. Show log lines only when the owner asks. Then ask one choice form with these options:
   - "Fix the cause together, then run the stage again" (recommended for `blocked`)
@@ -64,7 +68,7 @@ After each exit, run `stage.py show <stage> (--spec <spec> | --plan <plan>)`. `s
 
 - Read in the repository only. Do not switch the branch.
 - A change the owner asks for waits until the stage ends. Reply: "The <name> stage still runs. I will do this after it ends." Name the waiting request again in the message at the stage exit.
-- When the owner asks about progress, run `stage.py show <stage> (--spec <spec> | --plan <plan>)` and answer in the owner's language. Example: "The execution stage runs for 2 h 10 min. Last step: task 4 of 7 is done. It now waits for the usage limit reset at 14:30."
+- When the owner asks about progress, run `stage.py show <stage> (--spec <spec> | --plan <plan>)` and answer in the owner's language. Example, for the line `step: task 4 of 7`: "The execution stage runs for 2 h 10 min. It is at task 4 of 7. It now waits for the usage limit reset at 14:30."
 - When the owner asks to stop a stage, run `stage.py stop <stage> (--spec <spec> | --plan <plan>)`. Then say: "The <name> stage is stopped. Its commits stay on the branch; the start command runs it again."
 - In a new main session, when the owner asks about the cycle, run `stage.py show` with no arguments. It lists the state of each stage of each cycle folder. Continue from the listed state.
 

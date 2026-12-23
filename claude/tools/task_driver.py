@@ -23,7 +23,7 @@ import _models  # noqa: E402
 import _reports  # noqa: E402
 from _assessment import is_dangerous_path  # noqa: E402
 from _findings_log import (  # noqa: E402
-    decision_counts, entry_assessment, log_entry, log_path, put_entry, read_log, refused_places, shown_path,
+    entry_assessment, log_entry, log_path, put_entry, read_log, refused_places, shown_path,
     stopped_assessments,
 )
 from _languages import LANGUAGES, language_of  # noqa: E402
@@ -649,20 +649,11 @@ def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: 
         if (ends_session or not later) and focus and os.path.exists(focus):
             os.remove(focus)
         if not later:
-            return head + ["action: done", *summary_lines(ctx)]
+            return head + ["action: done"]
         state["task"] = later[0]
         if ends_session:
             state["session_end"] = True
         return next_action(ctx, state)
-
-
-def summary_lines(ctx: Context) -> list[str]:
-    """Return the line that counts the decisions of the stage, or no line when it decided nothing."""
-    files, questions = decision_counts(read_log(str(findings_log(ctx)))[0])
-    if files + questions == 0:
-        return []
-    return [f"summary: The stage decided {files + questions} things without you ({files} files, {questions} questions). "
-            "You get the list before the merge."]
 
 
 def decision_items(ctx: Context, task: dict) -> list[dict]:

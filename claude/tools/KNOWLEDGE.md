@@ -3,7 +3,7 @@
 - the level of a security finding and the table that decides its place: `claude/tools/_assessment.py`
 - counts of reviewer runs, verdicts and guard refusals in session logs: `claude/tools/_dead_weight.py`
 - the local list of technical debt: `claude/tools/_debt_list.py`
-- the findings log of a plan: its path in the main checkout, its lock, its entries, the counts of the decisions and who answered an entry: `claude/tools/_findings_log.py`
+- the findings log of a plan: its path in the main checkout, its lock, its entries, the counts and the choices of the decisions and who answered an entry: `claude/tools/_findings_log.py`
 - the languages that the practice checks know, and the path to language rule: `claude/tools/_languages.py`
 - the files that a plan task block lists, and the line that names the spec of a plan: `claude/tools/_plan_files.py`
 - the sign of progress of a slow command: `claude/tools/_progress.py`
@@ -13,7 +13,7 @@
 - the items of a report that the stage settles, their records in the driver state, the log and the focus: `claude/tools/_settled.py`
 - the command `stage.py task settle`, which writes these records: `claude/tools/_task_settle.py`
 - the questions of a stage: their format, who answers them, why the owner is asked, and their record: `claude/tools/_stage_questions.py`
-- the calls of a stage session: the prompts, the order of the writes, the message with the answers and the one correction of an output file: `claude/tools/stage.py`
+- the calls of a stage session: the prompts, the order of the writes, the message with the answers, the one correction of an output file and the step of a running stage: `claude/tools/stage.py`
 - format of a design spec and of its section of numbers: `claude/tools/spec-check.py`
 - the steps of the spec stage and the approvals of the owner: `claude/tools/spec_steps.py`
 - format of the session logs: `claude/tools/_transcripts.py`
