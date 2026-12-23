@@ -51,12 +51,13 @@ After each exit, run `stage.py show <stage> (--spec <spec> | --plan <plan>)`. `s
 
 ## Questions
 
-When `show` prints `state: questions`, read the questions file that it names. It holds 1 to 4 questions. Each question has 2 to 4 options and a `recommended` index.
+`stage.py` answers the questions of a stage with the recommended option and goes on. Only the questions for the owner arrive here: a question that came up before, a protected file, or a dangerous security finding. When `show` prints `state: questions`, read the questions file that it names. It holds 1 to 4 questions. Each question has 2 to 4 options and a `recommended` index. For each question `show` prints a line `<id>: <reason>`, which says why the owner is asked.
 
-1. Translate the questions into the owner's language. Start each question with the stage name. Example: "The plan stage asks: ..."
-2. Put the recommended option first and end its label with "(recommended)", translated.
+1. Translate the questions into the owner's language. Start each question with the stage name and the reason that `show` prints, without the id. Example: "The plan stage asks. This question came up before. The stage chose "ISO dates" without you, and that did not settle it. ..."
+2. Put the recommended option first and end its label with "(recommended)", translated. When the reason names an earlier answer, mark the option of this answer with "already tried", translated.
 3. Show all questions in one choice form.
-4. Write the answers to `<stage>-answers.json` in the cycle folder, as `{"answers": {"q1": {"option": <index>}}}`. The index is the position of the option in the questions file. Reordering the translated form does not change it. For a text typed in "Other", write `{"q1": {"text": "<owner text>"}}`.
+4. Write the answers to `<stage>-answers.json` in the cycle folder, as `{"answers": {"date-format": {"option": <index>}}}`, with the `id` of each question as the key. The index is the position of the option in the questions file. Reordering the translated form does not change it. For a text typed in "Other", write `{"date-format": {"text": "<owner text>"}}`.
+   For a question about a protected file, a typed text that clearly permits the file is `{"option": 0, "text": "<the words of the owner>"}`. When the text does not clearly permit it, ask the owner again: a text alone opens nothing.
 5. Run `stage.py resume <stage> (--spec <spec> | --plan <plan>)` with Bash `run_in_background` and `timeout: 7200000`.
 
 ## While a stage runs

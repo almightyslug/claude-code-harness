@@ -95,8 +95,11 @@ same round.
 ### 5. Decisions
 
 `check`, and `route` without `--task`, print the decisions of a report under a
-`Decisions:` heading. Put the `Decisions:` lines of one output into one questions
-file, and send the answers back in one message.
+`Decisions:` heading. The stage writes the `Decisions:` lines of one output as
+questions into one questions file, each with an `id` that names its matter, and
+`stage.py` decides who answers: "When the stage stops for the owner" in
+`~/.claude/workflow/execution.md` has the cases. Send the answers back to the
+agent in one message that keeps the mark `stage` or `owner` of each answer.
 
 - An implementer with `needs_decision`: the driver prints `action: settle`. Do
   it at once, as "Decisions the stage settles" in

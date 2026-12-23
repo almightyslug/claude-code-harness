@@ -13,6 +13,7 @@
 - the items of a report that the stage settles, their records in the driver state, the log and the focus: `claude/tools/_settled.py`
 - the command `stage.py task settle`, which writes these records: `claude/tools/_task_settle.py`
 - the questions of a stage: their format, who answers them, why the owner is asked, and their record: `claude/tools/_stage_questions.py`
+- the calls of a stage session: the prompts, the order of the writes, the message with the answers and the one correction of an output file: `claude/tools/stage.py`
 - format of a design spec and of its section of numbers: `claude/tools/spec-check.py`
 - the steps of the spec stage and the approvals of the owner: `claude/tools/spec_steps.py`
 - format of the session logs: `claude/tools/_transcripts.py`

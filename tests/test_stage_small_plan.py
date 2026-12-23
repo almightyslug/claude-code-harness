@@ -23,6 +23,10 @@ SECURITY = (
     '"security question"', "record-debt", "threat_model.py", '"Fixed without a question"', '"Recorded, not fixed"',
     "report.py answer", "report.py fixed", '"- Asked by: main session"', "Your merge also accepts this limit.",
     '"- Asked by: final review"', '"open after cap"', "chore(profile): add an accepted limit",
+    "the number F<n> of the entry as the id of the question",
+    "--stage-answer for an answer that the message marks with stage and with --owner-answer for one that it marks with "
+    "owner",
+    'an "- Owner answer:" line or a "- Stage answer:" line already',
     '--option record for "Record it in the local list" and "Leave it recorded"',
 )
 REFUSED = (

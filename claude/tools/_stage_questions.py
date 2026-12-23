@@ -83,6 +83,12 @@ def find_answer(answers: list[dict], matter: str, task: int | None) -> dict | No
     return next((record for record in answers if (record["matter"], record["task"]) == (matter, task)), None)
 
 
+def with_record(answers: list[dict], record: dict) -> list[dict]:
+    """Return the records with this one at the end, in place of an earlier one about the same matter and task."""
+    earlier = find_answer(answers, record["matter"], record["task"])
+    return [*(other for other in answers if other is not earlier), record]
+
+
 def file_permission(state: dict, path: str, task: int) -> str | None:
     """Return the words, else the option, with which the owner opened the file for the task, else None.
 

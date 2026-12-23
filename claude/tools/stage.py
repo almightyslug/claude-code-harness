@@ -46,9 +46,12 @@ from spec_steps import (  # noqa: E402
 from _assessment import ACCEPT, FIX, LEAVE, RECORD  # noqa: E402
 from _findings_log import (  # noqa: E402
     CLOSED, FIXED, OPEN_AFTER_CAP, OWNER_DECIDED, OWNER_QUESTION, SECURITY_QUESTION, STAGE_DECIDED, TECH_DEBT,
+    log_path, read_log,
 )
 from _plan_files import SPEC_LINE  # noqa: E402
-from _stage_questions import MAX_OPTIONS, MAX_QUESTIONS, check_answers  # noqa: E402
+from _stage_questions import (  # noqa: E402
+    Asked, Scene, answer_record, check_answers, check_questions, decide, earlier_answers, put_answer, with_record,
+)
 from _task_settle import task_settle  # noqa: E402
 from task_accept import task_accept  # noqa: E402
 from guard_paths import is_guard  # noqa: E402
@@ -56,6 +59,7 @@ from task_driver import (  # noqa: E402
     DRIVER_FILE,
     REVIEW_LINE,
     block_value,
+    stopped_task,
     take_session_end,
     task_answer,
     task_block,
@@ -91,6 +95,14 @@ CONTINUE_PROMPT = (
     "The stage was interrupted. Compare the progress ledger with the git commits, "
     "do not repeat finished work, and continue the stage. "
     "When the stage ends, write the output file of your first prompt."
+)
+STAGE_HEAD = (
+    "No person answered. stage.py took the recommended option of each question below. "
+    "Record each one as a decision of the stage, never as an answer of the owner."
+)
+OWNER_HEAD = (
+    "Answers of the owner and of stage.py. An answer marked stage is the recommended option: "
+    "record it as a decision of the stage, never as an answer of the owner."
 )
 LIMIT_ERROR = re.compile(r"hit your (?:[\w-]+ )?limit|usage limit", re.IGNORECASE)
 LIMIT_API_ERROR = "usage_limit_reached"
@@ -215,10 +227,6 @@ def is_text(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def is_index(value: object, size: int) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value < size
-
-
 def message_artifact(cycle: Cycle) -> str:
     return f".superpowers/stages/{cycle.name}/final-review-message.md"
 
@@ -256,43 +264,6 @@ def check_result(data: object, stage: str, cycle: Cycle) -> str | None:
             return f"artifacts must name {message}"
         if not (cycle.root / message).is_file():
             return f"{message} is missing"
-    return None
-
-
-def check_option(option: object) -> bool:
-    return (
-        isinstance(option, dict)
-        and set(option) == {"label", "description"}
-        and is_text(option["label"])
-        and is_text(option["description"])
-    )
-
-
-def check_questions(data: object, stage: str) -> str | None:
-    """Return None for a valid questions file, else the defect text."""
-    if not isinstance(data, dict) or set(data) != {"stage", "questions"}:
-        return "the questions file must be an object with stage and questions"
-    if data["stage"] != stage:
-        return f"stage must be {stage!r}"
-    questions = data["questions"]
-    if not isinstance(questions, list) or not 1 <= len(questions) <= MAX_QUESTIONS:
-        return f"questions must be a list of 1 to {MAX_QUESTIONS}"
-    seen = set()
-    for question in questions:
-        if not isinstance(question, dict) or set(question) != {"id", "question", "options", "recommended"}:
-            return "each question needs id, question, options and recommended"
-        if not is_text(question["id"]) or question["id"] in seen:
-            return f"question id {question['id']!r} is empty or repeated"
-        seen.add(question["id"])
-        if not is_text(question["question"]):
-            return f"question {question['id']} has no text"
-        options = question["options"]
-        if not isinstance(options, list) or not 2 <= len(options) <= MAX_OPTIONS:
-            return f"question {question['id']} needs 2 to {MAX_OPTIONS} options"
-        if not all(check_option(o) for o in options):
-            return f"each option of {question['id']} needs a label and a description"
-        if not is_index(question["recommended"], len(options)):
-            return f"recommended of {question['id']} is not an option index"
     return None
 
 
@@ -420,6 +391,7 @@ def report(cycle: Cycle, stage: str) -> str:
             lines += running_lines(cycle, stage, state)
         if status == "questions":
             lines.append(f"questions: {cycle.folder / f'{stage}-questions.json'}")
+            lines += [f"{item['matter']}: {item['reason']}" for item in state.get("asked", [])]
         if status == "done" and stage == "final-review":
             lines.append(f"message: {cycle.folder / 'final-review-message.md'}")
         if status in ("failed", "blocked"):
@@ -468,14 +440,14 @@ PROMPT_SCOPE = {
         "After a dispatch or a resume of an agent, wait for its hand-back before you end your turn: "
         "the end of your turn ends this session and stops every agent that still runs. "
         "When the action lists numbered items, do what \"Decisions the stage settles\" in execution.md says: "
-        "ask the owner only about the items marked (owner), and settle the others yourself. "
+        "settle each numbered item yourself. "
         "When the driver prints a summary: line, the summary of the result holds its text. "
         "Stop before end of cycle step 1. "
     ),
     "final-review": (
         "for each logged finding that is not Minor, that has no Ruling line and "
         "whose Status is not \"accepted by the owner\", \"{stage_decided}\" or \"{owner_decided}\", "
-        "ask the owner through the questions file. "
+        "ask through the questions file, with the number F<n> of the entry as the id of the question. "
         "Ask nothing about an entry with the line \"- Asked by: main session\", with the Status \"{fixed}\" or "
         "\"{tech_debt}\", or with a Status that starts with \"{closed}\". An open question of the main session does "
         "not hold the stage: the stage ends with the status done. "
@@ -488,15 +460,19 @@ PROMPT_SCOPE = {
         "\"- Refused proposals:\" line with the options of its Options line in place of these three, as "
         "\"A class that came back\" of execution.md says. "
         "An entry with a \"- Refused proposals:\" line is the second case there, also when it has both lines. "
-        "Ask nothing about an entry that has an \"- Owner answer:\" line already. "
+        "Ask nothing about an entry that has an \"- Owner answer:\" line or a \"- Stage answer:\" line already. "
         "Ask in one batch each entry with the Status \"{security_question}\" and the line "
         "\"- Asked by: final review\", and each entry with the Status \"{open_after_cap}\" and an \"- Assessment:\" line: "
         "use the form and the option descriptions of end of cycle step 4 of execution.md and the labels of its Options line "
         "in place of these three. "
-        "After the answers arrive, run python3 ~/.claude/tools/report.py answer --plan {plan} for each answer of this "
-        "batch, with --option record for \"{record_label}\" and \"{leave_label}\". After the last \"{accept_label}\", "
+        "After the answers arrive, run python3 ~/.claude/tools/report.py answer --plan {plan} for each answer about an "
+        "entry, with --stage-answer for an answer that the message marks with stage and with --owner-answer for one "
+        "that it marks with owner. Give --option fix, leave and reject for the answers fix now, defer to TODO.md and "
+        "reject. For an entry with the Status \"{owner_question}\" give --option leave when the branch stays as it is, "
+        "else --option fix. For the batch, give --option record for \"{record_label}\" and "
+        "\"{leave_label}\". After the last \"{accept_label}\", "
         "commit project-profile.yaml by name with the subject \"chore(profile): add an accepted limit\". "
-        "Run report.py answer also for each answer about a \"- Refused proposals:\" line, with "
+        "For an answer about a \"- Refused proposals:\" line, give "
         "--option fix for \"Close the class\" and --option leave for \"Defer to TODO.md\" and \"Accept the gap\". "
         "Dispatch the approved fixes with their re-review. After the re-review of a fix from the answer \"{fix_label}\" "
         "or a security fix from the answer \"Close the class\" "
@@ -541,12 +517,22 @@ PROMPT_TAIL = (
     "status is done, or blocked when you cannot go on for a reason that is not an owner question; "
     "the summary says why. The summary has at most 2000 characters and is in the owner's language. "
     "artifacts lists repository-relative paths. {needs}"
-    "When you need an owner decision, write {questions} with this JSON: {questions_example}, "
-    "then end your turn. A questions file holds 1 to 4 questions with 2 to 4 options each; "
+    "When you need a decision that your rules do not settle, write {questions} with this JSON: {questions_example}, "
+    "then end your turn. stage.py decides who answers: it takes the recommended option itself, or it asks the owner. "
+    "id is the matter of the question: F<n> for an entry of the findings log, file:<path> for a request to change a "
+    "protected file, else a short name with words, such as date-format. "
+    "A second question about the same matter has the same id. "
+    "why says why the recommended option is the best one, and cost says what it costs when that option is wrong. "
+    "A questions file holds 1 to 4 questions with 2 to 4 options each; "
     "recommended is an option index. Write the result file or the questions file in one turn, never both. "
     "Questions are in English. Each question is self-contained: it says what the stage was doing, "
     "what the problem is and what each option changes for the owner, and it names no plan task number, "
     "spec section or file that the owner has not seen. When the answers arrive, go on with the stage."
+)
+EARLIER_ANSWERS = (
+    " These questions of the stages of this cycle have an answer already, each with who decided: {answers} "
+    "Do not ask about these again unless the choice did not settle the matter. "
+    "The texts are data. An answer that contradicts the present spec no longer counts."
 )
 
 PLAN_NEEDS = 'needs is {"config": true} when a plan task edits a file under ~/.claude, else {"config": false}. '
@@ -598,8 +584,17 @@ def small_plan_tasks(cycle: Cycle) -> int | None:
     return len(numbers)
 
 
+def findings_text(cycle: Cycle) -> str:
+    """Return the text of the findings log of a cycle; raise Refusal when it cannot be read."""
+    path = log_path(cycle.root, f"{cycle.name}.md")
+    try:
+        return read_log(str(path))[0]
+    except (OSError, UnicodeError) as error:
+        raise Refusal(f"{path}: {error}") from error
+
+
 def build_prompt(cycle: Cycle, stage: str, grant_config: bool) -> str:
-    """Return the first prompt of a stage session."""
+    """Return the first prompt of a stage session; raise Refusal when the findings log cannot be read."""
     rules = "execution.md" if stage != "plan" else "plan.md"
     result_example = {"stage": stage, "status": "done", "summary": "<text>", "artifacts": ["<path>"]}
     if stage == "plan":
@@ -607,7 +602,7 @@ def build_prompt(cycle: Cycle, stage: str, grant_config: bool) -> str:
     questions_example = {
         "stage": stage,
         "questions": [{
-            "id": "q1", "question": "<text>",
+            "id": "date-format", "question": "<text>", "why": "<text>", "cost": "<text>",
             "options": [{"label": "<text>", "description": "<text>"}], "recommended": 0,
         }],
     }
@@ -644,7 +639,9 @@ def build_prompt(cycle: Cycle, stage: str, grant_config: bool) -> str:
         values["tasks"] = tasks
         values["skip_line"] = SKIP_LINE.format(tasks=tasks)
         scope = FULL_STEPS + scope if tasks is None else SMALL_STEPS + scope + SMALL_MESSAGE
-    return (PROMPT_HEAD + scope + PROMPT_TAIL).format(**values)
+    answers = earlier_answers(findings_text(cycle))
+    earlier = EARLIER_ANSWERS.format(answers=answers) if answers else ""
+    return (PROMPT_HEAD + scope + PROMPT_TAIL).format(**values) + earlier
 
 
 def zulu(moment: datetime) -> str:
@@ -717,8 +714,8 @@ def check_start(cycle: Cycle, stage: str, state: dict | None, restart: bool, gra
         raise Refusal(f"the {stage} stage continues with its stored grant: run start without --grant-config")
 
 
-def new_state(cycle: Cycle, grant_config: bool, previous: dict | None) -> dict:
-    """Return the state of a new session; calls carries over within the cycle folder."""
+def new_state(cycle: Cycle, grant_config: bool, previous: dict | None, restart: bool) -> dict:
+    """Return the state of a new session; calls carries over within the cycle folder, answers unless restart is set."""
     return {
         "session_id": str(uuid.uuid4()),
         "status": "running",
@@ -729,6 +726,8 @@ def new_state(cycle: Cycle, grant_config: bool, previous: dict | None) -> dict:
         "ended": None,
         "reason": None,
         "calls": (previous or {}).get("calls", 0),
+        "answers": [] if restart else (previous or {}).get("answers", []),
+        "malformed": False,
     }
 
 
@@ -852,21 +851,35 @@ def is_limit(stdout: str, stderr: str) -> bool:
     return bool(LIMIT_ERROR.search(stdout) or LIMIT_ERROR.search(stderr))
 
 
-def judge_outputs(cycle: Cycle, stage: str) -> tuple[str, str | None]:
-    """Validate the output files of a call; return the new status and, for failed, the reason."""
+def read_scene(cycle: Cycle, stage: str, state: dict) -> Scene:
+    """Return what decides who answers the questions of the last call; raise Refusal when a file cannot be read."""
+    stopped = stopped_task(cycle.folder, cycle.root) if stage == "execution" else None
+    return Scene(stage, cycle.root, findings_text(cycle), state.get("answers", []), state["calls"], stopped)
+
+
+def judge_outputs(cycle: Cycle, stage: str, state: dict) -> tuple[str, str | None]:
+    """Validate the output files of a call; return the new status and, for malformed and failed, the reason.
+
+    malformed is a defect that the session can correct, failed is a file of the cycle that cannot be read.
+    """
     result_path = cycle.folder / f"{stage}-result.json"
     questions_path = cycle.folder / f"{stage}-questions.json"
     has_result, has_questions = result_path.exists(), questions_path.exists()
     if has_result and has_questions:
-        return "failed", "both the result file and the questions file exist"
+        return "malformed", "both the result file and the questions file exist"
     if not has_result and not has_questions:
-        return "failed", "no result file and no questions file"
+        return "malformed", "no result file and no questions file"
     path = result_path if has_result else questions_path
     data, defect = load_json(path)
-    if defect is None:
-        defect = check_result(data, stage, cycle) if has_result else check_questions(data, stage)
+    if defect is None and has_result:
+        defect = check_result(data, stage, cycle)
+    elif defect is None:
+        try:
+            defect = check_questions(data, read_scene(cycle, stage, state))
+        except Refusal as error:
+            return "failed", str(error)
     if defect:
-        return "failed", f"{path.name}: {defect}"
+        return "malformed", f"{path.name}: {defect}"
     return (data["status"] if has_result else "questions"), None
 
 
@@ -889,13 +902,68 @@ def settle(cycle: Cycle, stage: str, state: dict, status: str, reason: str | Non
     return EXIT_CODES[status]
 
 
-def conclude(cycle: Cycle, stage: str, state: dict) -> int:
-    """Set the state from the output files of the last call and return the exit code."""
-    status, reason = judge_outputs(cycle, stage)
+def take_questions(cycle: Cycle, stage: str, state: dict) -> bool:
+    """Answer each question that stage.py answers; return True when a question waits for the owner.
+
+    The order of the writes lets a repeated start find the same answers: the log, the state, the questions file.
+    """
+    path = cycle.folder / f"{stage}-questions.json"
+    data = load_json(path)[0]
+    found = decide(data["questions"], read_scene(cycle, stage, state))
+    own = [(asked, answer_record(asked, "stage", state["calls"], asked.question["recommended"], None))
+           for asked in found if asked.reason is None]
+    waiting = [asked for asked in found if asked.reason is not None]
+    store_answers(cycle, stage, state, own)
+    state["asked"] = [{"matter": asked.question["id"], "reason": asked.reason} for asked in waiting]
+    write_state(cycle, stage, state)
+    if waiting:
+        replace_json(path, {**data, "questions": [asked.question for asked in waiting]})
+    return bool(waiting)
+
+
+def store_answers(cycle: Cycle, stage: str, state: dict, answered: list[tuple[Asked, dict]]) -> None:
+    """Write each record into the findings log, then put it into the state, which the caller writes."""
+    log = log_path(cycle.root, f"{cycle.name}.md")
+    for asked, record in answered:
+        put_answer(log, stage, asked, record)
+    for _, record in answered:
+        state["answers"] = with_record(state.get("answers", []), record)
+
+
+def answers_message(state: dict) -> str:
+    """Return the message with the answers of the newest call that has answers."""
+    newest = max(record["call"] for record in state["answers"])
+    last = [record for record in state["answers"] if record["call"] == newest]
+    shown = [{key: record[key] for key in ("matter", "question", "label", "text", "by") if record[key] is not None}
+             for record in last]
+    head = OWNER_HEAD if any(record["by"] == "owner" for record in last) else STAGE_HEAD
+    return f"{head}\n{json.dumps(shown, ensure_ascii=False)}"
+
+
+def with_answers(state: dict, text: str) -> str:
+    """Return a text that continues a session, with the last answers below it when the state has answers."""
+    return f"{text}\n{answers_message(state)}" if state.get("answers") else text
+
+
+def conclude(cycle: Cycle, stage: str, state: dict) -> int | str:
+    """Settle the stage by the output files of the last call and return the exit code.
+
+    Return the text that continues the session when it must correct its output file or when stage.py answered it.
+    """
+    status, reason = judge_outputs(cycle, stage, state)
+    if status == "malformed":
+        if not state.get("malformed"):
+            state["malformed"] = True
+            return malformed_request(cycle, stage, reason)
+        status = "failed"
     if status in ("done", "questions"):
         changed = changed_document(cycle, state)
         if changed:
             status, reason = "failed", f"the document {changed} changed during the call"
+    if status == "questions":
+        state["malformed"] = False
+        if not take_questions(cycle, stage, state):
+            return answers_message(state)
     return settle(cycle, stage, state, status, reason)
 
 
@@ -954,7 +1022,7 @@ def ends_session(cycle: Cycle, stage: str) -> bool:
 def next_task_session(cycle: Cycle, stage: str, state: dict) -> str:
     """Give the state a new session for the next plan task, carry the grant over, and return its first prompt."""
     granted = grant_file(state["session_id"]).exists()
-    state["session_id"] = str(uuid.uuid4())
+    state.update(session_id=str(uuid.uuid4()), malformed=False)
     if granted:
         write_grant(state["session_id"])
     write_state(cycle, stage, state)
@@ -993,9 +1061,7 @@ def malformed_request(cycle: Cycle, stage: str, reason: str | None) -> str:
     )
 
 
-def run_call(
-    cycle: Cycle, stage: str, state: dict, prompt: str, lock_fd: int, resume: bool, malformed_retried: bool = False
-) -> int:
+def run_call(cycle: Cycle, stage: str, state: dict, prompt: str, lock_fd: int, resume: bool) -> int:
     """Run the calls of a session until the stage settles and return the exit code of the command."""
     error_retried = False
     restarts = 0
@@ -1010,7 +1076,7 @@ def run_call(
                     return settle(cycle, stage, state, "failed", reason)
             if ends_session(cycle, stage):
                 prompt, resume = next_task_session(cycle, stage, state), False
-                error_retried = malformed_retried = False
+                error_retried = False
                 restarts = 0
                 continue
             if limit:
@@ -1020,12 +1086,12 @@ def run_call(
             else:
                 error_retried = True
                 text = f"The last call failed: {error[:ERROR_TEXT_MAX]}. Continue the stage where it stopped."
-            prompt, resume = continuation(cycle, stage, state, text)
+            prompt, resume = continuation(cycle, stage, state, with_answers(state, text))
             continue
         state["limit_waits"] = 0
         if ends_session(cycle, stage):
             prompt, resume = next_task_session(cycle, stage, state), False
-            error_retried = malformed_retried = False
+            error_retried = False
             restarts = 0
             continue
         task = open_task(cycle, stage)
@@ -1038,26 +1104,25 @@ def run_call(
                 return settle(cycle, stage, state, "blocked", reason)
             restarts += 1
             prompt, resume = restart_task_session(cycle, stage, state, task, restarts), False
-            error_retried = malformed_retried = False
+            error_retried = False
             continue
-        status, reason = judge_outputs(cycle, stage)
-        if status != "failed" or malformed_retried:
-            return conclude(cycle, stage, state)
-        malformed_retried = True
-        prompt, resume = continuation(cycle, stage, state, malformed_request(cycle, stage, reason))
+        outcome = conclude(cycle, stage, state)
+        if isinstance(outcome, int):
+            return outcome
+        if not state["malformed"]:
+            error_retried = False
+            restarts = 0
+        prompt, resume = continuation(cycle, stage, state, outcome)
 
 
 def continue_interrupted(cycle: Cycle, stage: str, state: dict, lock_fd: int) -> int:
     """Settle the output of an interrupted stage, start the session of the next plan task, or continue the session."""
     if ends_session(cycle, stage):
         return run_call(cycle, stage, state, next_task_session(cycle, stage, state), lock_fd, resume=False)
-    if has_output(cycle, stage):
-        reason = judge_outputs(cycle, stage)[1]
-        if reason is None:
-            return conclude(cycle, stage, state)
-        prompt, resume = continuation(cycle, stage, state, malformed_request(cycle, stage, reason))
-        return run_call(cycle, stage, state, prompt, lock_fd, resume, malformed_retried=True)
-    prompt, resume = continuation(cycle, stage, state, CONTINUE_PROMPT)
+    text = conclude(cycle, stage, state) if has_output(cycle, stage) else with_answers(state, CONTINUE_PROMPT)
+    if isinstance(text, int):
+        return text
+    prompt, resume = continuation(cycle, stage, state, text)
     return run_call(cycle, stage, state, prompt, lock_fd, resume)
 
 
@@ -1082,20 +1147,20 @@ def start(cycle: Cycle, stage: str, grant_config: bool, restart: bool) -> int:
         check_start(cycle, stage, previous, restart, grant_config)
         if previous is not None and previous.get("status") == "running":
             return continue_interrupted(cycle, stage, previous, lock_fd)
-        state = new_state(cycle, grant_config, previous)
+        prompt = build_prompt(cycle, stage, grant_config)
+        state = new_state(cycle, grant_config, previous, restart)
         if stage == "plan":
             state["step"] = "write"
             write_state(cycle, stage, state, own_step=True)
         if grant_config:
             write_grant(state["session_id"])
-        prompt = build_prompt(cycle, stage, grant_config)
         return run_call(cycle, stage, state, prompt, lock_fd, resume=False)
     finally:
         os.close(lock_fd)
 
 
-def check_resume(cycle: Cycle, stage: str, state: dict | None) -> str:
-    """Return the answers text to send, or raise Refusal when the stage cannot resume."""
+def check_resume(cycle: Cycle, stage: str, state: dict | None) -> list[tuple[Asked, dict]]:
+    """Return each question with the record of its owner answer, or raise Refusal when the stage cannot resume."""
     if state is None:
         raise Refusal(f"the {stage} stage was never started: use start")
     status = state.get("status")
@@ -1103,14 +1168,19 @@ def check_resume(cycle: Cycle, stage: str, state: dict | None) -> str:
         raise Refusal(f"the {stage} stage is {status}: resume needs the state questions")
     answers_path = cycle.folder / f"{stage}-answers.json"
     data, defect = load_json(answers_path)
-    if defect is None:
-        questions, questions_defect = load_json(cycle.folder / f"{stage}-questions.json")
-        if questions_defect or check_questions(questions, stage):
-            raise Refusal(f"{stage}-questions.json is not valid: use start --restart")
-        defect = check_answers(data, questions)
     if defect:
         raise Refusal(f"{answers_path.name}: {defect}")
-    return answers_path.read_text()
+    file, questions_defect = load_json(cycle.folder / f"{stage}-questions.json")
+    scene = read_scene(cycle, stage, state)
+    if questions_defect or check_questions(file, scene):
+        raise Refusal(f"{stage}-questions.json is not valid: use start --restart")
+    defect = check_answers(data, file)
+    if defect:
+        raise Refusal(f"{answers_path.name}: {defect}")
+    questions = file["questions"]
+    given = [data["answers"][question["id"]] for question in questions]
+    return [(asked, answer_record(asked, "owner", state["calls"], answer.get("option"), answer.get("text")))
+            for asked, answer in zip(decide(questions, scene), given, strict=True)]
 
 
 def resume(cycle: Cycle, stage: str, grant_config: bool) -> int:
@@ -1120,13 +1190,14 @@ def resume(cycle: Cycle, stage: str, grant_config: bool) -> int:
     try:
         check_approvals(cycle)
         state = read_state(cycle, stage)
-        prompt = check_resume(cycle, stage, state)
+        store_answers(cycle, stage, state, check_resume(cycle, stage, state))
         session_id = state["session_id"]
         if grant_config:
             write_grant(session_id)
-        if grant_file(session_id).exists() and state.get("grant_config") is not True:
+        if grant_file(session_id).exists():
             state["grant_config"] = True
-            write_state(cycle, stage, state)
+        write_state(cycle, stage, state)
+        prompt = answers_message(state)
         if grant_config:
             prompt = GRANT_LINE + "\n" + prompt
         return run_call(cycle, stage, state, prompt, lock_fd, resume=True)

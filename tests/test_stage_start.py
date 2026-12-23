@@ -53,8 +53,15 @@ def result_file(stage: str, **changes) -> dict:
 
 def questions_file(stage: str) -> dict:
     option = {"label": "A", "description": "do a"}
-    question = {"id": "q1", "question": "Which one?", "options": [option, option], "recommended": 0}
+    question = {"id": "date-format", "question": "Which one?", "why": "short", "cost": "one more change",
+                "options": [option, {**option, "label": "B"}], "recommended": 0}
     return {"stage": stage, "questions": [question]}
+
+
+def earlier_answer(**fields) -> dict:
+    """Return the record of an answer of the stage from call 1 about the matter of questions_file."""
+    return {"matter": "date-format", "task": None, "question": "Which one?", "option": 0, "label": "A", "text": None,
+            "by": "stage", "call": 1, **fields}
 
 
 def writes(stage: str, kind: str, data: object) -> dict:
@@ -156,7 +163,7 @@ class TestApproval(StartCase):
                             self.put_state(stage, status=status)
                             questions = json.dumps(questions_file(stage))
                             (self.folder / f"{stage}-questions.json").write_text(questions)
-                            answers = json.dumps({"answers": {"q1": {"option": 0}}})
+                            answers = json.dumps({"answers": {"date-format": {"option": 0}}})
                             (self.folder / f"{stage}-answers.json").write_text(answers)
                         before = self.snapshot()
                         refused = self.run_verb(verb, stage)
@@ -222,6 +229,7 @@ class TestStart(StartCase):
         self.assertIn(".superpowers/", exclude)
 
     def test_questions_and_blocked(self):
+        self.put_state("plan", status="failed", answers=[earlier_answer()])
         self.install({"write": writes("plan", "questions", questions_file("plan"))})
         asked = self.start("plan")
         self.assertEqual(asked.returncode, 0, asked.stderr)
@@ -376,6 +384,13 @@ class TestStart(StartCase):
                                       "at most 4 questions"]),
         }
         self.assertNotIn("every plan task with its reviews", execution)
+        common += [
+            '"id": "date-format", "question": "<text>", "why": "<text>", "cost": "<text>"',
+            "stage.py decides who answers",
+            "id is the matter of the question: F<n> for an entry of the findings log, file:<path> for a request to "
+            "change a protected file, else a short name with words, such as date-format. A second question about the "
+            "same matter has the same id.",
+        ]
         for stage, (prompt, own) in needles.items():
             for needle in common + own:
                 with self.subTest(stage=stage, needle=needle):
@@ -408,8 +423,9 @@ class TestStageSession(StartCase):
                 )
                 if outer:
                     self.env["HARNESS_STAGE_SESSION"] = outer
+                self.put_state("plan", status="failed", answers=[earlier_answer()])
                 self.start("plan")
-                answers = json.dumps({"answers": {"q1": {"option": 1}}})
+                answers = json.dumps({"answers": {"date-format": {"option": 1}}})
                 (self.folder / "plan-answers.json").write_text(answers)
                 done = run_stage(["resume", "plan", "--spec", SPEC_REL], self.repo, self.home, self.env)
                 self.assertEqual(done.returncode, 0, done.stderr)

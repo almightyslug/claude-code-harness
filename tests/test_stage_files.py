@@ -160,33 +160,6 @@ class OutputChecks(RepoCase):
                 defect = stage.check_result(data, stage_name, cycle)
                 self.assertTrue(defect)
 
-    def test_question_checks(self):
-        def option(n):
-            return {"label": f"o{n}", "description": f"d{n}"}
-
-        def question(n, options=2, **extra):
-            return {"id": f"q{n}", "question": "Why?", "options": [option(i) for i in range(options)], "recommended": 0, **extra}
-
-        ok = {"stage": "plan", "questions": [question(1)]}
-        self.assertIsNone(stage.check_questions(ok, "plan"))
-        self.assertIsNone(stage.check_questions({"stage": "plan", "questions": [question(n, 4) for n in range(1, 5)]}, "plan"))
-        defects = [
-            ("no questions", {"stage": "plan", "questions": []}),
-            ("five questions", {"stage": "plan", "questions": [question(n) for n in range(1, 6)]}),
-            ("one option", {"stage": "plan", "questions": [question(1, 1)]}),
-            ("five options", {"stage": "plan", "questions": [question(1, 5)]}),
-            ("recommended out of range", {"stage": "plan", "questions": [question(1, recommended=2)]}),
-            ("recommended true", {"stage": "plan", "questions": [question(1, recommended=True)]}),
-            ("recommended string", {"stage": "plan", "questions": [question(1, recommended="0")]}),
-            ("same id", {"stage": "plan", "questions": [question(1), question(1)]}),
-            ("empty label", {"stage": "plan", "questions": [{**question(1), "options": [{"label": "", "description": "d"}, option(1)]}]}),
-            ("no description", {"stage": "plan", "questions": [{**question(1), "options": [{"label": "a"}, option(1)]}]}),
-            ("other stage", {"stage": "execution", "questions": [question(1)]}),
-        ]
-        for label, data in defects:
-            with self.subTest(label):
-                self.assertTrue(stage.check_questions(data, "plan"))
-
     def test_load_json(self):
         path = self.folder / "a.json"
         self.assertEqual(stage.load_json(path), (None, "missing"))
@@ -229,6 +202,11 @@ class Show(RepoCase):
 
         put(self.folder / "plan.json", {"status": "questions"})
         self.assertIn(f"questions: {self.folder / 'plan-questions.json'}", self.show_plan())
+        asked = [{"matter": "date-format", "reason": "why one."}, {"matter": "F2", "reason": "why two."}]
+        put(self.folder / "plan.json", {"status": "questions", "asked": asked})
+        self.assertIn("plan-questions.json\ndate-format: why one.\nF2: why two.\n", self.show_plan())
+        put(self.folder / "plan.json", {"status": "done", "asked": asked})
+        self.assertNotIn("why two.", self.show_plan())
 
         put(self.folder / "final-review.json", {"status": "done"})
         out = self.show("final-review", "--plan", PLAN_REL)

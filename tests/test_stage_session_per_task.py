@@ -43,8 +43,7 @@ class SessionPerTaskTest(ResumeCase):
                 self.assertIn(FIRST_PROMPT, second["argv"][-1])
                 self.assertIn("When the action is end-session, end your turn at once", second["argv"][-1])
                 self.assertIn('When the action lists numbered items, do what "Decisions the stage settles" in execution.md '
-                              "says: ask the owner only about the items marked (owner), and settle the others "
-                              "yourself.", second["argv"][-1])
+                              "says: settle each numbered item yourself.", second["argv"][-1])
                 self.assertIn("When the driver prints a summary: line, the summary of the result holds its text.",
                               second["argv"][-1])
                 self.assertEqual((second["stage_session"], self.state("execution")["calls"]), (new, 2))

@@ -44,8 +44,9 @@ the progress ledger and the findings log.
 - A Critical or Important finding that is still open after round 2 goes to the
   findings log as `open after cap`; `report.py route --round 2` writes these
   entries. Continue with the next task. If a later task builds on the open
-  finding, stop and ask the user, except for a finding of the kind `security`:
-  its question waits for the one batch at the end of the cycle.
+  finding, write a question with the id `F<n>` of its entry, except for a
+  finding of the kind `security`: its question waits for the one batch at the
+  end of the cycle. `stage.py` decides who answers.
 - A fix round with findings starts with the phase `propose`: the implementer
   describes the fix of each open block of the fix-round file and changes no
   file. In the phase `proposal-review` the `proposal-reviewer` answers `accept`
@@ -59,10 +60,12 @@ the progress ledger and the findings log.
   `technical debt` for a security finding of the level medium or low. The task
   goes on with the phase `fix` for the accepted fixes, or with its checks when no
   fix was accepted. When a later task builds on the refused finding, the stage
-  asks the owner at once with the question of "A class that came back" in "End
-  of cycle"; a security finding waits for the batch at the end of the cycle.
-- Three stops belong to these phases. The question to the owner says the cause
-  and what each affected defect does today. "Go on" is the first option and the
+  writes the question of "A class that came back" in "End of cycle" at once,
+  and `stage.py` decides who answers; a security finding waits for the batch at
+  the end of the cycle.
+- Three stops belong to these phases. The stage writes a question that says the
+  cause and what each affected defect does today, and `stage.py` decides who
+  answers. "Go on" is the first option and the
   recommended one; for it, run the printed `--resume` command. The causes:
   - No accepted proposal: "The fix of <n> defects has not started, because no
     described fix is recorded as accepted. Nothing is lost: when you go on, the
@@ -89,9 +92,11 @@ the progress ledger and the findings log.
   accept can be logged as accepted: the owner loses the end-of-cycle question
   for it and the log names the owner falsely. The end-of-cycle message still
   lists the entry with "check it before the merge", and the owner still
-  decides the merge. A second `action: wait` in a row of `task checks` for the same
-  task makes the stage ask the owner with three options: "Wait and run the
-  checks again" (recommended), the accept option, and "Stop the cycle".
+  decides the merge. After a second `action: wait` in a row of `task checks` for
+  the same task the stage writes a question with the options "Wait and run the
+  checks again" (recommended) and "Stop the cycle", and `stage.py` decides who
+  answers. When the checks wait again after that answer, the question goes to
+  the owner, with the accept option between these two.
 - A task gets one new dispatch on the fallback model of its agent (the role
   `<agent>-fallback` in `models.json`) before it blocks. The driver issues it
   for the second returned report of a phase, for the implementer status
@@ -189,6 +194,35 @@ An implementer whose check fails, while the plan says that this check passes
 only after a later task, asks nothing: it writes a note in its report and hands
 back `done_with_concerns`.
 
+### When the stage stops for the owner
+
+The stage writes each question into its questions file, and `stage.py` decides
+who answers. It takes the recommended option itself, records it in the findings
+log and continues the session with the message "No person answered.". It gives
+a question to the owner in three cases only:
+
+1. The same question came up twice: its matter already has an answer in this
+   stage, from the stage or from the owner, so that answer did not settle it. An
+   entry of the findings log with `- Earlier stage answer:` or `- Follows:` is
+   such a matter too.
+2. The work cannot be finished without a protected file that the plan does not
+   list. The matter is `file:<path>`.
+3. A dangerous security finding needs a decision: its entry has the Status
+   `security question` and the line `- Asked by: final review`, or its path is
+   dangerous and the recommended option is neither "Fix it now" nor "Close the
+   class".
+
+`stage.py` reads the matter from the `id` of the question, so give the `id` with
+care: `F<n>` for an entry of the findings log, `file:<path>` for a protected
+file, else a short name with words. A second question about the same matter has
+the same `id`. While the current task is stopped, the file holds one question,
+and its matter comes from the driver.
+
+The message with the answers marks each one with `stage` or `owner`. Record an
+answer marked `stage` as a decision of the stage. The first prompt of each new
+session lists the earlier answers of the cycle: ask about such a matter again
+only when its choice did not settle it.
+
 ### Class stop
 
 `report.py route` prints `class-stop: <path>` when a re-review at round 1
@@ -201,13 +235,15 @@ orchestrator rules `close` or `accept` alone, one option per class. `drop` needs
    design).
 2. Accept the residual: name what still gets through and its cost.
 3. Drop the check: when the orchestrator holds that neither option 1 nor
-   option 2 is worth its cost, the stage asks the owner through the questions
-   file, one question per class, and the ruling follows the answer.
+   option 2 is worth its cost, the stage writes one question per class into the
+   questions file, with the id `task-<N>-class-<label>`. `stage.py` decides who
+   answers, and the ruling follows the answer.
 
 A class with a security path of the level critical or high has only the option
 `close`: `report.py rule` refuses `accept` and `drop` for it.
 
-The question is English source text that the main session translates:
+The question is English source text; the main session translates it for the
+owner:
 
 - Question: "The check of class <label> in task <N> found the same defect
   twice: <what the check protects, one sentence>. What happens to this check?"
@@ -221,8 +257,9 @@ The question is English source text that the main session translates:
   <residual>, and its cost." This label never starts with "Accept the stop",
   the label of the task-stop option.
 
-A free-text answer does not count as drop. The stage asks the question again
-with the three options, and the new question starts with: "Your answer "<owner
+A free-text answer does not count as drop. The stage writes the question again
+with the same id and the three options, so it goes to the owner. The new
+question starts with: "Your answer "<owner
 text>" does not pick one of the three options, so the check stays unchanged for
 now. Pick one option. The stage writes your text into the ruling of the option
 you pick."
@@ -239,9 +276,9 @@ python3 ~/.claude/tools/report.py rule <fix-round file> --class <label> --option
   `Ruling: <option>: <ruling> - cost if wrong: <cost>`. Write that line to the
   ledger.
 - A ruling that follows a question carries its answer, for each option. After
-  `resume`, the stage session runs `rule` with `--owner-answer` set to the label
-  of the option that the owner chose, or with `--stage-answer` set to the label
-  that the stage chose. `rule` writes it as a line `- Owner answer:` or
+  the answers arrive, the stage session runs `rule` with `--owner-answer` set to
+  the label of an answer marked `owner`, or with `--stage-answer` set to the
+  label of an answer marked `stage`. `rule` writes it as a line `- Owner answer:` or
   `- Stage answer:` next to `- Ruling:`, and `--option drop` needs one of the
   two.
 - Options `close` and `drop` add a block `## <label>. Class <label>`. The next
@@ -417,8 +454,9 @@ has the skip line as the first line after the `close` output.
       python3 ~/.claude/tools/report.py proposal answer <report> --plan <plan> --round <r>
       ```
 
-      Hand a `defect:` line back to the reviewer. For a `blocked:` line, ask the
-      owner with the cause of a blocked reviewer from "Two fix rounds per task".
+      Hand a `defect:` line back to the reviewer. For a `blocked:` line, write
+      a question with the cause of a blocked reviewer from "Two fix rounds per
+      task"; `stage.py` decides who answers.
       While `open:` is above 0, repeat from step 2: resume the implementer with
       the same prompt and the file that `reasons:` names.
    6. With `accepted: 0` the round has no code and no re-review. Else dispatch
@@ -604,21 +642,25 @@ has the skip line as the first line after the `close` output.
        fact, and has no sentence about numbers. With neither an entry nor a
        missing fact, leave the section out.
 4. First part, in the final review stage session: for each logged finding that
-   is not Minor, ask the owner for a decision through the questions file. An
+   is not Minor, write a question into the questions file, with the number `F<n>`
+   of its entry as the `id`. `stage.py` decides who answers. An
    entry with the Status "accepted by the owner", "decided by the stage",
    "decided by the owner", "fixed" or "technical debt", with a Status that starts
    with "closed", with a `- Ruling:` line or with the line
    `- Asked by: main session` gets no question. An entry that has an
-   `- Owner answer:` line already gets no question either. After `resume`, dispatch the
-   approved fixes with their re-review.
+   `- Owner answer:` line or a `- Stage answer:` line already gets no question
+   either. After the answers arrive, write each one into the log with the
+   `report.py answer` command below, then dispatch the approved fixes with their
+   re-review.
    An entry with the Status "question for the owner" is a question of a
    reviewer. Ask it with the options of its `- Options:` line, the first one
    recommended, and end the question with "The branch now does this: <current
    behaviour>." The option that matches the code has the description "Nothing
    changes." Each other option has the description "One more fix and a review
-   before the merge. <What the user of the product then sees>." After the answer
-   set the Status of the entry to `decided by the owner` and add the line
-   `- Owner answer: <the answer, verbatim>`. An entry that another entry
+   before the merge. <What the user of the product then sees>." Write the answer
+   into the log with `--option leave` for the option that matches the code, else
+   with `--option fix`. The command sets the Status `decided by the owner` or
+   `decided by the stage`. An entry that another entry
    `decided by the owner` already answers gets no question.
    A class that came back: an entry with the Status "open after cap" has no "Fix
    it now" in its `- Options:` line in two cases. With the line
@@ -727,21 +769,22 @@ has the skip line as the first line after the `close` output.
    python3 ~/.claude/tools/report.py answer --plan <plan> --entry F<n> --option fix|record|accept|reject|leave (--owner-answer "<the answer, verbatim>" | --stage-answer "<the option label>") [--name <name of the limit> --text "<text of the limit>"]
    ```
 
-   Give `--owner-answer` for an answer of the owner and `--stage-answer` for an
-   answer of the stage. For a path of the level critical or high the stage can
-   only choose `fix`, and only the owner can choose `accept`. An answer of the
-   owner replaces an answer of the stage.
+   Give `--owner-answer` for an answer that the message marks with `owner` and
+   `--stage-answer` for an answer that it marks with `stage`. For a path of the
+   level critical or high the stage can only choose `fix`, and only the owner can
+   choose `accept`. An answer of the owner replaces an answer of the stage.
 
-   - `fix`: "Fix it now" and "Close the class". After the re-review of the fix approves, run
+   - `fix`: "Fix it now", "Close the class" and "fix now". After the re-review of
+     the fix approves, run
      `python3 ~/.claude/tools/report.py fixed --plan <plan> --entry F<n> --base <the HEAD before the fix> --changed "<what the fix changed, in words that need no knowledge of the code>"`.
    - `record`: "Record it in the local list" and "Leave it recorded".
    - `accept`: "It is meant to be so". It needs `--name` and `--text`, and adds
      the limit to `project-profile.yaml`. After the last such answer, commit
      `project-profile.yaml` by name with the subject
      `chore(profile): add an accepted limit`.
-   - `reject`: "Reject it".
-   - `leave`: "Defer to TODO.md" and "Accept the gap" for an entry with the line
-     `- Refused proposals:`.
+   - `reject`: "Reject it" and "reject".
+   - `leave`: "Defer to TODO.md" for each entry, and "Accept the gap" for an entry
+     with the line `- Refused proposals:`.
 
    Second part: The main session runs the deferred operations, the pull
    request state and the merge. After the message it asks each question with the

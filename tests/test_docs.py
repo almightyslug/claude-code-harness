@@ -140,6 +140,31 @@ class DocsTest(unittest.TestCase):
         rounds = joined(text("workflow/execution.md").split("### 1. Two fix rounds per task")[1].split("\n### ")[0])
         self.assertIn("the task has a settled item", rounds)
 
+    def test_when_the_stage_stops_for_the_owner(self):
+        part = execution_part("### When the stage stops for the owner", "\n### ")
+        for needle in ("three cases only", "The same question came up twice", "`- Earlier stage answer:` or `- Follows:`",
+                       "protected file that the plan does not list", "`file:<path>`", "`- Asked by: final review`",
+                       'neither "Fix it now" nor "Close the class"', "has the same `id`",
+                       "Record an answer marked `stage` as a decision of the stage."):
+            with self.subTest(needle):
+                self.assertIn(needle, part)
+        for place in (part, execution_part("### 1. Two fix rounds per task", "\n### "),
+                      execution_part("### Class stop", "\n### "),
+                      execution_part("4. First part, in the final review stage session", "Second part:"),
+                      joined(text("workflow/common.md").split("### 5. Decisions")[1].split("\n### ")[0])):
+            with self.subTest(place[:40]):
+                self.assertIn("`stage.py` decides who answers", place)
+
+    def test_only_questions_for_the_owner_reach_the_main_session(self):
+        questions = joined(text("workflow/stages.md").split("## Questions")[1].split("\n## ")[0])
+        for needle in ("Only the questions for the owner arrive here", "the reason that `show` prints, without the id",
+                       '"already tried"', '{"answers": {"date-format": {"option": <index>}}}',
+                       '{"option": 0, "text": "<the words of the owner>"}', "ask the owner again",
+                       "a text alone opens nothing"):
+            with self.subTest(needle):
+                self.assertIn(needle, questions)
+        self.assertNotIn('"q1"', questions)
+
     def test_plan_stage_names_depends_on_line(self):
         plan = joined(text("workflow/plan.md"))
         self.assertIn("`Depends on: none`", plan)
@@ -254,8 +279,8 @@ class DocsTest(unittest.TestCase):
     def test_no_stop_for_an_open_security_finding(self):
         execution = joined(text("workflow/execution.md"))
         self.assertIn(
-            "If a later task builds on the open finding, stop and ask the user, except for a finding of the kind "
-            "`security`: its question waits for the one batch at the end of the cycle.", execution)
+            "If a later task builds on the open finding, write a question with the id `F<n>` of its entry, except for a "
+            "finding of the kind `security`: its question waits for the one batch at the end of the cycle.", execution)
         class_stop = execution.split("### Class stop")[1].split("### 2. Findings log")[0]
         self.assertIn("A class with a security path of the level critical or high has only the option `close`",
                       class_stop)

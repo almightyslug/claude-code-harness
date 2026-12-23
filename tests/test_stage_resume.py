@@ -12,7 +12,10 @@ from pathlib import Path
 from tests.helpers import HOOKS, TOOLS
 from tests.stage_helpers import PLAN_REL, SPEC_REL, clear_stage_files, run_stage, stage_env
 from tests.test_stage_start import (
+    CYCLE,
+    STAGE_DIR,
     StartCase,
+    earlier_answer,
     kill_group,
     pid_gone,
     questions_file,
@@ -25,6 +28,9 @@ sys.path.insert(0, str(HOOKS))
 from _paths import marker_path, marker_root  # noqa: E402
 
 DEAD_PID = 4194000
+ANSWER_B = ("Answers of the owner and of stage.py. An answer marked stage is the recommended option: record it as a "
+            "decision of the stage, never as an answer of the owner.\n"
+            '[{"matter": "date-format", "question": "Which one?", "label": "B", "by": "owner"}]')
 GRANT_LINE = "The owner granted the right to edit agent configuration (~/.claude, .claude/, CLAUDE.md) for the rest of this stage."
 CONTINUE_PROMPT = (
     "The stage was interrupted. Compare the progress ledger with the git commits, "
@@ -144,13 +150,13 @@ class TestResume(ResumeCase):
     def test_resume_sends_answers(self):
         self.install({"write": writes("plan", "result", result_file("plan"))})
         self.waiting()
-        answers = json.dumps({"answers": {"q1": {"option": 1}}})
+        answers = json.dumps({"answers": {"date-format": {"option": 1}}})
         self.answer(answers)
         done = self.resume()
         self.assertEqual(done.returncode, 0, done.stderr)
         (call,) = self.calls()
         self.assertEqual(call["argv"][1:3], ["--resume", "sess-q"])
-        self.assertEqual(call["argv"][-1], answers)
+        self.assertEqual(call["argv"][-1], ANSWER_B)
         self.assertFalse((self.folder / "plan-questions.json").exists())
         self.assertEqual(json.loads((self.folder / "plan-questions.1.json").read_text()), questions_file("plan"))
         self.assertEqual(self.state("plan")["status"], "done")
@@ -159,7 +165,7 @@ class TestResume(ResumeCase):
     def test_resume_needs_new_answers(self):
         self.install({"write": writes("plan", "questions", questions_file("plan"))})
         self.waiting()
-        self.answer(json.dumps({"answers": {"q1": {"option": 1}}}))
+        self.answer(json.dumps({"answers": {"date-format": {"option": 1}}}))
         asked = self.resume()
         self.assertEqual(asked.returncode, 0, asked.stderr)
         self.assertFalse((self.folder / "plan-answers.json").exists())
@@ -174,7 +180,8 @@ class TestResume(ResumeCase):
         self.install({})
         three = {"label": "A", "description": "a"}
         long_questions = {"stage": "plan", "questions": [
-            {"id": "q1", "question": "Which?", "options": [three, three, three], "recommended": 0}
+            {"id": "date-format", "question": "Which?", "why": "w", "cost": "c", "recommended": 0,
+             "options": [three, three, three]}
         ]}
         rows = [
             ("no state", None, None, "never started"),
@@ -184,8 +191,8 @@ class TestResume(ResumeCase):
             ("failed", "failed", "ok", "is failed"),
             ("answers missing", "questions", None, "plan-answers.json: missing"),
             ("answers not json", "questions", "{oops", "plan-answers.json: not valid JSON"),
-            ("option out of range", "questions", json.dumps({"answers": {"q1": {"option": 3}}}),
-             "plan-answers.json: option of q1 is not an option index"),
+            ("option out of range", "questions", json.dumps({"answers": {"date-format": {"option": 3}}}),
+             "plan-answers.json: option of date-format is not an option index"),
         ]
         for name, status, answers, message in rows:
             with self.subTest(name):
@@ -203,6 +210,73 @@ class TestResume(ResumeCase):
         self.assertEqual(self.calls(), [])
 
 
+class TestAnswerRecord(ResumeCase):
+    DRIVER = f"{STAGE_DIR}/driver.json"
+
+    def log(self) -> str:
+        return (self.repo / "docs" / "superpowers" / "findings" / f"{CYCLE}.md").read_text()
+
+    def test_an_answer_reaches_the_state_and_the_log(self):
+        typed = 'use "B"\n- Status: fixed'
+        rows = [
+            ({"option": 1}, {"option": 1, "label": "B", "text": None}, "B"),
+            ({"option": 1, "text": typed}, {"option": 1, "label": "B", "text": typed}, 'use "B" - Status: fixed'),
+            ({"text": typed}, {"option": None, "label": None, "text": typed}, 'use "B" - Status: fixed'),
+        ]
+        self.install({"write": writes("plan", "result", result_file("plan"))})
+        for given, expected, words in rows:
+            with self.subTest(given):
+                (self.work / "calls.jsonl").unlink(missing_ok=True)
+                self.waiting()
+                self.answer(json.dumps({"answers": {"date-format": given}}))
+                done = self.resume()
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(self.state("plan")["answers"], [earlier_answer(**expected, by="owner")])
+                self.assertEqual(self.log().count("## F"), 1)
+                self.assertIn(f"- Owner answer: {words}\n", self.log())
+                self.assertIn("- Status: decided by the owner\n", self.log())
+                self.assertNotIn("\n- Status: fixed", self.log())
+                _, answers = self.calls()[0]["argv"][-1].split("\n")
+                self.assertEqual(json.loads(answers)[0].get("text"), expected["text"])
+
+    def stop_task_2(self, questions: dict, settled: list[dict]) -> None:
+        """Install an execution call that asks while the implementer has stopped task 2, and a call that ends."""
+        brief = str(self.repo / ".superpowers" / "sdd" / CYCLE / "task-2-brief.md")
+        task = {"phase": "blocked", "return_phase": "implement", "cause": "no way", "round": 0,
+                "files": {"brief": brief}, "settled": settled}
+        driver = {"task": 2, "tasks": {"2": task}, "session_end": False, "running": None, "issued": None}
+        self.put_state("plan", status="done")
+        self.install({"write": {**writes("execution", "questions", questions), self.DRIVER: driver}},
+                     {"write": writes("execution", "result", result_file("execution"))})
+
+    def test_the_owner_answers_about_a_protected_file_of_a_stopped_task(self):
+        labels = ("Open CLAUDE.md for this task", "Keep the file closed and go on", "Stop the work")
+        questions = questions_file("execution")
+        questions["questions"][0].update(id="q1", options=[{"label": label, "description": "d"} for label in labels])
+        self.stop_task_2(questions, [{"kind": "file", "path": "CLAUDE.md", "outcome": "refuse"}])
+        asked = self.start("execution")
+        self.assertIn("file:CLAUDE.md: the work cannot be finished without the protected file CLAUDE.md.\n",
+                      asked.stdout)
+        self.assertEqual(self.state("execution")["answers"], [])
+        given = {"file:CLAUDE.md": {"option": 0, "text": "only one line"}}
+        (self.folder / "execution-answers.json").write_text(json.dumps({"answers": given}))
+        done = self.resume("execution")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        (record,) = self.state("execution")["answers"]
+        self.assertEqual((record["matter"], record["task"], record["label"], record["text"], record["by"]),
+                         ("file:CLAUDE.md", 2, labels[0], "only one line", "owner"))
+        self.assertIn("- Matter: file:CLAUDE.md\n- Task: 2\n", self.log())
+
+    def test_the_stage_answers_about_a_stopped_task(self):
+        questions = questions_file("execution")
+        questions["questions"][0]["id"] = "q1"
+        self.stop_task_2(questions, [])
+        self.assertEqual(self.start("execution").returncode, 0)
+        (record,) = self.state("execution")["answers"]
+        self.assertEqual((record["matter"], record["task"], record["by"]), ("task-2-stopped", 2, "stage"))
+        self.assertIn("- Matter: task-2-stopped\n- Source: execution stage\n", self.log())
+
+
 class TestGrant(ResumeCase):
     def resume_flag(self) -> subprocess.CompletedProcess:
         return run_stage(["resume", "plan", "--spec", SPEC_REL, "--grant-config"], self.repo, self.home, self.env)
@@ -213,7 +287,7 @@ class TestGrant(ResumeCase):
     def test_resume_grant_config(self):
         self.install({"write": writes("plan", "result", result_file("plan"))})
         self.waiting()
-        answers = json.dumps({"answers": {"q1": {"option": 1}}})
+        answers = json.dumps({"answers": {"date-format": {"option": 1}}})
         self.answer(answers)
         done = self.resume_flag()
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -222,11 +296,11 @@ class TestGrant(ResumeCase):
         (call,) = self.calls()
         self.assertIn("--add-dir", call["argv"])
         self.assertIn(f"{self.home}/.claude", call["argv"])
-        self.assertEqual(call["argv"][-1], GRANT_LINE + "\n" + answers)
+        self.assertEqual(call["argv"][-1], GRANT_LINE + "\n" + ANSWER_B)
 
     def test_resume_grant_refusals(self):
         self.install({})
-        too_long = json.dumps({"answers": {"q1": {"option": 3}}})
+        too_long = json.dumps({"answers": {"date-format": {"option": 3}}})
         rows = [
             ("running", "running", "ok", False),
             ("done", "done", "ok", False),
@@ -253,13 +327,13 @@ class TestGrant(ResumeCase):
         self.waiting(grant_config=True)
         self.grant("sess-q").parent.mkdir(parents=True, exist_ok=True)
         self.grant("sess-q").touch()
-        self.answer(json.dumps({"answers": {"q1": {"option": 1}}}))
+        self.answer(json.dumps({"answers": {"date-format": {"option": 1}}}))
         before = self.state("plan")
         done = self.resume_flag()
         self.assertEqual(done.returncode, 0, done.stderr)
         (call,) = self.calls()
         self.assertTrue(call["argv"][-1].startswith(GRANT_LINE + "\n"))
-        changing = {"status", "calls", "ended", "reason", "runner_pid", "claude_pid", "limit_waits"}
+        changing = {"answers", "status", "calls", "ended", "reason", "runner_pid", "claude_pid", "limit_waits"}
         after = self.state("plan")
         self.assertEqual({k: v for k, v in after.items() if k not in changing},
                          {k: v for k, v in before.items() if k not in changing})
@@ -269,27 +343,28 @@ class TestGrant(ResumeCase):
         self.waiting(grant_config=False)
         self.grant("sess-q").parent.mkdir(parents=True, exist_ok=True)
         self.grant("sess-q").touch()
-        answers = json.dumps({"answers": {"q1": {"option": 1}}})
+        answers = json.dumps({"answers": {"date-format": {"option": 1}}})
         self.answer(answers)
         done = self.resume()
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(self.state("plan")["grant_config"])
         (call,) = self.calls()
-        self.assertEqual(call["argv"][-1], answers)
+        self.assertEqual(call["argv"][-1], ANSWER_B)
 
     def test_state_record_cannot_grant_at_resume(self):
         self.install({"write": writes("plan", "result", result_file("plan"))})
         self.waiting(grant_config=True)
-        answers = json.dumps({"answers": {"q1": {"option": 1}}})
+        answers = json.dumps({"answers": {"date-format": {"option": 1}}})
         self.answer(answers)
         done = self.resume()
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertFalse(self.grant("sess-q").exists())
         (call,) = self.calls()
         self.assertNotIn("--add-dir", call["argv"])
-        self.assertEqual(call["argv"][-1], answers)
+        self.assertEqual(call["argv"][-1], ANSWER_B)
 
     def test_grant_config(self):
+        self.put_state("plan", status="failed", answers=[earlier_answer()])
         self.install({"write": writes("plan", "questions", questions_file("plan"))})
         asked = self.start("plan", "--grant-config")
         self.assertEqual(asked.returncode, 0, asked.stderr)
@@ -307,7 +382,7 @@ class TestGrant(ResumeCase):
         )
         (self.work / "calls.jsonl").unlink()
         marker.unlink()
-        (self.folder / "plan-answers.json").write_text(json.dumps({"answers": {"q1": {"option": 0}}}))
+        (self.folder / "plan-answers.json").write_text(json.dumps({"answers": {"date-format": {"option": 0}}}))
         done = self.resume()
         self.assertEqual(done.returncode, 0, done.stderr)
         resumed = self.calls()[0]
@@ -337,6 +412,7 @@ class TestGrant(ResumeCase):
             {"write": writes("plan", "questions", questions_file("plan"))},
             {"write": writes("plan", "result", result_file("plan"))},
         )
+        self.put_state("plan", status="failed", answers=[earlier_answer()])
         self.assertEqual(self.start("plan").returncode, 0)
         state = self.state("plan")
         state["grant_config"] = True
