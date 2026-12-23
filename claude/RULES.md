@@ -246,8 +246,9 @@ fact that the code cannot show.
   change or review a test, read `~/.claude/skills/test-audit/SKILL.md`. A new
   test passes its authoring gate, or you do not write it. A reviewer judges each
   new test by the same gate and by its junk patterns. To prune the tests of a
-  repository, use the same skill in its audit or campaign mode: a task of another
-  kind deletes no existing test and reports it.
+  repository, use the same skill in its audit or campaign mode. A task of another
+  kind deletes a test only together with the behaviour that the task removes, and
+  reports each other weak test that it meets.
 - The skill wins over the test rules of the superpowers skills. A new function, a
   guard, an edge case and a line of "Review Focus" in a plan get a test only when
   that test passes the gate.
