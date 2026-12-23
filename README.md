@@ -23,10 +23,15 @@ install, or take only the parts that you need.
   a wrong model, and a sub-agent report that does not match its schema. The
   guards catch mistakes; they do not stop an agent that sets out to get around
   them. Only the operating system sandbox closes that.
-- **Development cycle** (`claude/workflow/`, `claude/tools/stage.py`): spec
-  with the owner, then plan, execution and final review in background
-  sessions. Each task starts with a failing test, and reviewers read the plan,
-  each risky task and the whole branch.
+- **Development cycle** (`claude/workflow/`, `claude/tools/stage.py`): the
+  owner takes part in the design, approves the contract and the finished spec,
+  reads the final report and merges. Between the spec and the report, the plan,
+  the execution and the final review run alone in background sessions. They
+  stop for the owner in three cases only: the same question comes up twice, the
+  work needs a protected file that the plan does not list, or a dangerous
+  security finding needs a decision of the owner. Each task starts with a
+  failing test, and reviewers read the plan, each risky task and the whole
+  branch.
 - **Short path** (`claude/tools/short-path.py`): a small change skips the
   cycle. The rules of the short path are in `claude/tools/short-path.toml`.
 - **Threat model** (`claude/tools/threat_model.py`): prints, from

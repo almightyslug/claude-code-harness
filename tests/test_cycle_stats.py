@@ -1025,6 +1025,21 @@ class CloseTest(unittest.TestCase):
             self.assertEqual(lines[-1], decisions(1))
             self.assertEqual(self.line()["reviews"], {"fix_rounds": 3, "fixed": 2, "asked": 4, "recorded": 1, "closed": 1})
 
+    def test_questions_that_a_stage_answered(self):
+        log = self.repo / LOG_REL
+        log.parent.mkdir(parents=True)
+        log.write_text("# Findings log: x\n\n" + "".join([
+            finding(1, "- Status: decided by the stage", "- Stage answer: fix now"),
+            "## F2. Question of the agent: Q?\n\n- Question: Q?\n- Source: Task 1\n- Status: decided by the stage\n\n",
+            "## F3. Question of the stage: Fix F1?\n\n- Question: Fix F1?\n- Matter: F1\n"
+            "- Source: final review stage\n- Status: decided by the stage\n\n",
+            "## F4. Question of the stage: Which date?\n\n- Question: Which date?\n- Owner answer: ISO dates\n"
+            "- Matter: date-format\n- Source: plan stage\n- Status: decided by the owner\n\n",
+        ]))
+        lines = self.close(extra=["--start", START, "--end", END]).stdout.splitlines()
+        self.assertEqual(lines[-1], decisions(questions=2))
+        self.assertIn(reviews(), lines)
+
     def test_review_count_of_one_entry(self):
         rows = [
             ("outside the task", finding(1), (0, 1, 0, 0)),

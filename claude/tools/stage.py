@@ -49,8 +49,8 @@ from spec_steps import (  # noqa: E402
 )
 from _assessment import ACCEPT, FIX, LEAVE, RECORD  # noqa: E402
 from _findings_log import (  # noqa: E402
-    CLOSED, FIXED, OPEN_AFTER_CAP, OWNER_DECIDED, OWNER_QUESTION, SECURITY_QUESTION, STAGE_DECIDED, TECH_DEBT,
-    log_path, read_log, stage_choices,
+    CLOSED, FIXED, OPEN_AFTER_CAP, OWNER_DECIDED, OWNER_KEPT, OWNER_QUESTION, SECURITY_QUESTION, STAGE_DECIDED,
+    STOP_ACCEPTED, TECH_DEBT, log_path, read_log, stage_choices,
 )
 from _plan_files import SPEC_LINE  # noqa: E402
 from _plan_update import (  # noqa: E402
@@ -522,11 +522,17 @@ PROMPT_SCOPE = {
         "python3 ~/.claude/tools/threat_model.py --out <workspace>/threat-model.md. "
         "Before the final report, run python3 ~/.claude/tools/stage.py step final-report --plan {plan}. "
         "Then write the end-of-cycle message to {message}, in the owner's language, and name it "
-        "in artifacts. In the message, list each entry with the Status \"accepted by the owner\" "
-        "with the result \"{accepted_result}\". "
+        "in artifacts. An entry with the Status \"{stop_accepted}\" whose \"- Reason:\" line starts with "
+        "\"{owner_kept}\" stands only under \"Decided by you\", with the text \"Not done, because you kept <path> closed: "
+        "<what is missing>.\" Each other entry with this Status has the result \"{accepted_result}\". "
         "Write the sections \"Decided without you\", \"Fixed without a question\", \"Decided by you\" and "
         "\"Recorded, not fixed\" as end of cycle step 3 of execution.md "
         "says, with the final state of each entry whose decision led to a change, and the line about a reversal. "
+        "Under \"Decided without you\", a question of a plan task has the form \"<n>. The agent asked: <question>. The "
+        "stage chose: <choice>, because <why>. If this is wrong: <cost>.\" A question of a stage, which has a "
+        "\"- Matter:\" line, has the form \"<n>. The question was: <question>. The stage chose: <choice>, because <why>. "
+        "The other options were: <labels>. If this is wrong: <cost>.\" An entry with the line \"- Matter: F<n>\" ends "
+        "with the result of that finding, and that finding has no item of its own. "
         "Leave each class-stop entry with a \"- Refused proposals:\" line out of \"Decided without you\". "
         "Start the merge plan with \"Your merge also accepts this limit.\" or \"Your merge also changes this limit.\" for "
         "each limit that the threat model shows as proposed in this branch. "
@@ -741,6 +747,8 @@ def build_prompt(cycle: Cycle, stage: str, grant_config: bool, update: bool = Fa
         "questions_example": json.dumps(questions_example),
         "needs": PLAN_NEEDS if stage == "plan" else "",
         "accepted_result": ACCEPTED_RESULT,
+        "stop_accepted": STOP_ACCEPTED,
+        "owner_kept": OWNER_KEPT,
         "stage_decided": STAGE_DECIDED,
         "owner_decided": OWNER_DECIDED,
         "owner_question": OWNER_QUESTION,

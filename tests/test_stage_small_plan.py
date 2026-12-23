@@ -45,8 +45,20 @@ PROTECTED = (
     f'"{STOP_WORK}"', f"report.py keep-closed --plan {PLAN_REL} --path <path>",
     '"A protected file" in end of cycle step 2 of execution.md',
 )
+DECIDED = (
+    'Ask nothing about an entry that has an "- Owner answer:" line or a "- Stage answer:" line already.',
+    '"<n>. The agent asked: <question>. The stage chose: <choice>, because <why>. If this is wrong: <cost>."',
+    '"<n>. The question was: <question>. The stage chose: <choice>, because <why>. The other options were: <labels>. '
+    'If this is wrong: <cost>."',
+    'An entry with the line "- Matter: F<n>" ends with the result of that finding, and that finding has no item of its own.',
+)
 MODEL = "threat_model.py --out"
 ACCEPTED = "stop accepted by the owner, the cause is still open: check it before the merge"
+KEPT = (
+    'An entry with the Status "accepted by the owner" whose "- Reason:" line starts with "the owner kept " stands only '
+    'under "Decided by you", with the text "Not done, because you kept <path> closed: <what is missing>." '
+    f'Each other entry with this Status has the result "{ACCEPTED}".'
+)
 
 
 def plan_text(tasks: int, risky: int | None = None, fenced: bool = False) -> str:
@@ -156,6 +168,12 @@ class SmallPlanTest(unittest.TestCase):
     def test_refused_fixes_in_the_prompt(self):
         for name, text in self.both_prompts():
             for needle in REFUSED:
+                with self.subTest(name, needle=needle):
+                    self.assertIn(needle, text)
+
+    def test_the_decisions_in_the_message(self):
+        for name, text in self.both_prompts():
+            for needle in (*DECIDED, KEPT):
                 with self.subTest(name, needle=needle):
                     self.assertIn(needle, text)
 

@@ -290,7 +290,7 @@ python3 ~/.claude/tools/report.py rule <fix-round file> --class <label> --option
 - A fix-round file with no `## ` block after the rulings starts no fix round.
   The task completes when nothing else is open.
 
-### 2. Findings log: the user decides
+### 2. Findings log
 
 File: `docs/superpowers/findings/<plan-basename>.md`. It is not part of the
 skill's workspace, so it survives the workspace deletion. It is in the main
@@ -298,8 +298,8 @@ checkout of the clone, also for a command that runs in a worktree, and stays
 there when the worktree is removed.
 
 A finding of the kind `spec` or `quality` is fixed in the task when it is
-Critical or Important and belongs to the current task. Logged only, never fixed
-without a user decision:
+Critical or Important and belongs to the current task. These are logged, and
+fixed only after a decision:
 
 - every Minor finding (it stays in the findings log, is not presented for a
   decision, and is fixed only when the owner asks for it);
@@ -311,9 +311,9 @@ decides its place with this table:
 
 | Finding | What happens | Owner sees it |
 |---|---|---|
-| `path`, level critical or high, in the task, not `changes_approved` | blocks: the stage fixes it in a fix round, at any size of the fix | one line about the fix; a question only when it stays open after the last round |
+| `path`, level critical or high, in the task, not `changes_approved` | blocks: the stage fixes it in a fix round, at any size of the fix | one line about the fix; a question only when the stage has no fix for it or its answer did not help |
 | `path`, level critical or high, in the task, `changes_approved` | the other tasks go on; a question in the one batch at the end of the cycle; the merge waits for the answer | question |
-| `path`, level critical or high, outside the task | logged; a question after the final review; neither the stage nor the merge waits for the answer | question |
+| `path`, level critical or high, outside the task | logged; a question after the final review; neither the stage nor the merge waits for the fix | question |
 | `path`, level medium or low | recorded as technical debt, does not block | one line in the final list |
 | `no-path`, `permitted`, `gone` | closed with its proof | no, only in the log |
 
@@ -499,7 +499,7 @@ has the skip line as the first line after the `close` output.
 
    After the code comes a scoped re-review: `subagent_type: re-reviewer`, whose
    dispatch prompt says it reviews the final fix wave, names `threat-model.md`
-   and lists each refused finding with no owner answer: "With the owner, do not
+   and lists each refused finding with no answer: "With the owner, do not
    report again: "<title>" at <where>." Then run
    `report.py route` with `--head <the commit that the package ends with>`,
    `--fix-base <the HEAD that the final review saw>` (in round 2 the `HEAD`
@@ -557,13 +557,14 @@ has the skip line as the first line after the `close` output.
 
       An open question with the line `- Asked by: main session` has the result
       "you are asked about it after this message; the merge does not wait". An
-      entry with the Status "accepted by the owner" has the result
-      "stop accepted by the owner, the cause is still open: check it before the
-      merge". List every entry with a `- Ruling:` line and an
-      `- Owner answer:` line as an owner decision, with the item "Class
-      <label>, task <N>: your choice "<option label>". Result: <the check is
-      removed / the class is closed at <point> / the gap is accepted>. What
-      still gets through: <residual>."
+      entry with the Status "accepted by the owner" whose `- Reason:` starts
+      with "the owner kept " stands only under "Decided by you". Each other
+      entry with this Status has the result "stop accepted by the owner, the
+      cause is still open: check it before the merge". List every entry with a
+      `- Ruling:` line and an `- Owner answer:` line as an owner decision, with
+      the item "Class <label>, task <N>: your choice "<option label>". Result:
+      <the check is removed / the class is closed at <point> / the gap is
+      accepted>. What still gets through: <residual>."
 
       Such an entry that also has the line `- Refused proposals:` has this item
       in its place: "Your choice "<option label>" was not carried out: the
@@ -581,8 +582,12 @@ has the skip line as the first line after the `close` output.
       message says about the Minor findings.
 
    Each entry of the findings log stands in one place of the message, and each
-   item explains itself inline. An entry whose Status starts with `closed` stays
-   in the log only; the merge plan shows a limit that the owner accepted.
+   item explains itself inline. A question of a stage with the line
+   `- Matter: F<n>` ends with the result of that finding in place of a final
+   state, for example "Result: fixed." or "Result: deferred to TODO.md." The
+   finding that it names has no item of its own. An entry whose Status starts
+   with `closed` stays in the log only; the merge plan shows a limit that the
+   owner accepted.
 
    The list for the owner: the quoted texts are English source texts. Write
    them, with the headings, in the owner's language.
@@ -594,12 +599,17 @@ has the skip line as the first line after the `close` output.
      1. Files, the entries `decided by the stage` with a `- File:` line: "<n>.
         The stage let the agent change <path>, because <reason>. If this is
         wrong: <cost>." A refused file says "did not let the agent change".
-     2. Questions, the entries `decided by the stage` with a `- Question:` line:
-        "<n>. The agent asked: <question>. The stage chose: <choice>, because
-        <why>. If this is wrong: <cost>."
-     3. Rulings that the stage made alone after a repeated finding, the entries
-        with a `- Ruling:` line and neither an `- Owner answer:` line nor a
-        `- Refused proposals:` line, in the form of group 2.
+     2. Questions, the entries `decided by the stage` with a `- Question:` line.
+        A question of a plan task: "<n>. The agent asked: <question>. The stage
+        chose: <choice>, because <why>. If this is wrong: <cost>." A question of
+        a stage, which has a `- Matter:` line: "<n>. The question was:
+        <question>. The stage chose: <choice>, because <why>. The other options
+        were: <labels>. If this is wrong: <cost>."
+     3. Rulings that the stage made with no question after a repeated finding,
+        the entries with a `- Ruling:` line and none of the lines
+        `- Owner answer:`, `- Stage answer:`, `- Earlier stage answer:` and
+        `- Refused proposals:`, in the form of a question of a plan task. A
+        ruling with a `- Stage answer:` line is part of the item of its question.
    - Each entry whose decision led to a change ends with its final state: "The
      change is in the branch.", "The review took the change out." or "The review
      still objects: see the open finding <title>." Read the state from the diff
@@ -612,22 +622,34 @@ has the skip line as the first line after the `close` output.
      its number before you approve the merge. The change is then corrected and
      reviewed, and the merge waits for it." When all three groups are empty, the
      section says in place of the list that the stage decided nothing alone.
+   - After a reply with a number of this section, the main session has the
+     decision made again before the merge: an implementer changes the branch as
+     the owner says, a re-reviewer checks the change, and the pull request
+     becomes ready only after that. This holds for a decision of the plan stage
+     and of the final review too. For an entry with the line `- Matter: F<n>`,
+     first replace the answer of the stage in the entry of the finding:
+
+     ```bash
+     python3 ~/.claude/tools/report.py answer --plan <plan> --entry F<n> --option <the new choice> --owner-answer "<the reply, verbatim>"
+     ```
    - "Fixed without a question" has one line for each entry with the Status
-     `fixed` and no `- Owner answer:` line, the largest `- Lines:` first:
-     "<Title>. <Who> could <what they got> by <what they did>. Changed: <what>.
-     <n> lines." Entries with the same task in `- Source:` and the same
+     `fixed` and neither an `- Owner answer:` line nor a `- Stage answer:` line,
+     the largest `- Lines:` first: "<Title>. <Who> could <what they got> by
+     <what they did>. Changed: <what>. <n> lines." Entries with the same task in `- Source:` and the same
      `- Fix round:` were fixed together: their lines end with "<n> lines together
      with <titles>." With no such entry, leave the section out.
    - "Decided by you" has one line for each entry with the Status
      `decided by the owner`: "<question in one sentence> Your answer: <label or
-     text as you saw it>." It ends with: "If one of these answers is not yours,
-     say so before you approve the merge." With no such entry, leave the section
-     out.
+     text as you saw it>." It also has one line for each entry with the Status
+     `accepted by the owner` whose `- Reason:` starts with "the owner kept ":
+     "Not done, because you kept <path> closed: <what is missing>." The section
+     ends with: "If one of these answers is not yours, say so before you approve
+     the merge." With no such entry, leave the section out.
    - "Recorded, not fixed" has one line for each entry with the Status
-     `technical debt` and no `- Owner answer:` line: "<n>. <Title>. <Who> can
-     <what they get> by <what they do>. Why it does not block: <reason>. Fix:
-     <easy, medium or hard>." An entry with a `- Recorded before:` line starts
-     with "You recorded this on <date>, in the cycle <name>." An entry with the
+     `technical debt` and neither an `- Owner answer:` line nor a
+     `- Stage answer:` line: "<n>. <Title>. <Who> can <what they get> by
+     <what they do>. Why it does not block: <reason>. Fix: <easy, medium or
+     hard>." An entry with a `- Recorded before:` line starts with "You recorded this on <date>, in the cycle <name>." An entry with the
      line `- Refused proposals:` has this sentence in place of "Fix: <easy,
      medium or hard>.": "The agents described a fix three times and the reviewer
      refused each one, the last time because <reason in one sentence>."
@@ -814,10 +836,10 @@ has the skip line as the first line after the `close` output.
      with the line `- Refused proposals:`.
 
    Second part: The main session runs the deferred operations, the pull
-   request state and the merge. After the message it asks each question with the
-   line `- Asked by: main session` in the same form, as `stages.md` says. For
-   each deferred
-   operation in `python3 ~/.claude/tools/deferred.py list`, run its replay
+   request state and the merge. In the same turn as the message, and before the
+   merge command, it asks each question with the line `- Asked by: main session`
+   in the same form, as `stages.md` says; the merge does not wait for the fix.
+   For each deferred operation in `python3 ~/.claude/tools/deferred.py list`, run its replay
    line exactly as `list` printed it. The native prompt at the replay is the
    owner's approval: do not ask about a deferred operation in chat or in a
    choice form first. When the owner declines the prompt, run
