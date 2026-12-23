@@ -34,7 +34,6 @@ STAGE_ANSWER = "Stage answer"
 EARLIER_ANSWER = "Earlier stage answer"
 FOLLOWS = "Follows"
 JUDGEMENT = ("component", "class", "result", "level")
-ENTRY_HEADING = re.compile(r"^## F(\d+)\. (.*)$")
 # Each key that the entry of a finding, and of a settled item, can have; put_entry keeps a line with another key
 # as a line by hand.
 ENTRY_KEYS = ("Where", "What is wrong", "Risk", "Cost", "Source", "Class", "Status", "Assessment", "Reason",
@@ -68,25 +67,21 @@ def log_lock(path: Path) -> Iterator[None]:
 def read_log(path: str) -> tuple[str, int, set[tuple[str, str]]]:
     """Return the text of the log, its highest entry number and the title and place of each entry that still counts.
 
-    An entry ruled closed does not count, nor a fixed one whose stage answer did not help.
+    An entry ruled closed does not count, nor a settled one whose stage answer did not help.
     """
     text = ""
     if os.path.exists(path):
         with open(path, encoding="utf-8", newline="") as handle:
             text = handle.read()
-    highest, seen, title, key, fixed = 0, set(), None, None, False
-    for line in text.splitlines():
-        match = ENTRY_HEADING.match(line)
-        if match:
-            highest, title, fixed = max(highest, int(match.group(1))), match.group(2), False
-        elif title is not None and line.startswith("- Where: "):
-            key = (title, line[len("- Where: "):])
-            seen.add(key)
-            title = None
-        elif line == f"- Status: {FIXED}":
-            fixed = True
-        elif line.startswith("- Ruling: close: ") or (fixed and line.startswith(f"- {EARLIER_ANSWER}: ")):
+    highest, seen = 0, set()
+    for entry in split_entries(text)[1:]:
+        highest = max(highest, int(ENTRY.match(entry).group(1)))
+        values = entry_values(entry)
+        key = values["Title"], values.get("Where", "")
+        if any(line.startswith("- Ruling: close: ") for line in entry.splitlines()):
             seen.discard(key)
+        elif not is_settled_in_vain(values):
+            seen.add(key)
     return text, highest, seen
 
 
@@ -114,6 +109,13 @@ def entry_value(entry: str, key: str) -> str | None:
 def has_answer(values: dict[str, str]) -> bool:
     """Tell whether the owner or the stage answered the entry with these values."""
     return OWNER_ANSWER in values or STAGE_ANSWER in values
+
+
+def is_settled_in_vain(values: dict[str, str]) -> bool:
+    """Tell whether a stage answer settled the entry and a review then reported its finding again."""
+    status = values.get("Status")
+    return (EARLIER_ANSWER in values and status not in NEEDS_ANSWER
+            and (status == FIXED or not has_answer(values)))
 
 
 def reopened(text: str, places: set[tuple[str, str]]) -> str:
@@ -248,14 +250,15 @@ def stopped_assessments(text: str, label: str, source: str) -> list[tuple[tuple[
 def refused_entries(text: str, source: str | None = None) -> dict[tuple[str, str], dict[str, str]]:
     """Return each title and place of a refused finding without an answer, with the values of its entry.
 
+    An entry that a stage answer settled in vain does not count.
     The pairs of `- Counts for:` are included; an entry of the finding itself wins over one that only counts it.
     With source, only the entries of that source count.
     """
     found: dict[tuple[str, str], dict[str, str]] = {}
     for entry in split_entries(text)[1:]:
         values = entry_values(entry)
-        if ("Refused proposals" not in values or has_answer(values) or values.get("Status") == CLASS_STOP
-                or (source and not _is_of_source(values, source))):
+        if ("Refused proposals" not in values or has_answer(values) or is_settled_in_vain(values)
+                or values.get("Status") == CLASS_STOP or (source and not _is_of_source(values, source))):
             continue
         for pair in _counted_pairs(values):
             found.setdefault(pair, values)

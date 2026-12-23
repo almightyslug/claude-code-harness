@@ -10,7 +10,7 @@ from tests.test_report_route import finding
 from tests.test_report_security import ALL_OPTIONS, CONTROL, OUTSIDE, SecurityCase, closed, security
 
 sys.path.insert(0, str(TOOLS))
-from _findings_log import entry_values, has_answer, log_entry, review_counts  # noqa: E402
+from _findings_log import STAGE_DECIDED, entry_values, has_answer, log_entry, review_counts  # noqa: E402
 import report as report_tool  # noqa: E402
 from report import question_row  # noqa: E402
 
@@ -387,6 +387,86 @@ class StageAnswerTest(FixedCase):
                 self.assertNotIn("- Stage answer:", entry)
                 self.assertFalse(has_answer(entry_values(entry)))
                 self.assertEqual(entry_values(entry)["Status"], CAP)
+
+    REFUSED = "- Refused proposals: 3\n- Refused because: the class stays open.\n"
+
+    def seed(self, status: str, lines: str) -> None:
+        """Write a log whose only entry is the finding Q1 with the Status and the lines."""
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        self.log.write_text(f"# Findings log: plan-x\n\n{log_entry(1, finding('Q1'), 'Task 1', status)}{lines}")
+
+    def assert_same_after_the_same_route(self, *findings: dict) -> None:
+        before = self.log.read_bytes()
+        self.route(*findings, rnd=2, task=FINAL)
+        self.assertEqual(self.log.read_bytes(), before)
+
+    def test_each_settled_status_opens_again(self):
+        again = finding("Q1", state="not_addressed")
+        settled = [("fixed", ""), (DEBT, ""), (STAGE_DECIDED, ""), (STOP, "- Ruling: accept: x\n"),
+                   (STOP, "- Ruling: drop: x\n")]
+        for status, ruling in settled:
+            for refused in ("", self.REFUSED):
+                with self.subTest(status=status, ruling=ruling, refused=refused):
+                    self.seed(status, f"{ruling}{refused}- Stage answer: x\n")
+                    self.route(again, rnd=2, task=FINAL)
+                    self.assertEqual((self.statuses(), self.follows()), ([status, CAP], [None, "F1"]))
+                    self.assert_same_after_the_same_route(again)
+
+    def test_an_open_status_keeps_its_entry(self):
+        again = finding("Q1", state="not_addressed")
+        for status in (CAP, QUESTION):
+            for refused in ("", self.REFUSED):
+                with self.subTest(status=status, refused=refused):
+                    self.seed(status, f"{refused}- Stage answer: x\n")
+                    self.route(again, rnd=2, task=FINAL)
+                    self.assertEqual(self.statuses(), [status])
+                    self.assert_same_after_the_same_route(again)
+
+    def test_an_answer_of_the_owner_after_an_earlier_one_settles_the_entry(self):
+        for status in (DEBT, "decided by the owner"):
+            for refused in ("", self.REFUSED):
+                with self.subTest(status=status, refused=refused):
+                    self.seed(status, f"{refused}- Earlier stage answer: x\n- Owner answer: y\n")
+                    self.assert_same_after_the_same_route(finding("Q1", state="not_addressed"))
+
+    def test_a_fix_that_the_owner_ordered_after_an_earlier_answer_opens_again(self):
+        self.seed("fixed", "- Earlier stage answer: x\n- Owner answer: Fix it now\n")
+        self.route(finding("Q1", state="not_addressed"), rnd=2, task=FINAL)
+        self.assertEqual(self.statuses(), ["fixed", CAP])
+
+    def test_an_open_entry_before_a_settled_one_still_counts(self):
+        self.seed(CAP, "")
+        with open(self.log, "a") as handle:
+            handle.write("\n" + log_entry(2, finding("Q1"), "Task 1", DEBT) + "- Earlier stage answer: x\n")
+        self.assert_same_after_the_same_route(finding("Q1", state="not_addressed"))
+
+    def test_which_refused_finding_the_fix_round_takes(self):
+        fix = self.repo / ".superpowers" / "sdd" / "plan-x" / "final-fix-round.md"
+        counted = '- Counts for: [["Title Q2", "src/Q2.py:1"]]\n'
+        rows = [("fixed", "Q1", "- Stage answer: x\n", True), (CAP, "Q1", "- Stage answer: x\n", False),
+                ("fixed", "Q2", f"{counted}- Earlier stage answer: x\n", True), (CAP, "Q2", counted, False)]
+        for status, fid, lines, taken in rows:
+            for rnd in (0, 1):
+                with self.subTest(status=status, lines=lines, rnd=rnd):
+                    fix.unlink(missing_ok=True)
+                    self.seed(status, self.REFUSED + lines)
+                    self.route(finding(fid, state="not_addressed" if rnd else "open"), rnd=rnd, task=FINAL)
+                    self.assertEqual(fix.exists(), taken)
+        with self.subTest("a medium security finding that nobody answered"):
+            fix.unlink(missing_ok=True)
+            self.log.unlink()
+            self.route(medium())
+            self.add_answer(self.REFUSED.rstrip("\n"))
+            self.route(medium(), finding("Q9"), task=FINAL)
+            self.assertIn("## Q9. ", fix.read_text())
+            self.assertNotIn("## S1. ", fix.read_text())
+
+    def test_a_note_that_looks_like_a_stage_answer(self):
+        self.seed(CAP, "- Stage answer: x\n\n- Stage answer: a note\n")
+        self.route(finding("Q1", state="not_addressed"), rnd=2, task=FINAL)
+        [entry] = self.entries()
+        self.assertFalse(has_answer(entry_values(entry)))
+        self.assertIn(": a note\n", entry)
 
     def test_what_leaves_the_stage_answer(self):
         self.route(security(state="not_addressed"), rnd=2)

@@ -298,6 +298,36 @@ class StageAnswerTest(AnswerCase):
                 self.assertEqual(self.give("owner", option), (0, "", ""))
                 self.assertEqual(("Changed" in self.values(), "Lines" in self.values()), (stays, stays))
 
+    def test_a_note_below_the_entry_stays(self):
+        note = "\n- Changed: my own note\n- Lines: 3 to 9 matter\n- Fix round: a note\n"
+        entries = [("no Status", "stage", logged(1, None, finding("Q1"))), ("open", "stage", logged(1, CAP)),
+                   ("fixed", "owner", logged(1, "fixed") + "- Changed: x\n- Lines: 1\n" + self.STAGE_LINE)]
+        for name, by, entry in entries:
+            for more in ("", "- Stage answer: a note\n") if by == "owner" else ("",):
+                with self.subTest(name, more=more):
+                    self.write_log(entry + note + more)
+                    self.assertEqual(self.give(by, "fix"), (0, "", ""))
+                    written, notes = self.log.read_text().split("\n- Changed: my")
+                    self.assertEqual("\n- Changed: my" + notes, note + more)
+                    self.assertNotRegex(written, "(?m)^- (Changed|Lines): ")
+
+    def test_a_line_by_hand_of_an_entry_that_was_not_fixed_stays(self):
+        by_hand = "- Changed: my own note\n- Lines: 3 to 9 matter\n"
+        self.write_log(logged(1, None, finding("Q1")) + by_hand)
+        self.assertEqual(self.give("stage", "fix"), (0, "", ""))
+        self.assertIn(by_hand, self.log.read_text())
+
+    def test_an_empty_line_inside_an_entry_hides_no_dangerous_path(self):
+        for line in ("- Status: ", "- Assessment: "):
+            text = logged(1, CAP, level="critical").replace(line, f"\n{line}")
+            for option in ("leave", "reject"):
+                with self.subTest(line, option=option):
+                    self.write_log(text)
+                    self.assert_refused(lambda: self.give("stage", option), "--option fix")
+            with self.subTest(line, option="fix"):
+                self.assertEqual(self.give("stage", "fix"), (0, "", ""))
+                self.assertEqual(self.values()["Status"], CAP)
+
     def test_the_owner_answers_an_entry_that_is_open_again(self):
         for status in (QUESTION, CAP, "fixed", DEBT_STATUS, STAGE_DECIDED):
             with self.subTest(status):

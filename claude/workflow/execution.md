@@ -319,7 +319,10 @@ When a review reports the finding of an entry with a `- Stage answer:` line
 again, `report.py route` renames the line to `- Earlier stage answer:`: that
 answer did not help, so the entry has no answer. A new entry of this finding, or
 of the same class in the same source, has the line `- Follows: F<n>` with the
-number of the answered entry. Each later replacement keeps both lines.
+number of the answered entry. Each later replacement keeps both lines. An entry
+that is open keeps its number. An entry with another Status, for example `fixed`
+or `decided by the stage`, stays as the record of that decision, and the finding
+gets a new entry or goes into the fix round.
 
 `report.py route` writes these entries. Each entry is self-contained: what is
 wrong, where (`file:line`), what it risks, the estimated cost of the fix, and
@@ -339,7 +342,8 @@ A finding whose fix the reviewer refused three times has these lines:
   out, and the answer to the entry of the class counts for them.
 
 `report.py route` holds such a finding back from each fix round until its entry
-has an `- Owner answer:` line or a `- Stage answer:` line.
+has an `- Owner answer:` line or a `- Stage answer:` line. An entry with a
+`- Earlier stage answer:` line and a Status that is not open holds nothing back.
 
 ### 3. One plan branch, one draft pull request
 

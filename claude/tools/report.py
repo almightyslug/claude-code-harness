@@ -23,7 +23,7 @@ route keeps each report of a task review and of the final review as a findings f
 route puts a finding whose fix the reviewer refused into no fix round while its entry in the log has no answer.
 route renames the line "- Stage answer:" of an entry whose finding the report has again to "- Earlier stage answer:",
 so the entry has no answer. A new entry of this finding, or of its class in the same source, names the entry in a line
-"- Follows:".
+"- Follows:". An entry with such an earlier answer and a Status that is not open holds its finding back no longer.
 A security finding that a later review judges again keeps its entry: route replaces the judgement of the entry with the
 same title and place that waits for an answer or is technical debt. An entry that waits for an answer
 changes only for a finding of the same class.
@@ -1043,7 +1043,9 @@ def with_status(entry: str, status: str, *lines: str) -> str:
 
 
 def without_lines(entry: str, keys: tuple[str, ...]) -> str:
-    return re.sub(rf"(?m)^- (?:{'|'.join(keys)}): .*\n?", "", entry)
+    """Return the entry without its lines of the keys; a note below its first empty line stays."""
+    end = ENTRY.match(entry).end()
+    return re.sub(rf"(?m)^- (?:{'|'.join(keys)}): .*\n?", "", entry[:end]) + entry[end:]
 
 
 def fixed_entry(entry: str, changed: str, lines: int) -> str:
@@ -1145,7 +1147,7 @@ def with_answer(entry: str, option: str, by_stage: bool, answer: str) -> str:
         status = OPEN_AFTER_CAP
     elif status == STAGE_DECIDED:
         status = OWNER_DECIDED
-    stale = (STAGE_ANSWER, *(FIX_RECORD if status != values.get("Status") else ()))
+    stale = (STAGE_ANSWER, *(FIX_RECORD if values.get("Status") == FIXED != status else ()))
     return with_status(without_lines(entry, stale), status, line)
 
 
