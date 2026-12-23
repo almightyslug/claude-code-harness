@@ -81,6 +81,8 @@ _SPEC_APPROVE_TEXT_ONLY = (
     "approve the finished spec of a cycle, and then the plan, the code and the final review follow each other "
     "without your approval. Decline, unless the command only handles this text."
 )
+# The shell expands ~ only at the start of a word, so a word has one of the two leads.
+_LITERAL_LEAD = re.compile(r"^(?:~/|--[a-z]+=)")
 _APPROVE_WORD = re.compile(r"\bapprove\b")
 _SHORT_PATH_DENIAL = (
     "run a short path approval as its own Bash call, with nothing before or after it, in exactly this form: "
@@ -892,32 +894,34 @@ def _spec_sentences(spec_arg: str, cwd: str) -> tuple[str, str]:
         return _SPEC_CHANGE_TEXTS[None], ""
 
 
+def _is_literal(raw: str) -> bool:
+    return plain_word(_LITERAL_LEAD.sub("", raw))
+
+
 def _plain_call(command: str, tool: str) -> Segment | None:
-    """Return the segment when a command that calls the tool is one `python3 <path>/<tool>` call and nothing else."""
+    """Return the segment when a command is one `python3 <path>/<tool>` call of literal words and nothing else."""
     segment = parse(command)[0]
     raw_argv = segment.raw_argv
     if " ".join(raw_argv) != command.strip() or raw_argv[0] != "python3":
+        return None
+    if not all(map(_is_literal, raw_argv)):
         return None
     return segment if os.path.basename(expand(raw_argv[1], {}) or "") == tool else None
 
 
 def _spec_approval(command: str, cwd: str, visits: list[_Visit]) -> tuple[str, str] | None:
     """Return the decision and its text for a command that holds a spec approval, else None."""
-    for visit in visits:
-        words = _tool_words(visit, "stage.py")
-        if "spec" in words and "approve" in words[words.index("spec"):]:
-            break
-    else:
+    if not any("approve" in _tool_words(visit, "stage.py") for visit in visits):
         if "stage.py" in command and _SPEC_APPROVE.search(command):
             return "ask", _SPEC_APPROVE_TEXT_ONLY
         return None
     call = _plain_call(command, "stage.py")
     if call is None or len(call.argv) != 7 or call.raw_argv[2:4] != ["spec", "approve"]:
         return "deny", _SPEC_APPROVE_DENIAL
-    kind, option, spec_arg = call.argv[4:]
-    if option != "--spec" or not plain_word(call.raw_argv[6]):
+    kind, option, _ = call.argv[4:]
+    if option != "--spec":
         return "deny", _SPEC_APPROVE_DENIAL
-    return "ask", _spec_approve_reason(kind, spec_arg, cwd)
+    return "ask", _spec_approve_reason(kind, expand(call.raw_argv[6], {}) or "", cwd)
 
 
 def _spec_approve_reason(kind: str, spec_arg: str, cwd: str) -> str:
@@ -978,8 +982,7 @@ def _short_path_options(call: Segment) -> dict[str, str] | None:
             if name not in ("--repo", "--type"):
                 return None
             value = value if equals else next(raws, "")
-            # The shell expands ~ only at the start of a word.
-            if not plain_word(value.removeprefix("~/") if name == "--repo" and not equals else value):
+            if not value:
                 return None
         if name in options:
             return None

@@ -36,6 +36,8 @@ SHORT_PATH_TEXT_ONLY = (
     "this command holds the text of a short path approval, and the prompt cannot tell which change the command "
     "lets the agent commit. Decline, unless the command only handles this text."
 )
+SPEC_FORM = f"{STAGE} {APPROVE} <kind> --spec <spec>"
+SHORT_PATH_FORM = f"{SHORT_PATH} approve [--repo <folder>] [--type <type>]"
 FLAG = "--grant-" + "config"
 GRANT_TEXT_ONLY = (
     f"this command holds {FLAG}, the flag that gives a stage session the right to edit "
@@ -52,6 +54,12 @@ def grant(stage: str) -> str:
 
 def approve(kind: str, spec: str = SPEC_REL) -> str:
     return f"{STAGE} {APPROVE} {kind} --spec {spec}"
+
+
+def substitutions(word: str, inner: str) -> list[str]:
+    """Return the word printed by a substitution that first runs inner, in three forms, and the word with inner glued."""
+    script = f"{inner} >/dev/null; echo {word}"
+    return [f'"$({script})"', f"$({script})", f"`{script}`", f'{word}"$({inner})"']
 
 
 def spec_prompt(change: str, plan: str = "") -> str:
@@ -159,7 +167,48 @@ class BashGuardSpecApproveTest(unittest.TestCase):
             f"echo $({spec})",
         ):
             with self.subTest(command=command):
-                self.assert_denied(command, f"{STAGE} {APPROVE} <kind> --spec <spec>")
+                self.assert_denied(command, SPEC_FORM)
+
+    def assert_each_word_is_literal(self, accepted: str, tool: str, form: str) -> None:
+        self.assertEqual(self.call(accepted)["hookSpecificOutput"]["permissionDecision"], "ask")
+        words = accepted.split()
+        for index, word in enumerate(words):
+            rows = [(raw, SPEC_FORM) for raw in substitutions(word, approve("spec"))]
+            if word != "approve":
+                rows += [(f"{lead}{word}", form) for lead in ("$X", "${X}", "*", "{a,b}", "=")]
+                if word != tool:
+                    rows += [(raw, form) for raw in substitutions(word, "true")]
+            for raw, expected in rows:
+                command = " ".join([*words[:index], raw, *words[index + 1:]])
+                with self.subTest(command=command):
+                    self.assert_denied(command, expected)
+
+    def test_a_spec_approval_with_an_expanded_word_is_denied(self):
+        self.assert_each_word_is_literal(approve("spec"), STAGE.split()[1], SPEC_FORM)
+        for kind in substitutions("coverage", approve("spec")):
+            with self.subTest(kind=kind):
+                self.assert_denied(approve(kind), SPEC_FORM)
+
+    def test_a_short_path_approval_with_an_expanded_word_is_denied(self):
+        accepted = f"{SHORT_PATH} approve --repo proj --type fix"
+        self.assert_each_word_is_literal(accepted, SHORT_PATH.split()[1], SHORT_PATH_FORM)
+
+    def test_a_harmless_substitution_that_hides_the_call_asks_with_the_largest_effect(self):
+        for tool, tail, text in (
+            (STAGE.split()[1], f"{APPROVE} spec --spec {SPEC_REL}", SPEC_TEXT_ONLY),
+            (SHORT_PATH.split()[1], "approve", SHORT_PATH_TEXT_ONLY),
+        ):
+            glued = tail.replace("approve", "approve$(true)")
+            for command in (*(f"python3 {raw} {tail}" for raw in substitutions(tool, "true")), f"python3 {tool} {glued}"):
+                with self.subTest(command=command):
+                    self.assert_asks(command, text)
+
+    def test_a_spec_path_below_home_is_read(self):
+        (self.home / "2026-10-19-y-contract.json").write_text(json.dumps({"items": [{}, {}]}))
+        self.assert_asks(
+            approve("contract", "~/2026-10-19-y-design.md"),
+            "this records your approval of the contract of 2026-10-19-y: 2 items." + TAIL,
+        )
 
     def test_text_of_a_spec_approval_asks_with_its_largest_effect(self):
         words = approve("spec").split()
@@ -233,7 +282,7 @@ class BashGuardSpecApproveTest(unittest.TestCase):
             f'bash -c "{SHORT_PATH} approve"',
         ):
             with self.subTest(command=command):
-                self.assert_denied(command, f"{SHORT_PATH} approve [--repo <folder>] [--type <type>]")
+                self.assert_denied(command, SHORT_PATH_FORM)
 
     def test_a_short_path_folder_below_home_is_read(self):
         git_repo_in_home = self.home / "proj"
