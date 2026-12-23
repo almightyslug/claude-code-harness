@@ -187,32 +187,6 @@ class OutputChecks(RepoCase):
             with self.subTest(label):
                 self.assertTrue(stage.check_questions(data, "plan"))
 
-    def test_answer_checks(self):
-        questions = {
-            "stage": "plan",
-            "questions": [
-                {"id": "q1", "question": "A?", "options": [{"label": "a", "description": "d"}] * 3, "recommended": 0},
-                {"id": "q2", "question": "B?", "options": [{"label": "a", "description": "d"}] * 2, "recommended": 0},
-            ],
-        }
-        ok = {"answers": {"q1": {"option": 2}, "q2": {"text": "x"}}}
-        both = {"answers": {"q1": {"option": 0, "text": "x"}, "q2": {"text": "x"}}}
-        for data in (ok, both):
-            with self.subTest(data):
-                self.assertIsNone(stage.check_answers(data, questions))
-        defects = [
-            ("option 3", {"answers": {"q1": {"option": 3}, "q2": {"text": "x"}}}),
-            ("option -1", {"answers": {"q1": {"option": -1}, "q2": {"text": "x"}}}),
-            ("option true", {"answers": {"q1": {"option": True}, "q2": {"text": "x"}}}),
-            ("extra q3", {"answers": {**ok["answers"], "q3": {"text": "x"}}}),
-            ("q2 missing", {"answers": {"q1": {"option": 0}}}),
-            ("empty text", {"answers": {"q1": {"option": 0}, "q2": {"text": ""}}}),
-            ("no answers key", {"q1": {"option": 0}}),
-        ]
-        for label, data in defects:
-            with self.subTest(label):
-                self.assertTrue(stage.check_answers(data, questions))
-
     def test_load_json(self):
         path = self.folder / "a.json"
         self.assertEqual(stage.load_json(path), (None, "missing"))

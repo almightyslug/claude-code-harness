@@ -204,8 +204,8 @@ class CheckQuestionsTest(RepositoryCase):
     def test_check_answers(self):
         questions = {"stage": "plan", "questions": [question()]}
         valid = [{"option": 0}, {"text": "x"}, {"option": 0, "text": "x"}]
-        broken = [{}, {"text": " "}, {"option": 0, "text": ""}, {"option": 2}, {"option": True}, {"option": None},
-                  {"option": 0, "note": "x"}, ["option"], 5]
+        broken = [{}, {"text": " "}, {"option": 0, "text": ""}, {"option": 2}, {"option": -1}, {"option": True},
+                  {"option": None}, {"option": 0, "note": "x"}, ["option"], 5]
         for given in valid:
             with self.subTest(given):
                 self.assertIsNone(check_answers({"answers": {"date-format": given}}, questions))
@@ -218,6 +218,11 @@ class CheckQuestionsTest(RepositoryCase):
         for data in ([], {"answers": []}, {}):
             with self.subTest(data):
                 self.assertEqual(check_answers(data, questions), "the answers file must be an object with answers")
+        two = {"stage": "plan", "questions": [question("first", ("A", "B", "C")), question("second")]}
+        for option, defect in ((1, None), (2, "option of second is not an option index")):
+            with self.subTest("two questions", option=option):
+                data = {"answers": {"first": {"option": 2}, "second": {"option": option}}}
+                self.assertEqual(check_answers(data, two), defect)
 
 
 class DecideTest(RepositoryCase):
