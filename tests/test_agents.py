@@ -168,6 +168,7 @@ class AgentFilesTest(unittest.TestCase):
         rules = [line for line in read_agent("branch-reviewer")[1].splitlines() if "- Refused proposals:" in line]
         self.assertEqual(len(rules), 1)
         self.assertIn("`gone`", rules[0])
+        self.assertIn("no line `- Owner answer:` and no line `- Stage answer:`", rules[0])
 
     def test_proposal_reviewer_sends_parked_items_into_the_notes(self):
         self.assertIn("Every item that SCOPE sends under Parked goes into `notes`",

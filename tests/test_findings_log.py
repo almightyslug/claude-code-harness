@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
+import json
 import shutil
 import subprocess
 import sys
@@ -18,8 +19,9 @@ from tests.test_report_security import SLUG, SecurityCase, security
 sys.path.insert(0, str(TOOLS))
 from _findings_log import (  # noqa: E402
     OWNER_DECIDED, OWNER_QUESTION, STAGE_DECIDED, decision_counts, entry_values, log_entry, log_lock, log_path,
-    put_entry, refused_places, settled_entry,
+    has_answer, open_entry, put_entry, refused_places, reopened, review_counts, settled_entry,
 )
+from _assessment import assessment_line  # noqa: E402
 import task_driver  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("cycle_stats", TOOLS / "cycle-stats.py")
@@ -198,6 +200,9 @@ class FindingsLogTest(unittest.TestCase):
             ("by the owner", settled(OWNER_DECIDED), (0, 0)),
             ("ruling", stopped.rstrip("\n") + "\n" + RULING, (0, 1)),
             ("ruling with an owner answer", stopped.rstrip("\n") + "\n" + RULING + "- Owner answer: Keep\n", (0, 0)),
+            ("ruling with a stage answer", stopped.rstrip("\n") + "\n" + RULING + "- Stage answer: Keep\n", (0, 0)),
+            ("ruling with an earlier stage answer",
+             stopped.rstrip("\n") + "\n" + RULING + "- Earlier stage answer: Keep\n", (0, 0)),
             ("other entries", others, (0, 0)),
             ("ruling below a note by hand", stopped + "A note.\n" + RULING + "\n" + others, (0, 1)),
         ]
@@ -229,6 +234,8 @@ class FindingsLogTest(unittest.TestCase):
             ("technical debt", entry(status="technical debt"), None, own),
             ("not refused", log_entry(1, ITEM, "Task 2", "open after cap"), None, {}),
             ("answered", entry(**{"Owner answer": "Accept the gap"}), None, {}),
+            ("answered by the stage", entry(**{"Stage answer": "Accept the gap"}), None, {}),
+            ("an answer that did not help", entry(**{"Earlier stage answer": "Close the class"}), None, own),
             ("class stop", entry(status="class stop"), None, {}),
             ("its source", entry(), "Task 2", own),
             ("another source", entry(source="Task 20"), "Task 2", {}),
@@ -240,6 +247,44 @@ class FindingsLogTest(unittest.TestCase):
         for name, text, source, expected in rows:
             with self.subTest(name):
                 self.assertEqual(refused_places("# Findings log: x\n\n" + text, source), expected)
+
+
+class WhoAnsweredTest(unittest.TestCase):
+    OWNER, STAGE, EARLIER = (f"- {name} answer: Fix it now\n" for name in ("Owner", "Stage", "Earlier stage"))
+
+    def test_has_answer(self):
+        rows = [(self.OWNER, True), (self.STAGE, True), (self.EARLIER, False), ("", False)]
+        for line, expected in rows:
+            with self.subTest(line):
+                self.assertEqual(has_answer(entry_values(log_entry(1, ITEM, "Task 1", "open after cap") + line)), expected)
+
+    def test_open_entry(self):
+        item = security()
+        assessment = assessment_line(item, "critical")
+        wanted = json.loads(assessment)
+        for line, is_open in ((self.OWNER, False), (self.STAGE, False), (self.EARLIER, True)):
+            with self.subTest(line):
+                text = log_entry(1, item, "Task 1", "security question", extra={"Assessment": assessment}) + line
+                found = open_entry(text, (item["title"], item["where"]), wanted, True, False, set())
+                self.assertEqual(found is not None, is_open)
+
+    def test_review_counts(self):
+        rows = [("open after cap", self.OWNER, (0, 1, 0, 0)), ("open after cap", self.STAGE, (0, 0, 0, 0)),
+                ("open after cap", self.EARLIER, (0, 1, 0, 0)), ("technical debt", self.OWNER, (0, 1, 0, 0)),
+                ("technical debt", self.STAGE, (0, 0, 1, 0)), ("fixed", self.OWNER, (1, 1, 0, 0)),
+                ("fixed", self.STAGE, (1, 0, 0, 0)), ("fixed", self.EARLIER, (1, 0, 0, 0))]
+        for status, line, expected in rows:
+            with self.subTest(line, status=status):
+                self.assertEqual(review_counts(log_entry(1, ITEM, "Task 1", status) + line), expected)
+
+    def test_reopened(self):
+        place = ("Title", "src/a.py:3")
+        answered = log_entry(1, ITEM, "Task 1", "fixed") + self.STAGE
+        other = log_entry(2, {**ITEM, "where": "src/b.py:1"}, "Task 1", "fixed") + self.STAGE
+        by_owner = log_entry(3, ITEM, "Task 1", "fixed") + self.OWNER
+        text = "\n".join(["# Findings log: x\n", answered, other, by_owner])
+        self.assertEqual(reopened(text, {place}), text.replace(self.STAGE, self.EARLIER, 1))
+        self.assertEqual(reopened(text, set()), text)
 
 
 class WorktreeLogTest(SecurityCase):

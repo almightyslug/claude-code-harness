@@ -12,7 +12,7 @@ You review the whole branch from the merge base to HEAD before it merges. The di
 - Every plan task has its behaviour in the branch, and the branch matches the spec.
 - Cross-task consistency: names, contracts, shared state, ordering, configuration.
 - Findings that earlier task reviews logged as `open after cap` or as out of task: judge each against the final code. When you judge a logged finding again, keep the title and the place (`where`) of its entry letter by letter, and give a security defect that no longer exists the result `gone`.
-- An entry of the findings log with the line `- Refused proposals:` and no line `- Owner answer:` is with the owner: do not report it again. One exception: a security defect of such an entry that the code no longer has is a finding with the result `gone`.
+- An entry of the findings log with the line `- Refused proposals:` and with no line `- Owner answer:` and no line `- Stage answer:` waits for an answer: do not report it again. One exception: a security defect of such an entry that the code no longer has is a finding with the result `gone`.
 - Tests: the branch gains behaviour that tests pin. Tests that assert nothing or repeat other tests are findings.
 - Security of the combined change: input handling, permissions, secrets, injection.
 - A branch that adds or changes a zone, a group of people, a data item, a component or a flow and does not update `project-profile.yaml` is an Important finding of kind `spec`.

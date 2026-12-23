@@ -18,7 +18,7 @@ from tests.test_report_security import FACTS, PROFILE, SCHEMA, facts, security
 sys.path.insert(0, str(TOOLS))
 import _findings_log  # noqa: E402
 from _accepted_limits import LimitChange, add_limit  # noqa: E402
-from _findings_log import entry_values, split_entries  # noqa: E402
+from _findings_log import OWNER_DECIDED, OWNER_QUESTION, STAGE_DECIDED, entry_values, split_entries  # noqa: E402
 from profile_check import HARNESS_SCHEMA, check_profile, parse_profile  # noqa: E402
 from threat_model import load_model  # noqa: E402
 
@@ -71,6 +71,19 @@ class AnswerCase(DebtCase):
 
     def values(self) -> dict[str, str]:
         return entry_values(split_entries(self.log.read_text())[1])
+
+    def give(self, by: str, option: str, label: str = "My label") -> tuple[int, str, str]:
+        return self.run_tool("answer", "--entry", "F1", "--option", option, f"--{by}-answer", label)
+
+    def assert_refused(self, run: Callable[[], tuple[int, str, str]], cause: str = "") -> None:
+        """Check that the run prints one line with the cause and changes neither the profile nor the log."""
+        paths = (self.repo / PROFILE, self.log)
+        before = [path.read_bytes() for path in paths]
+        code, out, err = run()
+        self.assertEqual((code, out), (1, ""))
+        self.assertRegex(err, r"\Areport\.py: [^\n]+; [^\n]+\n\Z")
+        self.assertIn(cause, err)
+        self.assertEqual([path.read_bytes() for path in paths], before)
 
 
 class OwnerAnswerTest(AnswerCase):
@@ -174,16 +187,6 @@ class OwnerAnswerTest(AnswerCase):
                 self.write_log(question)
                 self.assert_refused(lambda: self.answer("accept", *more), "give --name and --text")
 
-    def assert_refused(self, run: Callable[[], tuple[int, str, str]], cause: str = "") -> None:
-        """Check that the run prints one line with the cause and changes neither the profile nor the log."""
-        paths = (self.repo / PROFILE, self.log)
-        before = [path.read_bytes() for path in paths]
-        code, out, err = run()
-        self.assertEqual((code, out), (1, ""))
-        self.assertRegex(err, r"\Areport\.py: [^\n]+; [^\n]+\n\Z")
-        self.assertIn(cause, err)
-        self.assertEqual([path.read_bytes() for path in paths], before)
-
     def test_accept_after_a_stop_halfway(self):
         text = self.write_log(logged(1, QUESTION))
         real = _findings_log.write_log
@@ -202,6 +205,137 @@ class OwnerAnswerTest(AnswerCase):
         self.assertEqual(self.accept(), (0, "", ""))
         self.assertEqual((self.repo / PROFILE).read_bytes(), profile)
         self.assertEqual(self.values()["Status"], "closed: accepted by the owner")
+
+
+class StageAnswerTest(AnswerCase):
+    """Who answered: the stage or the owner."""
+
+    STAGE_LINE = "- Stage answer: Fix it now\n"
+
+    def test_a_finding_that_nobody_was_asked_about(self):
+        decided = {"stage": STAGE_DECIDED, "owner": OWNER_DECIDED}
+        for status in (None, OWNER_QUESTION):
+            for by, wanted in decided.items():
+                for option in ("fix", "leave", "reject"):
+                    with self.subTest(status=status, by=by, option=option):
+                        self.write_log(logged(1, status, finding("Q1")), logged(2, QUESTION), "A note by hand.\n")
+                        after = self.log.read_text().split("\n## F2. ")[1]
+                        self.assertEqual(self.give(by, option, "My\n- Status: fixed"), (0, "", ""))
+                        first, second = self.log.read_text().split("\n## F2. ")
+                        self.assertTrue(first.endswith(
+                            f"- Class: class-q1\n- Status: {wanted}\n- {by.capitalize()} answer: My - Status: fixed\n"),
+                            first)
+                        self.assertEqual(second, after)
+                for option in ("record", "accept"):
+                    with self.subTest(status=status, by=by, option=option):
+                        self.write_log(logged(1, status, finding("Q1")))
+                        self.assert_refused(lambda: self.run_tool(
+                            "answer", "--entry", "F1", "--option", option, f"--{by}-answer", "x", "--name", NAME,
+                            "--text", TEXT))
+
+    def test_an_entry_without_a_status_that_a_person_changed(self):
+        entry = logged(1, None, finding("Q1"))
+        rows = [("a line by hand below", entry + "- My note.\n\nMore.\n", "- My note.\n\nMore.\n"),
+                ("no line break at the end", entry.rstrip("\n"), "")]
+        for name, text, rest in rows:
+            with self.subTest(name):
+                self.write_log(text)
+                self.assertEqual(self.give("stage", "leave", "Label"), (0, "", ""))
+                self.assertTrue(self.log.read_text().rstrip("\n").endswith(
+                    f"{entry}- Status: {STAGE_DECIDED}\n- Stage answer: Label\n{rest}".rstrip("\n")))
+
+    def test_the_stage_answers_a_question_that_blocks_nothing(self):
+        for status in (QUESTION, CAP):
+            for item in (None, finding("Q1")):
+                for option in ("fix", "record", "leave", "reject"):
+                    with self.subTest(status=status, item=item, option=option):
+                        text = self.write_log(logged(1, status, item))
+                        self.assertEqual(self.give("stage", option), (0, "", ""))
+                        wanted = DEBT_STATUS if option == "record" else status
+                        self.assertEqual(self.log.read_text(), text.replace(
+                            f"- Status: {status}\n", f"- Status: {wanted}\n- Stage answer: My label\n"))
+
+    def test_the_stage_only_fixes_a_dangerous_path(self):
+        for status in (QUESTION, CAP):
+            for level in ("critical", "high"):
+                for option in ("fix", "record", "leave", "reject"):
+                    with self.subTest(status=status, level=level, option=option):
+                        self.write_log(logged(1, status, level=level))
+                        if option == "fix":
+                            self.assertEqual(self.give("stage", option), (0, "", ""))
+                            self.assertEqual((self.values()["Status"], self.values()["Stage answer"]),
+                                             (status, "My label"))
+                        else:
+                            self.assert_refused(lambda: self.give("stage", option), "--option fix")
+                        self.write_log(logged(1, status, level=level))
+                        self.assertEqual(self.give("owner", option), (0, "", ""))
+
+    def test_the_owner_replaces_an_answer_of_the_stage(self):
+        for status in (QUESTION, CAP, "fixed", DEBT_STATUS, STAGE_DECIDED):
+            entry = logged(1, status) + self.STAGE_LINE
+            with self.subTest("the stage again", status=status):
+                self.write_log(entry)
+                self.assert_refused(lambda: self.give("stage", "fix"), "Fix it now")
+            wanted = OWNER_DECIDED if status == STAGE_DECIDED else status
+            for option, after in (("fix", CAP), ("leave", wanted), ("reject", wanted), ("record", DEBT_STATUS)):
+                with self.subTest(status=status, option=option):
+                    self.write_log(entry)
+                    self.assertEqual(self.give("owner", option), (0, "", ""))
+                    self.assertEqual((self.values()["Status"], self.values()["Owner answer"]), (after, "My label"))
+                    self.assertEqual(self.log.read_text().count("answer: "), 1)
+                    if option == "fix":
+                        self.assertEqual(self.fix(), (0, "", ""))
+                        self.assertEqual(self.values()["Status"], "fixed")
+
+    def fix(self) -> tuple[int, str, str]:
+        return self.run_tool("fixed", "--entry", "F1", "--base", self.fix_base, "--changed", "It checks.")
+
+    def test_the_record_of_a_fix_that_the_owner_judges(self):
+        for option, stays in (("fix", False), ("record", False), ("leave", True), ("reject", True)):
+            with self.subTest(option):
+                self.write_log(logged(1, CAP) + self.STAGE_LINE)
+                self.assertEqual(self.fix(), (0, "", ""))
+                self.assertEqual(self.give("owner", option), (0, "", ""))
+                self.assertEqual(("Changed" in self.values(), "Lines" in self.values()), (stays, stays))
+
+    def test_the_owner_answers_an_entry_that_is_open_again(self):
+        for status in (QUESTION, CAP, "fixed", DEBT_STATUS, STAGE_DECIDED):
+            with self.subTest(status):
+                self.write_log(logged(1, status) + "- Earlier stage answer: Fix it now\n")
+                self.assertEqual(self.give("owner", "fix"), (0, "", ""))
+                self.assertEqual(self.values()["Earlier stage answer"], "Fix it now")
+                self.assertEqual(self.fix(), (0, "", ""))
+
+    def test_an_answer_of_the_owner_stays(self):
+        for status in (QUESTION, CAP, "fixed", DEBT_STATUS, OWNER_DECIDED):
+            for by in ("stage", "owner"):
+                with self.subTest(status=status, by=by):
+                    self.write_log(logged(1, status, answer="Reject it"))
+                    self.assert_refused(lambda: self.give(by, "fix"), "Reject it")
+
+    def test_a_status_that_takes_no_answer(self):
+        for status in (DEBT_STATUS, "fixed", "closed: gone", STAGE_DECIDED, "class stop"):
+            for by in ("stage", "owner"):
+                with self.subTest(status=status, by=by):
+                    self.write_log(logged(1, status))
+                    self.assert_refused(lambda: self.give(by, "fix"), status)
+
+    def test_the_stage_accepts_no_limit(self):
+        for entry in (logged(1, QUESTION), logged(1, CAP) + self.STAGE_LINE, logged(1, None, finding("Q1"))):
+            with self.subTest(entry):
+                self.write_log(entry)
+                self.assert_refused(lambda: self.run_tool(
+                    "answer", "--entry", "F1", "--option", "accept", "--stage-answer", "x", "--name", NAME, "--text",
+                    TEXT))
+
+    def test_exactly_one_answer(self):
+        text = self.write_log(logged(1, QUESTION))
+        rows = [("both", ["--owner-answer", "x", "--stage-answer", "x"], 2), ("none", [], 2),
+                *((f"empty {by}", [f"--{by}-answer", value], 1) for by in ("owner", "stage") for value in ("", "\n"))]
+        for name, answers, code in rows:
+            with self.subTest(name, answers=answers):
+                self.assertEqual(self.run_tool("answer", "--entry", "F1", "--option", "fix", *answers)[0], code)
+                self.assertEqual(self.log.read_text(), text)
 
 
 class AddLimitTest(unittest.TestCase):

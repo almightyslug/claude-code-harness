@@ -594,11 +594,35 @@ class ReportRouteTest(unittest.TestCase):
                 self.assertIn(f"- Ruling: {option}: RULING TEXT\n- Owner answer: {label}\n"
                               "- Cost if wrong: COST TEXT\n", self.log.read_text())
 
-    def test_rule_without_owner_answer_has_no_owner_line(self) -> None:
+    def test_rule_without_an_answer_has_no_answer_line(self) -> None:
+        for option in ("close", "accept"):
+            with self.subTest(option):
+                self.setUp()
+                self.stop()
+                res = self.rule("task-2-fix-round-2.md", "a-b", option, "--task", "2")
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertNotRegex(self.log.read_text(), "(?i)(owner|stage) answer:")
+
+    def test_rule_with_a_stage_answer(self) -> None:
+        for option in ("close", "accept", "drop"):
+            with self.subTest(option):
+                self.setUp()
+                self.stop()
+                res = self.rule("task-2-fix-round-2.md", "a-b", option, "--task", "2", "--stage-answer", "Label")
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertIn(f"- Ruling: {option}: RULING TEXT\n- Stage answer: Label\n- Cost if wrong: COST TEXT\n",
+                              self.log.read_text())
+
+    def test_rule_refuses_two_answers_and_a_broken_stage_answer(self) -> None:
         self.stop()
-        res = self.rule("task-2-fix-round-2.md", "a-b", "close", "--task", "2")
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertNotIn("- Owner answer:", self.log.read_text())
+        before = self.log.read_bytes()
+        for answers in (("--stage-answer", "x", "--owner-answer", "x"), ("--stage-answer", " "),
+                        ("--stage-answer", "a\nb")):
+            with self.subTest(answers):
+                res = self.rule("task-2-fix-round-2.md", "a-b", "close", "--task", "2", *answers)
+                self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+                self.assertIn("--stage-answer", res.stderr)
+                self.assertEqual(self.log.read_bytes(), before)
 
     def test_rule_text_stays_on_one_line_of_the_log(self) -> None:
         self.stop()

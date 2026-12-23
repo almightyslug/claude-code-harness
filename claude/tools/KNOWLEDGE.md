@@ -3,7 +3,7 @@
 - the level of a security finding and the table that decides its place: `claude/tools/_assessment.py`
 - counts of reviewer runs, verdicts and guard refusals in session logs: `claude/tools/_dead_weight.py`
 - the local list of technical debt: `claude/tools/_debt_list.py`
-- the findings log of a plan: its path in the main checkout, its lock, its entries and the counts of the decisions: `claude/tools/_findings_log.py`
+- the findings log of a plan: its path in the main checkout, its lock, its entries, the counts of the decisions and who answered an entry: `claude/tools/_findings_log.py`
 - the languages that the practice checks know, and the path to language rule: `claude/tools/_languages.py`
 - the files that a plan task block lists, and the line that names the spec of a plan: `claude/tools/_plan_files.py`
 - the sign of progress of a slow command: `claude/tools/_progress.py`

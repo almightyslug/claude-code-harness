@@ -976,6 +976,23 @@ class AnswerTest(ProposalCase):
                 self.start(rnd=2)
                 self.assertEqual(self.log.read_text(), before)
 
+    def test_a_second_refusal_after_an_answer_of_the_stage(self) -> None:
+        rows = [("- Stage answer: Close the class\n", 2), ("- Earlier stage answer: Close the class\n- Follows: F7\n", 1)]
+        for item, level in ((finding("F1"), ""), (secured("F1"), "high")):
+            for lines, count in rows:
+                with self.subTest(lines, level=level):
+                    self.prepare()
+                    for number in (1, 2):
+                        self.findings(f"task-2-findings-{number - 1}.json", item)
+                        self.fix_round(f"task-2-fix-round-{number}.md", fix_block(item, level))
+                        self.start(rnd=number)
+                        self.series(*THREE_REDO, rnd=number)
+                        if number == 1:
+                            self.write_entries(split_entries(self.log.read_text())[1] + lines)
+                    self.assertEqual(self.log.read_text().count(lines), 1)
+                    self.assertEqual(len(self.entries()), count)
+                    self.assertEqual(self.entries()[-1]["Follows"], "F1" if count == 2 else "F7")
+
     def test_findings_with_one_title_and_place(self) -> None:
         def at_one_place(item: dict) -> dict:
             return {**item, "title": "One title", "where": "a.txt:1"}

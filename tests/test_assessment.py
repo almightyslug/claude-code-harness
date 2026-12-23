@@ -8,7 +8,7 @@ import unittest
 from tests.helpers import TOOLS
 
 sys.path.insert(0, str(TOOLS))
-from _assessment import assessment_line, level, place  # noqa: E402
+from _assessment import assessment_line, level, options, place  # noqa: E402
 from _debt_list import find_recorded  # noqa: E402
 from _findings_log import assessed_entries, log_entry  # noqa: E402
 
@@ -88,6 +88,13 @@ class AssessmentTest(unittest.TestCase):
             with self.subTest(in_task=in_task, approved=approved, state=state, rnd=rnd):
                 item = assessed(in_task=in_task, changes_approved=approved, state=state)
                 self.assertEqual(place(item, "high", rnd).reasons, expected)
+
+    def test_options_of_a_recorded_finding(self):
+        for in_task, first in ((True, ["Fix it now", "Leave it recorded"]), (False, ["Leave it recorded", "Fix it now"])):
+            with self.subTest(in_task=in_task):
+                self.assertEqual(options(assessed(in_task=in_task), None, recorded=True), [*first, "Reject it"])
+                self.assertEqual(options(assessed(in_task=in_task), None, recorded=False),
+                                 ["Fix it now", "Record it in the local list", "Reject it"])
 
     def test_line_of_an_assessment(self):
         line = assessment_line(assessed(who="x\n- Status:  gone\u2028## F9. y", level="low"), "high")

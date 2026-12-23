@@ -11,8 +11,8 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "hooks"))
 from _findings_log import (  # noqa: E402
-    OPEN_AFTER_CAP, SECURITY_QUESTION, TECH_DEBT, entry_assessment, entry_value, entry_values, log_lock, one_line,
-    read_log, split_entries, with_entries, write_log,
+    OPEN_AFTER_CAP, SECURITY_QUESTION, TECH_DEBT, entry_assessment, entry_value, entry_values, has_answer, log_lock,
+    one_line, read_log, split_entries, with_entries, write_log,
 )
 from _reports import DAMAGES, proof_places  # noqa: E402
 
@@ -89,7 +89,7 @@ def debt_entry(entry: dict[str, str], date: str, cycle: str) -> str:
 def record(log_text: str, cycle: str, date: str, path: Path, unanswered: bool) -> int:
     """Add the technical debt of a findings log to the list; return the number of new entries.
 
-    With unanswered, each security finding that waits for an answer of the owner is added too.
+    With unanswered, each security finding that waits for an answer is added too.
     """
     with log_lock(path):
         text = read_log(str(path))[0]
@@ -148,4 +148,4 @@ def _is_recorded(earlier: str, block: str) -> bool:
 def _waits_for_owner(entry: dict[str, str]) -> bool:
     status = entry.get("Status")
     is_question = status == SECURITY_QUESTION or (status == OPEN_AFTER_CAP and "Assessment" in entry)
-    return is_question and "Owner answer" not in entry
+    return is_question and not has_answer(entry)

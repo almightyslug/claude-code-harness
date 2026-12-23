@@ -191,7 +191,7 @@ back `done_with_concerns`.
 `report.py route` prints `class-stop: <path>` when a re-review at round 1
 reports a blocking finding of a class that the previous fix-round file already
 holds. The fix-round file then starts with a `# Class stop` section. The
-orchestrator rules `close` or `accept` alone, one option per class. `drop` needs an owner answer:
+orchestrator rules `close` or `accept` alone, one option per class. `drop` needs an answer:
 
 1. Close the class at the same point or at another point, with a named cost
    (none, one extra owner prompt, a narrower feature, a revert to an earlier
@@ -227,7 +227,7 @@ you pick."
 Record each ruling with:
 
 ```bash
-python3 ~/.claude/tools/report.py rule <fix-round file> --class <label> --option close|accept|drop --ruling "<what and why>" --cost "<cost if wrong>" --plan <plan> [--task <N>] [--owner-answer "<the chosen option label, verbatim>"]
+python3 ~/.claude/tools/report.py rule <fix-round file> --class <label> --option close|accept|drop --ruling "<what and why>" --cost "<cost if wrong>" --plan <plan> [--task <N>] [--owner-answer "<the chosen option label, verbatim>" | --stage-answer "<the option label>"]
 ```
 
 - `rule` adds `- Ruling:` and `- Cost if wrong:` to the class-stop entries of
@@ -235,11 +235,12 @@ python3 ~/.claude/tools/report.py rule <fix-round file> --class <label> --option
   prints the ledger line
   `Ruling: <option>: <ruling> - cost if wrong: <cost>`. Write that line to the
   ledger.
-- After `resume`, the stage session runs `rule` with `--owner-answer` set to
-  the label of the option that the owner chose; `rule` refuses `--option drop`
-  without it and writes it as a `- Owner answer:` line next to `- Ruling:`. A
-  ruling that follows an owner answer for `close` or `accept` also carries
-  `--owner-answer`.
+- A ruling that follows a question carries its answer, for each option. After
+  `resume`, the stage session runs `rule` with `--owner-answer` set to the label
+  of the option that the owner chose, or with `--stage-answer` set to the label
+  that the stage chose. `rule` writes it as a line `- Owner answer:` or
+  `- Stage answer:` next to `- Ruling:`, and `--option drop` needs one of the
+  two.
 - Options `close` and `drop` add a block `## <label>. Class <label>`. The next
   re-review must hold a finding of that class. The implementer reports one
   `fixes` item with `finding` set to the label; for `drop` it has
@@ -292,12 +293,14 @@ level. The Status is one of these:
 - `fixed`: a path of the level critical or high that a fix closed. The line
   `- Changed:` says what the fix changed, in words that need no knowledge of the
   code, and the line `- Lines:` has its added and removed lines without tests.
-  The line `- Fix round:` has the number of the round; it is absent when the
-  owner chose the fix and `report.py fixed` wrote the Status.
+  The line `- Fix round:` has the number of the round; it is absent when
+  `report.py fixed` wrote the Status after an answer.
+- `decided by the stage` or `decided by the owner`: who answered a finding that
+  had no Status, or a `question for the owner`.
 
 The latest review of a security finding decides its open entry. An entry is open
 when it has the Status `security question`, `open after cap` or `technical debt`
-and neither an `- Owner answer:` line nor a `- Ruling:` line. `report.py route`
+and none of the lines `- Owner answer:`, `- Stage answer:` and `- Ruling:`. `report.py route`
 finds it by the title and the place of the finding and replaces its judgement
 under the same number: it becomes a question, `open after cap`, `technical debt`,
 `fixed` or closed. A medium or low finding that a fix round closed gets
@@ -312,12 +315,18 @@ owner with the same component, class, result and level replaces it, and each
 other judgement gets an entry of its own. A class stop counts as a finding of
 its own only when no other entry has its component and its class.
 
+When a review reports the finding of an entry with a `- Stage answer:` line
+again, `report.py route` renames the line to `- Earlier stage answer:`: that
+answer did not help, so the entry has no answer. A new entry of this finding, or
+of the same class in the same source, has the line `- Follows: F<n>` with the
+number of the answered entry. Each later replacement keeps both lines.
+
 `report.py route` writes these entries. Each entry is self-contained: what is
 wrong, where (`file:line`), what it risks, the estimated cost of the fix, and
 its source (task number or final review). Rulings the skill asks the
 orchestrator to make are still recorded and reported; a ruling never decides
 "fix or do not fix" for a logged finding. An entry with a `- Ruling:` line
-records a decision already made at a class stop: by the owner when the entry has an `- Owner answer:` line, else by the orchestrator. It needs no
+records a decision already made at a class stop: by the owner when the entry has an `- Owner answer:` line, else by the stage. It needs no
 owner decision before its fix.
 
 A finding whose fix the reviewer refused three times has these lines:
@@ -330,7 +339,7 @@ A finding whose fix the reviewer refused three times has these lines:
   out, and the answer to the entry of the class counts for them.
 
 `report.py route` holds such a finding back from each fix round until its entry
-has an `- Owner answer:` line.
+has an `- Owner answer:` line or a `- Stage answer:` line.
 
 ### 3. One plan branch, one draft pull request
 
@@ -696,7 +705,9 @@ has the skip line as the first line after the `close` output.
      on this machine. Nothing about it is published. The branch can merge with
      the defect. Until a fix, <what can happen>."
    - "Leave it recorded" replaces "Record it in the local list" for a finding
-     that the local list already holds, and is then the recommended option.
+     that the local list already holds. It is the recommended option for a
+     defect outside the task; for a defect of the task it stands second, after
+     "Fix it now".
    - "It is meant to be so": "The branch gets an accepted limit with this text:
      "<text>". You see it in the merge plan, and after the merge it is not asked
      again."
@@ -706,8 +717,13 @@ has the skip line as the first line after the `close` output.
    Write each answer into the log:
 
    ```bash
-   python3 ~/.claude/tools/report.py answer --plan <plan> --entry F<n> --option fix|record|accept|reject|leave --owner-answer "<the answer, verbatim>" [--name <name of the limit> --text "<text of the limit>"]
+   python3 ~/.claude/tools/report.py answer --plan <plan> --entry F<n> --option fix|record|accept|reject|leave (--owner-answer "<the answer, verbatim>" | --stage-answer "<the option label>") [--name <name of the limit> --text "<text of the limit>"]
    ```
+
+   Give `--owner-answer` for an answer of the owner and `--stage-answer` for an
+   answer of the stage. For a path of the level critical or high the stage can
+   only choose `fix`, and only the owner can choose `accept`. An answer of the
+   owner replaces an answer of the stage.
 
    - `fix`: "Fix it now" and "Close the class". After the re-review of the fix approves, run
      `python3 ~/.claude/tools/report.py fixed --plan <plan> --entry F<n> --base <the HEAD before the fix> --changed "<what the fix changed, in words that need no knowledge of the code>"`.

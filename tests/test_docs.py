@@ -165,8 +165,10 @@ class DocsTest(unittest.TestCase):
             "Drop the check",
             "records a decision already made at a class stop: by the owner when the entry has an"
             " `- Owner answer:` line",
-            "`drop` needs an owner answer",
-            "--owner-answer",
+            "`drop` needs an answer",
+            "[--owner-answer \"<the chosen option label, verbatim>\" | --stage-answer \"<the option label>\"]",
+            "--owner-answer \"<the answer, verbatim>\" | --stage-answer \"<the option label>\"",
+            "and none of the lines `- Owner answer:`, `- Stage answer:` and `- Ruling:`",
             "What happens to this check?",
             "Remove the check",
             "Keep the check and accept the gap",

@@ -461,7 +461,8 @@ class ReportSecurityTest(SecurityCase):
         self.stop(security(severity="important", fields={"damage": "high"}, **{"class": "a-b"}), task=1)
         self.stop(finding("Q1", **{"class": "a-b"}), task=2)
         before = self.log.read_bytes(), self.fix_text(2)
-        for option in (["accept"], ["drop", "--owner-answer", "x"]):
+        for option in (["accept"], ["accept", "--stage-answer", "x"], ["drop", "--owner-answer", "x"],
+                       ["drop", "--stage-answer", "x"]):
             with self.subTest(option):
                 self.assertEqual(self.rule(*option),
                                  (1, "defect: class a-b holds a finding that blocks: use --option close\n", ""))

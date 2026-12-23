@@ -163,6 +163,18 @@ class RecordDebtTest(DebtCase):
         self.assertEqual([(entry.splitlines()[0], WAITS in entry.splitlines()) for entry in entries],
                          [("Title S1", False), ("Title S2", False), ("Title S3", True), ("Title S4", True)])
 
+    def test_who_answered(self):
+        rows = [("- Owner answer: Fix it now\n", 0, 0), ("- Stage answer: Fix it now\n", 0, 0),
+                ("- Earlier stage answer: Fix it now\n", 1, 1)]
+        for line, recorded, code in rows:
+            for status in (QUESTION, CAP):
+                with self.subTest(line, status=status):
+                    self.list.unlink(missing_ok=True)
+                    self.write_log(logged(1, status) + line)
+                    self.assertEqual(self.record("--unanswered"), recorded)
+                    done = self.run_tool("fixed", "--entry", "F1", "--base", self.fix_base, "--changed", "It checks.")
+                    self.assertEqual(done[0], code, done)
+
     def test_twice_and_from_two_cycles(self):
         shared = security("S9", where="src/old.py:1")
         self.write_log(*(logged(number, DEBT_STATUS) for number in range(1, 4)), logged(9, DEBT_STATUS, shared))
