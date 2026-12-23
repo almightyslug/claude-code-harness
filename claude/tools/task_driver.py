@@ -257,6 +257,21 @@ def task_block(plan_text: str, number: int) -> str:
     return "\n".join(block) + "\n" if block else ""
 
 
+def without_blank_end(lines: list[str]) -> list[str]:
+    end = len(lines)
+    while end and not lines[end - 1].strip():
+        end -= 1
+    return lines[:end]
+
+
+def task_text(block: str) -> str:
+    """Return a task block without the blank lines and the --- line at its end, which separate two tasks."""
+    lines = without_blank_end(block.split("\n"))
+    if lines and lines[-1].rstrip() == "---":
+        lines = without_blank_end(lines[:-1])
+    return "\n".join(lines)
+
+
 def task_numbers(plan_text: str) -> list[int]:
     numbers, in_fence = [], False
     for line in plan_lines(plan_text):

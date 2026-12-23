@@ -233,6 +233,12 @@ class AgentFilesTest(unittest.TestCase):
         for needle in (*FIX_SIZES, "A plan review has no `assessment`"):
             self.assertIn(needle, body)
 
+    def test_plan_reviewer_checks_the_tasks_that_an_update_left(self):
+        self.assertIn(
+            "When the prompt names the difference of the spec and the difference of the plan, answer one more "
+            "question: does a task that stays as it was contradict the new spec? Report such a task as a finding.",
+            read_agent("plan-reviewer")[1])
+
     def test_implementer_reads_practices(self):
         body = read_agent("implementer")[1]
         for needle in (

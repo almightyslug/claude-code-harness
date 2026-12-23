@@ -333,7 +333,8 @@ class TestGrant(ResumeCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         (call,) = self.calls()
         self.assertTrue(call["argv"][-1].startswith(GRANT_LINE + "\n"))
-        changing = {"answers", "status", "calls", "ended", "reason", "runner_pid", "claude_pid", "limit_waits"}
+        changing = {"answers", "status", "calls", "ended", "reason", "runner_pid", "claude_pid", "limit_waits",
+                    "spec_sha256"}
         after = self.state("plan")
         self.assertEqual({k: v for k, v in after.items() if k not in changing},
                          {k: v for k, v in before.items() if k not in changing})

@@ -607,5 +607,14 @@ class ClaimTest(DriverTest):
         self.assertIsNone(task_driver.driver_folder(str(d.repo), SID))
 
 
+class TaskTextTest(unittest.TestCase):
+    def test_the_lines_between_two_tasks_belong_to_neither(self):
+        text = "### Task 1: One\n\nBefore.\n\n---\n\nThe last sentence."
+        for end in ("", "\n", "\n\n \n", "\n\n---\n\n", "\n---"):
+            with self.subTest(end):
+                self.assertEqual(task_driver.task_text(text + end), text)
+        self.assertEqual(task_driver.task_text(""), "")
+
+
 if __name__ == "__main__":
     unittest.main()

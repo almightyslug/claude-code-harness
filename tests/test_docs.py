@@ -185,6 +185,16 @@ class DocsTest(unittest.TestCase):
         self.assertIn("`Depends on: none`", plan)
         self.assertIn("only earlier tasks", plan)
 
+    def test_plan_stage_describes_the_update_of_a_plan(self):
+        update = joined(text("workflow/plan.md")).split("## The update of a plan")[1]
+        for needle in (
+            "stage.py start plan --update --spec <spec>", "did not start", "keeps its number and its text",
+            "the plan stays as it is", "`Model: orchestrator`", "spec-change.diff", "plan-change.diff",
+            "plan-before.md", "the whole plan",
+        ):
+            with self.subTest(needle):
+                self.assertIn(needle, update)
+
     def test_workflow_describes_injected_rules_as_the_hook_gives_them(self):
         workflow = workflow_text()
         self.assertNotIn("English only", workflow)
