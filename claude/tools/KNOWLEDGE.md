@@ -12,6 +12,7 @@
 - the lock and the file helpers of the state files of a cycle folder: `claude/tools/_state.py`
 - the items of a report that the stage settles, their records in the driver state, the log and the focus: `claude/tools/_settled.py`
 - the command `stage.py task settle`, which writes these records: `claude/tools/_task_settle.py`
+- the questions of a stage: their format, who answers them, and their record: `claude/tools/_stage_questions.py`
 - format of a design spec and of its section of numbers: `claude/tools/spec-check.py`
 - the steps of the spec stage and the approvals of the owner: `claude/tools/spec_steps.py`
 - format of the session logs: `claude/tools/_transcripts.py`

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 import subprocess
 import sys
@@ -40,17 +41,19 @@ OPENED_ENTRY = """## F1. File outside the plan: src/x.py
 
 - File: src/x.py
 - Choice: the agent may change the file
-- Why: the task stopped on this file, and the owner opened it. Reason of the agent: the helper is there
+- Why: the task stopped on this file, and the {who} opened it. Reason of the agent: the helper is there
 - Cost if wrong: the change in this file is taken out
-- Owner answer: Open src/x.py and go on with the task
-- Source: Task 1
-- Status: decided by the owner
+{answer}- Source: Task 1
+- Status: decided by the {who}
 """
 OPENED_ITEM = {
     "file": "src/x.py", "outcome": "add", "choice": "the agent may change the file",
-    "why": "the task stopped on this file, and the owner opened it", "agent_reason": "the helper is there",
-    "owner_answer": "Open src/x.py and go on with the task", "status": "decided by the owner",
+    "why": "the task stopped on this file, and the stage opened it", "agent_reason": "the helper is there",
+    "status": "decided by the stage",
 }
+GO_ON = "Open src/x.py and go on with the task"
+OPEN_RULES = "Open CLAUDE.md for this task"
+KEEP_CLOSED = "Keep the file closed and go on"
 OPEN = ("answer", "--plan", PLAN_REL, "--open")
 FAKE_DONE = "\n".join([
     "#!/usr/bin/env bash",
@@ -171,12 +174,26 @@ class AnswerChecksTest(unittest.TestCase):
                     self.assertEqual(data["issued"]["lines"], lines(cp))
                     self.assertIsNone(task_driver.claim(d.folder, "task-reviewer", "opus", issued_prompt(d)))
 
-    def refused_file_state(self, d: DriverRepo, phase: str = "blocked", **fields: object) -> None:
-        """Bring task 1 to the phase after a repeated request for the refused file src/x.py."""
+    def refused_file_state(self, d: DriverRepo, phase: str = "blocked", path: str = "src/x.py",
+                           **fields: object) -> None:
+        """Bring task 1 to the phase after a repeated request for the refused file path."""
         other = {**REFUSED_FILE, "path": "src/y.py"}
         self.at_phase(d, phase, **{"return_phase": "implement", "cause": "c", "returned": 2,
-                                   "settled": [REFUSED_FILE, other], "offered_file": "src/x.py", **fields})
+                                   "settled": [{**REFUSED_FILE, "path": path}, other], "offered_file": path, **fields})
         self.run_ok(d, "next", "--plan", PLAN_REL)
+
+    def answered(self, d: DriverRepo, matter: str, label: str | None, text: str | None = None, task: int = 1,
+                 by: str = "owner") -> None:
+        """Put the answer to a question about the matter into the state of the execution stage."""
+        path = d.folder / "execution.json"
+        record = {"matter": matter, "task": task, "question": "Q?", "option": None if label is None else 0,
+                  "label": label, "text": text, "by": by, "call": 1}
+        path.write_text(json.dumps({**json.loads(path.read_text()), "answers": [record]}))
+
+    def files(self, d: DriverRepo) -> list[bytes]:
+        """Return the bytes of the driver state, the findings log and the focus."""
+        paths = (d.folder / "driver.json", log_path(d.repo, PLAN_REL), d.repo / ".claude" / "focus" / f"{SID}.json")
+        return [path.read_bytes() for path in paths]
 
     def focus(self, d: DriverRepo) -> dict:
         return json.loads((d.repo / ".claude" / "focus" / f"{SID}.json").read_text())
@@ -185,7 +202,7 @@ class AnswerChecksTest(unittest.TestCase):
         d = self.make()
         self.refused_file_state(d)
         second = self.findings(d).split("## F2. ")[1]
-        cp = self.run_ok(d, *OPEN, "src/x.py")
+        cp = self.run_ok(d, *OPEN, "src/x.py", "--by-stage")
         self.assertEqual(lines(cp)[:4],
                          ["task 1 of 3: implement", "action: resume", "agent: implementer", f"agent_id: {IMPL}"])
         message = values(cp, "message")[0]
@@ -195,7 +212,7 @@ class AnswerChecksTest(unittest.TestCase):
         self.assertEqual((task["phase"], task["returned"], "offered_file" in task), ("implement", 0, False))
         self.assertEqual([(r["path"], r["outcome"], r["reviewed"]) for r in task["settled"]],
                          [("src/x.py", "add", False), ("src/y.py", "refuse", True)])
-        self.assertIn(OPENED_ENTRY, self.findings(d))
+        self.assertIn(OPENED_ENTRY.format(who="stage", answer=""), self.findings(d))
         self.assertEqual(self.findings(d).split("## F2. ")[1], second)
         self.assertEqual([entry["path"] for entry in self.focus(d)["widened"]], ["src/x.py"])
 
@@ -204,11 +221,95 @@ class AnswerChecksTest(unittest.TestCase):
         self.assertEqual(state(d)["issued"]["agent"], "task-reviewer")
         self.assertEqual(json.loads(issued_prompt(d).split(" Items: ")[1]), [OPENED_ITEM])
 
+    def test_the_owner_opens_a_file_that_is_not_protected(self):
+        d = self.make()
+        self.refused_file_state(d)
+        self.answered(d, "task-1-stopped", GO_ON)
+        self.run_ok(d, *OPEN, "src/x.py")
+        self.assertIn(OPENED_ENTRY.format(who="owner", answer=f"- Owner answer: {GO_ON}\n"), self.findings(d))
+
+    def test_open_needs_the_owner_or_the_stage(self):
+        rules = "file:CLAUDE.md"
+        rows = [
+            ("by the stage", None, ("--by-stage",)),
+            ("by the stage with the option of the owner", {"matter": rules, "label": OPEN_RULES}, ("--by-stage",)),
+            ("no record", None, ()),
+            ("a record of the stage", {"matter": rules, "label": OPEN_RULES, "by": "stage"}, ()),
+            ("a record of another task", {"matter": rules, "label": OPEN_RULES, "task": 2}, ()),
+            ("a text and no option", {"matter": rules, "label": None, "text": "yes, open it"}, ()),
+            ("the file stays closed", {"matter": rules, "label": KEEP_CLOSED}, ()),
+        ]
+        for name, record, option in rows:
+            with self.subTest(name):
+                d = self.make()
+                self.refused_file_state(d, path="CLAUDE.md")
+                if record:
+                    self.answered(d, **record)
+                before = self.files(d)
+                reason = ("task answer --open takes no --by-stage for the protected file CLAUDE.md: only the owner "
+                          "opens it" if option else
+                          "the state of the execution stage holds no permission of the owner for CLAUDE.md in task 1")
+                self.refused(d, (*OPEN, "CLAUDE.md", *option), reason)
+                self.assertEqual(self.files(d), before)
+        with self.subTest("a file that is not protected needs a record or --by-stage"):
+            d = self.make()
+            self.refused_file_state(d)
+            before = self.files(d)
+            self.refused(d, (*OPEN, "src/x.py"),
+                         "the state of the execution stage holds no permission of the owner for src/x.py in task 1")
+            self.assertEqual(self.files(d), before)
+        with self.subTest("the option of the owner"):
+            d = self.make()
+            self.refused_file_state(d, path="CLAUDE.md")
+            self.answered(d, rules, OPEN_RULES)
+            self.run_ok(d, *OPEN, "./CLAUDE.md")
+            record = state(d)["tasks"]["1"]["settled"][0]
+            self.assertEqual((record["outcome"], record["status"], record["owner_answer"]),
+                             ("add", "decided by the owner", OPEN_RULES))
+            self.assertEqual([entry["path"] for entry in self.focus(d)["widened"]], ["CLAUDE.md"])
+
+    def test_by_stage_belongs_to_open(self):
+        d = self.make()
+        self.refused_file_state(d)
+        cp = run_driver(d, "answer", "--plan", PLAN_REL, "--resume", "--by-stage")
+        self.assertEqual((cp.returncode, cp.stderr), (64, "stage.py: --by-stage is valid only with --open\n"))
+
+    def test_a_condition_of_the_owner_reaches_both_agents(self):
+        condition = 'only the line "x"\n- Status: fixed'
+        d = self.make()
+        self.refused_file_state(d, path="CLAUDE.md")
+        self.answered(d, "file:CLAUDE.md", OPEN_RULES, condition)
+        cp = self.run_ok(d, *OPEN, "CLAUDE.md")
+        self.assertEqual(len(lines(cp)), 5, cp.stdout)
+        self.assertEqual([item["owner_answer"] for item in json.loads(values(cp, "message")[0].split(" Items: ")[1])],
+                         [condition])
+        entry = self.findings(d).split("## F2. ")[0]
+        self.assertIn('- Owner answer: only the line "x" - Status: fixed\n', entry)
+        self.assertEqual([line for line in entry.splitlines() if line.startswith("- Status:")],
+                         ["- Status: decided by the owner"])
+        (d.repo / "report.json").write_text(implementer_report(d, "done"))
+        self.run_ok(d, "accept", "--plan", PLAN_REL, "--agent", IMPL, "--file", "report.json")
+        self.assertEqual(state(d)["issued"]["agent"], "task-reviewer")
+        self.assertEqual([item["owner_answer"] for item in json.loads(issued_prompt(d).split(" Items: ")[1])],
+                         [condition])
+
+    def test_paths_that_need_quoting(self):
+        for path in ("a b/CLAUDE.md", "-x/CLAUDE.md"):
+            with self.subTest(path):
+                d = self.make()
+                self.refused_file_state(d, path=path)
+                self.answered(d, f"file:{path}", f"Open {path} for this task")
+                [command] = [value for value in values(self.run_ok(d, "next", "--plan", PLAN_REL), "command")
+                             if "--open" in value]
+                self.run_ok(d, *shlex.split(command)[3:])
+                self.assertEqual([entry["path"] for entry in self.focus(d)["widened"]], [path])
+
     def test_answer_open_refused(self):
         text = "task answer --open takes only the file that the driver offers"
         rows = [
             ("another refused file", "blocked", {}, "src/y.py"),
             ("a file that is not settled", "blocked", {}, "src/z.py"),
+            ("a path outside the repository", "blocked", {}, "../x.py"),
             ("a task that blocks for another cause", "blocked", {"offered_file": None}, "src/x.py"),
             *[(f"phase {phase}", phase, {}, "src/x.py") for phase in ("implement", "review", "checks")],
         ]
@@ -217,7 +318,7 @@ class AnswerChecksTest(unittest.TestCase):
                 d = self.make()
                 self.refused_file_state(d, phase, **fields)
                 before = (self.findings(d), self.focus(d))
-                self.refused(d, (*OPEN, path), text)
+                self.refused(d, (*OPEN, path, "--by-stage"), text)
                 self.assertEqual((self.findings(d), self.focus(d)), before)
         with self.subTest("the plan changed"):
             d = self.make()
@@ -225,7 +326,7 @@ class AnswerChecksTest(unittest.TestCase):
             with open(d.repo / PLAN_REL, "a") as plan:
                 plan.write("A new line.\n")
             before = (self.findings(d), self.focus(d))
-            self.refused(d, (*OPEN, "src/x.py"), "The plan changed since task next. Nothing was written. "
+            self.refused(d, (*OPEN, "src/x.py", "--by-stage"), "The plan changed since task next. Nothing was written. "
                                                  f"Run {CMD} next --plan {PLAN_REL}.")
             self.assertEqual((self.findings(d), self.focus(d)), before)
 
@@ -295,6 +396,46 @@ class AnswerChecksTest(unittest.TestCase):
         self.assertEqual(lines(cp)[:2], ["task 3 of 3: implement", "action: dispatch"])
         self.assertIn(ENTRY.format(where="bash -c 'exit 1'", cause="the checks failed (exit 1)", n=2),
                       self.findings(d))
+
+    def test_the_last_task_accepted_with_a_closed_file_is_pushed(self):
+        run = ["task 1 of 1: checks", "action: run", f"command: {CMD} checks --plan {PLAN_REL}"]
+        accept, checks = ("answer", "--plan", PLAN_REL, "--accept", "1"), ("checks", "--plan", PLAN_REL)
+        rows = [
+            ("a blocked task", ONE_TASK_PLAN, "blocked", 0),
+            ("failed Checks: of the orchestrator",
+             ONE_TASK_PLAN.replace("**Model:** sonnet", "**Model:** orchestrator"), "implement", 0),
+            ("a push that fails", ONE_TASK_PLAN, "blocked", 2),
+        ]
+        for name, plan, phase, code in rows:
+            with self.subTest(name):
+                d = self.make(plan.replace("### Task 1:", "**Checks:** `echo ran >> ../ran; exit 1`\n\n### Task 1:"))
+                ran, argv = self.tmp(d) / "ran", self.tmp(d) / "done-argv"
+                (self.tmp(d) / "done-code").write_text(f"{code}\n")
+                self.at_phase(d, phase, return_phase="implement", cause="c")
+                if phase == "implement":
+                    self.assertEqual(values(self.run_ok(d, *checks), "action"), ["ask"])
+                    ran.unlink()
+                self.assertEqual(lines(self.run_ok(d, *accept)), run)
+                cp = self.run_ok(d, *checks)
+                self.assertFalse(ran.exists())
+                self.assertEqual(argv.read_text().splitlines()[-1], "--no-wait")
+                if code:
+                    self.assertEqual(values(cp, "action"), ["ask"])
+                    argv.unlink()
+                    cp = self.run_ok(d, *accept)
+                    self.assertFalse(argv.exists())
+                self.assertEqual(values(cp, "action"), ["done"])
+                self.assertEqual(state(d)["tasks"]["1"]["phase"], "complete")
+
+    def test_the_last_task_that_stopped_after_its_push_is_complete_when_accepted(self):
+        for code in (4, 2):
+            with self.subTest(code=code):
+                d = self.make(ONE_TASK_PLAN)
+                self.checks_at(d)
+                (self.tmp(d) / "done-code").write_text(f"{code}\n")
+                self.run_ok(d, "checks", "--plan", PLAN_REL)
+                cp = self.run_ok(d, "answer", "--plan", PLAN_REL, "--accept", "1")
+                self.assertEqual(values(cp, "action"), ["done"])
 
     def refused_with_action(self, d: DriverRepo, args: tuple[str, ...], reason: str) -> None:
         """Assert a refusal that leaves the state and the log unchanged and prints the action of task next."""

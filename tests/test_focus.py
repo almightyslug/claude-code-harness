@@ -24,12 +24,15 @@ STAGE_DENIAL = (
     "write one line in PARKED.md and go on."
 )
 STAGE_DECIDES = "The stage decides and resumes you."
-OWNER_DECIDES = "This is a protected file: the owner decides, and the stage resumes you with the answer."
+PROTECTED = (
+    "This is a protected file: the stage refuses it, and you finish without it. When the work cannot be finished "
+    "without it, hand back blocked and name the file."
+)
 STAGE_DENIAL_ROWS = (
     ("src/other.py", "src/other.py", STAGE_DECIDES),
     ("tests/x.py", "tests/x.py", STAGE_DECIDES),
-    (".github/x.yml", ".github/x.yml", OWNER_DECIDES),
-    ("src/link.yml", ".github/x.yml", OWNER_DECIDES),
+    (".github/x.yml", ".github/x.yml", PROTECTED),
+    ("src/link.yml", ".github/x.yml", PROTECTED),
 )
 INPUT_DENIAL = (
     "The edit is refused: the guard could not read the tool input ({cause}). Try the edit once more. "
@@ -213,7 +216,7 @@ class FocusGuardTest(unittest.TestCase):
         shutil.rmtree(self.home / ".claude" / "tools")
         payload = {"session_id": "A", "cwd": str(self.repo), "tool_input": {"file_path": "src/other.py"}}
         self.assertEqual(self.denial(run_home_hook("focus_guard.py", payload, self.home, STAGE)),
-                         STAGE_DENIAL.format(path="src/other.py", who=OWNER_DECIDES))
+                         STAGE_DENIAL.format(path="src/other.py", who=PROTECTED))
 
     def test_unreadable_focus_is_denied(self):
         check_unreadable_focus(self, self.repo, lambda rel, env: self.denial(self.edit("A", rel, env)))

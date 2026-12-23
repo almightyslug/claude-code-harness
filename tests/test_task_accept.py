@@ -37,11 +37,17 @@ CI_JOB = file_request(".github/ci.yml")
 SHARE = question("Share the helper or keep the copy?", "other", ("share", "keep"))
 ADD = {"item": 1, "outcome": "add", "text": "the task needs it", "cost": "one more fix"}
 REFUSE = {"item": 1, "outcome": "refuse", "text": "the task works without it", "cost": "one more fix"}
-REFUSED_BY_OWNER = {**REFUSE, "owner_answer": "No,\nkeep it closed"}
 RULE = {"item": 1, "outcome": "rule", "text": "share, because one owner is enough", "cost": "one more fix"}
 DESCRIBE = ('message: Describe the fix of each open block of {ws}/task-1-fix-round-1.md as "Describe the fix first" of '
             "your agent file says. Change no file and make no commit.")
+IMPLEMENTER_PHASES = ("implement", "propose", "fix")
 AGAIN_ON_OPUS = ["task 1 of 3: implement", "action: dispatch", "agent: implementer", "model: opus"]
+
+
+def refused(path: str) -> dict:
+    """Return the record of a file that the stage refused."""
+    return {"kind": "file", "path": path, "reason": "r", "outcome": "refuse", "choice": "c", "why": "w", "cost": "x",
+            "owner_answer": None, "status": "decided by the stage", "reviewed": True}
 
 
 def finding(fid: str, **over: object) -> dict:
@@ -331,7 +337,7 @@ class AcceptTest(unittest.TestCase):
         """Return a repository in which the implementer of task 1 goes on after the outcome of its item."""
         d = self.make()
         self.at_phase(d, "implement")
-        self.assertEqual(values(self.ask(d, item), "item 1 (owner)") == [], "owner_answer" not in outcome)
+        self.ask(d, item)
         path = d.workspace / "outcomes.json"
         path.write_text(json.dumps([outcome]))
         cp = run_driver(d, "settle", "--plan", PLAN_REL, "--outcomes", str(path))
@@ -352,8 +358,8 @@ class AcceptTest(unittest.TestCase):
             ("an added path in another form", HELPER, ADD, file_request("./src/../src/x.py"), opened),
             ("a file that the stage refused", HELPER, REFUSE, HELPER,
              "focus_requests: src/x.py is already refused by the stage: the task works without it"),
-            ("a file that the owner refused", CI_JOB, REFUSED_BY_OWNER, CI_JOB,
-             "focus_requests: .github/ci.yml is already refused by the owner: No, keep it closed"),
+            ("a protected file", CI_JOB, REFUSE, CI_JOB,
+             "focus_requests: .github/ci.yml is already refused by the stage: the task works without it"),
             ("a question", SHARE, RULE, SHARE, shared),
             ("a question with other spaces", SHARE, RULE,
              question(" Share the  helper\nor keep the copy? ", "behaviour"), shared),
@@ -407,26 +413,126 @@ class AcceptTest(unittest.TestCase):
                 f"{answer} --dispatch <alias>", *offer, f"{answer} --accept 1"]
 
     def test_block_on_a_refused_file_offers_to_open_it(self):
-        owner = "refused by the owner: No, keep it closed"
-        stage = "refused by the stage: the task works without it"
-        rows = [
-            (HELPER, REFUSE, stage, "src/x.py", "--open src/x.py"),
-            (CI_JOB, REFUSED_BY_OWNER, owner, ".github/ci.yml", "--open .github/ci.yml"),
-            (file_request("src/a b.py"), REFUSE, stage, "src/a b.py", "--open 'src/a b.py'"),
-            (file_request("-x.py"), REFUSE, stage, "-x.py", "--open=-x.py"),
-        ]
-        for item, outcome, refused, path, option in rows:
+        for path, option in (("src/x.py", "--open src/x.py"), ("src/a b.py", "--open 'src/a b.py'"),
+                             ("-x.py", "--open=-x.py")):
             with self.subTest(path):
-                d = self.settled(item, outcome)
+                item = file_request(path)
+                d = self.settled(item, REFUSE)
                 cp = self.repeat_until_blocked(d, item)
-                who = "owner" if "owner_answer" in outcome else "stage"
                 self.assertEqual(lines(cp), self.blocked_lines(
-                    f"focus_requests: {path} is already {refused}", f"refused file: {path} - decided by the {who}",
-                    f"option: Open {path} and go on with the task",
-                    f"command: {CMD} answer --plan {PLAN_REL} {option}"))
+                    f"focus_requests: {path} is already refused by the stage: the task works without it",
+                    f"refused file: {path} - decided by the stage",
+                    f"option (recommended): Open {path} and go on with the task",
+                    f"command: {CMD} answer --plan {PLAN_REL} {option} --by-stage"))
                 self.assertEqual(self.next_ok(d).stdout, cp.stdout)
-                answer = run_driver(d, "answer", "--plan", PLAN_REL, *shlex.split(option))
+                answer = run_driver(d, "answer", "--plan", PLAN_REL, *shlex.split(option), "--by-stage")
                 self.assertEqual(values(answer, "agent_id"), ["agent-impl-2"], answer.stderr)
+
+    def protected_offer(self, path: str, *keep_closed: str) -> list[str]:
+        return [
+            f"refused file: {path} - decided by the stage",
+            f"question: The work needs a change in the protected file {path}, which the plan does not list. "
+            "The change: <what>. Reason: <reason>. This file <what it protects>. You can also answer in your own words "
+            "and set a condition.",
+            f"option: Open {path} for this task - A later task that needs the file asks again.",
+            f"command: {CMD} answer --plan {PLAN_REL} --open {path}", *keep_closed, "option: Stop the work",
+        ]
+
+    def test_block_on_a_protected_file_offers_three_options(self):
+        d = self.settled(CI_JOB, REFUSE)
+        cp = self.repeat_until_blocked(d, CI_JOB)
+        answer = f"command: {CMD} answer --plan {PLAN_REL}"
+        self.assertEqual(lines(cp), [
+            "task 1 of 3: blocked", "action: ask", f"cause: {values(cp, 'cause')[0]}", f"{answer} --resume",
+            f"{answer} --dispatch <alias>",
+            *self.protected_offer(".github/ci.yml", "option: Keep the file closed and go on - This part stays undone, "
+                                  "and the final report lists it.", f"{answer} --accept 1")])
+
+    def test_a_dangerous_defect_leaves_out_the_option_to_keep_the_file_closed(self):
+        dangerous = json.dumps({"result": "path", "level": "high"})
+        medium = json.dumps({"result": "path", "level": "medium"})
+        class_block = "## class-a. Class class-a\n\n- Ruling: close: x\n"
+        stop = (f"# Findings log: x\n\n## F1. T\n\n- Where: a.txt:1\n- Source: Task 1 (important)\n- Class: class-a\n"
+                f"- Status: class stop\n- Assessment: {dangerous}\n")
+        rows = [
+            ("a dangerous finding", fix_block("F1") + f"- Assessment: {dangerous}\n", "", True),
+            ("a medium finding", fix_block("F1") + f"- Assessment: {medium}\n", "", False),
+            ("a class with a dangerous finding", class_block, stop, True),
+            ("a class of another task", class_block, stop.replace("Task 1", "Task 2"), False),
+        ]
+        for name, text, log, is_dangerous in rows:
+            with self.subTest(name):
+                d = self.make()
+                self.next_ok(d)
+                self.fix_file(d, 1).write_text(text)
+                if log:
+                    path = d.repo / "docs" / "superpowers" / "findings" / f"{PLAN_STEM}.md"
+                    path.parent.mkdir(parents=True)
+                    path.write_text(log)
+                self.edit_state(d, {"phase": "blocked", "return_phase": "fix", "round": 1, "cause": "c",
+                                    "settled": [refused("CLAUDE.md")]}, issued=None)
+                cp = self.next_ok(d)
+                self.assertEqual(any("Keep the file closed" in line for line in lines(cp)), not is_dangerous)
+                self.assertEqual(any("--accept" in line for line in lines(cp)), not is_dangerous)
+                self.assertIn("option: Open CLAUDE.md for this task - A later task that needs the file asks again.",
+                              lines(cp))
+
+    def implementer_stop(self, phase: str, records: list[dict], request: str | None):
+        """Return the output of the driver after the implementer stops task 1 in the phase, by a request or blocked."""
+        d = self.make()
+        self.at_phase(d, "implement")
+        if phase != "implement":
+            self.fix_file(d, 1).write_text(fix_block("F1"))
+            if phase == "fix":
+                accept_fixes(d, 1, 1)
+        self.edit_state(d, {"phase": phase, "round": 0 if phase == "implement" else 1, "implementer": IMPL,
+                            "settled": records, "fallback": True, "returned": 1 if request else 0},
+                        issued=None, running=None)
+        self.next_ok(d)
+        if phase == "implement":
+            self.assertIsNone(task_driver.claim(d.folder, "implementer", "sonnet", issued_prompt(d)))
+        agent_id = "agent-impl-2" if phase == "implement" else IMPL
+        write_handback(d, agent_id, "implementer",
+                       decision_report(d, file_request(request)) if request else implementer_report(d, "blocked"))
+        cp = self.accept_ok(d, agent_id)
+        self.assertEqual(lines(cp)[0], "task 1 of 3: blocked", cp.stdout)
+        return cp
+
+    def test_the_file_that_a_stopped_task_offers(self):
+        rules, job, other = refused("CLAUDE.md"), refused(".github/x.yml"), refused("src/other.py")
+        opened = {**rules, "outcome": "add"}
+        rows = [
+            *[(f"blocked in {phase}", phase, [rules], None, ["CLAUDE.md"]) for phase in IMPLEMENTER_PHASES],
+            *[(f"a second request in {phase}", phase, [rules], "CLAUDE.md", ["CLAUDE.md"])
+              for phase in IMPLEMENTER_PHASES],
+            ("the next protected file", "implement", [opened, job], None, [".github/x.yml"]),
+            ("a file that is not protected", "implement", [other], None, []),
+            ("a second request of a file that is not protected", "implement", [rules, other], "src/other.py",
+             ["src/other.py"]),
+        ]
+        for name, phase, records, request, offered in rows:
+            with self.subTest(name):
+                cp = self.implementer_stop(phase, records, request)
+                self.assertEqual(values(cp, "refused file"), [f"{path} - decided by the stage" for path in offered])
+
+    def test_a_stop_of_a_reviewer_offers_no_file(self):
+        for phase, rnd, agent, report in (
+            ("review", 0, "task-reviewer", reviewer_report([], "blocked")),
+            ("re-review", 1, "re-reviewer", re_review([finding("F1", state="addressed")], "blocked")),
+        ):
+            with self.subTest(phase):
+                d = self.make()
+                self.at_phase(d, phase, rnd, {1: fix_block("F1")} if rnd else None)
+                self.edit_state(d, {"settled": [refused("CLAUDE.md")]})
+                write_handback(d, REVIEWER, agent, report)
+                cp = self.accept_ok(d, REVIEWER)
+                self.assertEqual(lines(cp), self.blocked_lines("reviewer verdict blocked"))
+        with self.subTest("proposal-review"):
+            d = self.make()
+            self.next_ok(d)
+            self.edit_state(d, {"phase": "blocked", "return_phase": "proposal-review", "round": 1, "cause": "c",
+                                "settled": [refused("CLAUDE.md")]}, issued=None)
+            self.assertEqual(lines(self.next_ok(d)), self.blocked_lines("c"))
 
     def test_block_for_another_cause_offers_no_file(self):
         with self.subTest("a repeated question"):

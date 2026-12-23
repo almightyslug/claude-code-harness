@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+import sys
 import unittest
 from pathlib import Path
+
+from tests.helpers import TOOLS
+
+sys.path.insert(0, str(TOOLS))
+from _stage_questions import KEEP_CLOSED, OPEN_FOR_TASK, STOP_WORK  # noqa: E402
 
 CLAUDE = Path(__file__).resolve().parent.parent / "claude"
 STAGE_FILES = ("spec.md", "plan.md", "common.md", "execution.md", "stages.md")
@@ -112,21 +118,24 @@ class DocsTest(unittest.TestCase):
         self.assertIn(
             "A question of a task reviewer or a re-reviewer of a task waits in the findings log for the end of the "
             "cycle, and the work goes on. When the implementer cannot fix a finding without the answer, it hands the "
-            "question back, and the driver prints the action. The plan review and the final review print their "
-            "questions under `Decisions:`; the stage asks the owner before the next fix round.",
+            "question back, and the driver prints the action. The questions of the plan review and the final review go "
+            "into the questions file before the next fix round, and `stage.py` decides who answers.",
             decisions,
         )
 
     def test_decisions_the_stage_settles(self):
         section = joined(text("workflow/execution.md").split("### Decisions the stage settles")[1].split("\n### ")[0])
         for needle in (
-            "`action: settle`", "`action: ask`", "`behaviour`", "`access`", "`data`", "`dependency`", "`safeguard`",
-            "protected file", "stage.py task settle", "| `item` |", "| `outcome` |", "| `text` |", "| `cost` |",
-            "| `owner_answer` |", "`<choice>, because <why>`", "at most four questions", "`done_with_concerns`",
+            "`action: settle`", "`(stage)`", "`(protected)`", "a question of any topic", "protected file",
+            "stage.py task settle", "| `item` |", "| `outcome` |", "| `text` |", "| `cost` |",
+            "`<choice>, because <why>`", "`done_with_concerns`",
         ):
             self.assertIn(needle, section)
+        for gone in ("action: ask", "owner_answer", "(owner)"):
+            self.assertNotIn(gone, section)
         for needle in ("counts as a returned report", "Open <path> and go on with the task",
-                       "stage.py task answer --plan <plan> --open <path>", "who refused"):
+                       "stage.py task answer --plan <plan> --open <path> --by-stage", "who refused",
+                       f'"{OPEN_FOR_TASK.format(path="<path>")}"', f'"{KEEP_CLOSED}"', f'"{STOP_WORK}"'):
             self.assertIn(needle, section)
         rounds = joined(text("workflow/execution.md").split("### 1. Two fix rounds per task")[1].split("\n### ")[0])
         self.assertIn("the task has a settled item", rounds)

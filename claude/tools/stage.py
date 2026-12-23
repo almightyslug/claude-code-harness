@@ -48,7 +48,7 @@ from _findings_log import (  # noqa: E402
     CLOSED, FIXED, OPEN_AFTER_CAP, OWNER_DECIDED, OWNER_QUESTION, SECURITY_QUESTION, STAGE_DECIDED, TECH_DEBT,
 )
 from _plan_files import SPEC_LINE  # noqa: E402
-from _settled import MAX_QUESTIONS  # noqa: E402
+from _stage_questions import MAX_QUESTIONS  # noqa: E402
 from _task_settle import task_settle  # noqa: E402
 from task_accept import task_accept  # noqa: E402
 from guard_paths import is_guard  # noqa: E402
@@ -1427,6 +1427,7 @@ def build_parser() -> argparse.ArgumentParser:
     answer_kind.add_argument("--cap", dest="deferred", type=int)
     answer_kind.add_argument("--accept", type=int)
     answer_kind.add_argument("--open", dest="open_path")
+    task_answer_parser.add_argument("--by-stage", action="store_true")
     task_settle_parser = task_commands.add_parser("settle")
     task_settle_parser.add_argument("--plan", required=True)
     task_settle_parser.add_argument("--outcomes", required=True)
@@ -1455,8 +1456,10 @@ def main(argv: list[str]) -> int:
             if args.task_command == "accept":
                 return task_accept(args.plan, cwd, args.agent, args.file)
             if args.task_command == "answer":
+                if args.by_stage and args.open_path is None:
+                    raise Usage("--by-stage is valid only with --open")
                 return task_answer(args.plan, cwd, args.resume, args.alias, args.deferred, args.accept,
-                                   args.open_path)
+                                   args.open_path, args.by_stage)
             if args.task_command == "settle":
                 return task_settle(args.plan, cwd, args.outcomes)
             if args.task_command == "checks":

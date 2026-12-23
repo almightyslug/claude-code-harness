@@ -80,9 +80,11 @@ the progress ledger and the findings log.
   the stage offers this accept option in the questions file, translated into
   the owner's language: "Accept the stop: the task counts as done, its cause
   stays open and is listed in the end-of-cycle message, the stage goes on with
-  the next task. No later question asks about it." The command logs the stop
-  with the Status "accepted by the owner", completes the task and prints the
-  next action. The point of control is `task_driver.py`. The stage session
+  the next task. No later question asks about it." The option stands only in a
+  question that goes to the owner, and it is never the recommended one. The
+  command logs the stop with the Status "accepted by the owner", completes the
+  task and prints the next action. The last task of the plan first pushes the
+  branch when it stopped before its push. The point of control is `task_driver.py`. The stage session
   runs this command, so an agent can reach it. A stop that the owner did not
   accept can be logged as accepted: the owner loses the end-of-cycle question
   for it and the log names the owner falsely. The end-of-cycle message still
@@ -108,26 +110,13 @@ the progress ledger and the findings log.
 
 An implementer that hands back `needs_decision` asks questions, requests files
 that the plan does not list, or both. The driver numbers these items and prints
-one of two actions:
+`action: settle`: the stage settles every item itself. Each item has a mark:
 
-- `action: settle`: the stage settles every item itself.
-- `action: ask`: the owner answers the items marked `(owner)`, and the stage
-  settles the items marked `(stage)`.
-
-An item goes to the owner in two cases:
-
-- The topic of the question is `behaviour`, `access`, `data`, `dependency` or
-  `safeguard`. The stage settles a question with the topic `other`.
-- The file is a protected file: agent configuration, the hooks, the settings,
-  `.git/`, `.githooks/`, `.husky/`, `.github/`, and in the repository of the
-  harness each guard path. The stage can add every other file inside the
-  repository.
-
-For a protected file the driver prints the question and its two options. Fill
-the part in brackets, `<what it protects>`. A questions file holds at most four
-questions. When the owner has more, write further files one after the other, and
-start the first question of each file with the sentence that the driver prints
-for this file.
+- `(stage)`: a question of any topic, or a file that the stage can add.
+- `(protected)`: a protected file, which is agent configuration, the hooks, the
+  settings, `.git/`, `.githooks/`, `.husky/`, `.github/`, and in the repository
+  of the harness each guard path. The stage always refuses it, and the
+  implementer finishes without the file.
 
 Then write the outcomes file that the driver names, a JSON list with one object
 per item, and run the printed command:
@@ -139,20 +128,17 @@ python3 ~/.claude/tools/stage.py task settle --plan <plan> --outcomes <file>
 | Field | Meaning |
 |---|---|
 | `item` | the number that the driver printed |
-| `outcome` | `add` or `refuse` for a file, `rule` for a question |
+| `outcome` | `rule` for a question, `add` or `refuse` for a file, only `refuse` for an item marked `(protected)` |
 | `text` | for a question the choice and why, in the form `<choice>, because <why>`; for a file why it is added or refused |
 | `cost` | what it costs if the outcome is wrong |
-| `owner_answer` | the answer of the owner, verbatim; only for an item marked `(owner)` |
 
 How the stage chooses:
 
-- For a question, take the recommended option, which is the first one, or the
-  option that agrees best with the spec.
-- For a file, choose `add` when the task needs the file to finish the approved
-  plan, else `refuse`.
-- For a question that the owner answered, the choice is the answer of the owner.
-- An owner answer that permits a file with a condition is `add`. An owner answer
-  that does not permit the file is `refuse`.
+- For a question of each topic, take the recommended option, which is the first
+  one. When it contradicts the spec, take the option that agrees with the spec.
+- For a file marked `(stage)`, choose `add` when the task needs the file to
+  finish the approved plan, else `refuse`.
+- For a file marked `(protected)`, choose `refuse`.
 
 The command writes the driver state, one entry per item in the findings log and
 the added files in the focus of the task, and prints the action that resumes the
@@ -168,19 +154,36 @@ outcome: a request for a file that is already open or already refused, or a
 question with the same text as a settled one. The second returned report starts
 the fallback model, and the next two block the task.
 
-When a task blocks after a repeated request for a refused file, the driver also
-prints the lines `refused file:` and `option:`. The question to the owner then
-names the file and who refused it, the stage or the owner, and has one more
-option: "Open <path> and go on with the task". When the owner chooses it, run
-the printed command:
+When the implementer stops the task and the stage refused a file, the driver can
+offer this file with the line `refused file:`, which names who refused it. It
+offers the file that the implementer requested again, else each refused
+protected file, one after the other. A stop of a reviewer offers no file.
+
+For a file that is not protected, the recommended option is "Open <path> and go
+on with the task". Take it with the printed command:
 
 ```bash
-python3 ~/.claude/tools/stage.py task answer --plan <plan> --open <path>
+python3 ~/.claude/tools/stage.py task answer --plan <plan> --open <path> --by-stage
 ```
 
-The command replaces the refusal in the findings log with the answer of the
-owner, adds the file to the focus of the task and resumes the implementer. It
-takes only the file that the driver offers.
+For a protected file only the owner opens it. The driver prints the question and
+its options. Fill the parts in angle brackets: the entry of the file in the
+findings log has the reason of the agent. The options, in this order:
+
+- "Open <path> for this task": run
+  `python3 ~/.claude/tools/stage.py task answer --plan <plan> --open <path>`.
+- "Keep the file closed and go on": run the printed `--accept <N>` command. For
+  the last task of the plan, the driver then prints the checks command, which
+  pushes the branch and opens the draft pull request. The driver leaves this
+  option out when a defect of the fix round is a security finding of the level
+  critical or high.
+- "Stop the work": end the stage with the status `blocked`.
+
+Without `--by-stage` the command opens a file only when the state of the stage
+holds the permission of the owner for this file and this task. It replaces the
+refusal in the findings log, adds the file to the focus of the task and resumes
+the implementer. Words of the owner that set a condition go to the implementer
+and to the reviewer. The command takes only the file that the driver offers.
 
 An implementer whose check fails, while the plan says that this check passes
 only after a later task, asks nothing: it writes a note in its report and hands

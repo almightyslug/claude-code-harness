@@ -20,6 +20,7 @@ sys.path.insert(0, str(HOOKS))
 sys.path.insert(0, str(TOOLS))
 import task_driver  # noqa: E402
 from _findings_log import STAGE_DECIDED, log_path  # noqa: E402
+from _stage_questions import Stopped  # noqa: E402
 
 CMD = "python3 ~/.claude/tools/stage.py task"
 PRACTICES = " Practices: read ~/.claude/practices/common.md before you start."
@@ -40,6 +41,11 @@ ALREADY_RUNS = (
     "or clear the mark with stage.py task reset."
 )
 NO_DISPATCH = "no dispatch is issued for this plan task. Run stage.py task next."
+
+
+def refused(path: str) -> dict:
+    """Return what the driver reads of the record of a file that the stage refused."""
+    return {"kind": "file", "path": path, "outcome": "refuse"}
 
 
 def claim_worker(folder: str, barrier, queue) -> None:
@@ -452,6 +458,43 @@ class TaskNextTest(DriverTest):
         self.assertEqual(lines(cp)[:2], ["task 2 of 3: implement", "action: self"])
         self.assertEqual(self.ledger(d)[-2:], ["Task 1: complete", "Task 2: start"])
         self.assertEqual(state(d)["task"], 2)
+
+    def test_stopped_task(self):
+        dangerous = json.dumps({"result": "path", "level": "critical"})
+        failed = {"checks_failed": {"where": "w", "cause": "c"}}
+        stopped = {"phase": "blocked", "return_phase": "fix", "cause": "c", "round": 1}
+        rows = [
+            ("a task in work", {}, "", None),
+            ("a task that waits for outcomes", {"phase": "decision", "return_phase": "implement"}, "", None),
+            ("a blocked task", stopped, "", Stopped(1, "task-1-stopped", None, False)),
+            ("failed checks", {"phase": "checks", **failed}, "", Stopped(1, "task-1-stopped", None, False)),
+            ("failed checks with a refused protected file",
+             {"phase": "checks", **failed, "settled": [refused("CLAUDE.md")]}, "",
+             Stopped(1, "task-1-stopped", None, False)),
+            ("a protected file", {**stopped, "settled": [refused("CLAUDE.md")]}, "",
+             Stopped(1, "file:CLAUDE.md", "CLAUDE.md", False)),
+            ("a file that is not protected",
+             {**stopped, "settled": [refused("src/x.py")], "offered_file": "src/x.py"}, "",
+             Stopped(1, "task-1-stopped", "src/x.py", False)),
+            ("a dangerous defect", stopped, f"## F1. T\n\n- Class: a\n- Assessment: {dangerous}\n",
+             Stopped(1, "task-1-stopped", None, True)),
+        ]
+        for name, fields, fix_text, expected in rows:
+            with self.subTest(name):
+                d = self.make()
+                self.next_ok(d)
+                self.set_task(d, 1, **fields)
+                (d.workspace / "task-1-fix-round-1.md").write_text(fix_text)
+                self.assertEqual(task_driver.stopped_task(d.folder, d.repo), expected)
+
+    def test_stopped_task_without_a_task(self):
+        d = self.make()
+        self.assertIsNone(task_driver.stopped_task(d.folder, d.repo))
+        self.next_ok(d)
+        data = state(d)
+        data["task"] = 2
+        (d.folder / "driver.json").write_text(json.dumps(data))
+        self.assertIsNone(task_driver.stopped_task(d.folder, d.repo))
 
     def test_refusals(self):
         d = self.make()

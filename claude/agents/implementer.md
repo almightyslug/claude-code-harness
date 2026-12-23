@@ -91,7 +91,7 @@ Each item of `decisions_needed` has a `topic`:
 | `safeguard` | a protected file, or a check or a test made weaker |
 | `other` | everything else: a helper, a name, a copy of code, an order of work |
 
-When you are not sure, pick the owner topic. The first entry of `options` is the one that you recommend. The stage settles a question with the topic `other`; the owner answers every other one.
+When you are not sure, pick one of the first five topics. The first entry of `options` is the one that you recommend. The stage settles each question, and it refuses each protected file.
 
 Use the role `implementer`. The `fixes` list holds one item per fix-round finding, with `level` `class` or `instance`. An instance fix names its residual, the part of the class that is still open. For a dropped check report `level: class` with the residual `check removed`. Outside a fix round `fixes` is an empty list.
 

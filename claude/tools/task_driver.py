@@ -21,16 +21,21 @@ sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS.parent / "hooks"))
 import _models  # noqa: E402
 import _reports  # noqa: E402
-from _findings_log import decision_counts, log_entry, log_path, put_entry, read_log, refused_places  # noqa: E402
+from _assessment import is_dangerous_path  # noqa: E402
+from _findings_log import (  # noqa: E402
+    decision_counts, entry_assessment, log_entry, log_path, put_entry, read_log, refused_places, shown_path,
+    stopped_assessments,
+)
 from _languages import LANGUAGES, language_of  # noqa: E402
-from _paths import STAGE_SESSION_VAR, main_repo_root, project_root  # noqa: E402
+from _paths import STAGE_SESSION_VAR, main_repo_root, owner_path, project_root, request_rel  # noqa: E402
 from _plan_files import SPEC_LINE, task_files  # noqa: E402
 from _proposals import (  # noqa: E402
-    Round, answers_file, fix_file, has_answers, next_try, refused_line, round_of, step_line, unaccepted,
+    Round, answers_file, blocks, fix_file, has_answers, next_try, refused_line, round_of, step_line, unaccepted,
 )
 from _settled import (  # noqa: E402
     action_lines, continue_message, dispatch_items, numbered_items, opened_record, refused_file_lines, sync_records,
 )
+from _stage_questions import Stopped, file_matter, file_permission, stop_matter  # noqa: E402
 from _state import append_lines, load_json, replace_json, state_lock  # noqa: E402
 from report import CHECK_STEP, DESCRIBE_STEP, fix_block, stopped_classes, workspace_script  # noqa: E402
 from spec_steps import Refusal, Usage, run_tool  # noqa: E402
@@ -619,12 +624,14 @@ def phase_action(ctx: Context, state: dict, task: dict, plan_text: str, models: 
         outcomes = workspace_file(ctx, number, f"outcomes-{len(task.get('settled', [])) + 1}.json")
         return head + action_lines(decision_items(ctx, task), plan, outcomes)
     if phase == "blocked":
-        offered = [record for record in task.get("settled", []) if is_offered(task, record)]
+        root = project_root(str(ctx.cwd))
+        stopped = task_stop(task, number, root, ctx.workspace, findings_log(ctx))
+        accept = accept_command(plan, number)
+        offer = [line for record in task.get("settled", []) if is_offered(task, record, root)
+                 for line in refused_file_lines(stopped, record["status"], plan, accept)]
         return head + [
             "action: ask", f"cause: {task['cause']}", f"command: {CMD} answer --plan {plan} --resume",
-            f"command: {CMD} answer --plan {plan} --dispatch <alias>",
-            *(line for record in offered for line in refused_file_lines(record, plan)),
-            accept_command(plan, number),
+            f"command: {CMD} answer --plan {plan} --dispatch <alias>", *(offer or [accept]),
         ]
     if phase == "ruling":
         return head + [
@@ -670,9 +677,55 @@ def decision_items(ctx: Context, task: dict) -> list[dict]:
         raise Refusal(f"{path}: {error}") from None
 
 
-def is_offered(task: dict, record: dict) -> bool:
-    """Tell whether the record is the refused file that the blocked task offers to open."""
-    return record["kind"] == "file" and record["path"] == task.get("offered_file")
+def offered_file(task: dict, root: str) -> str | None:
+    """Return the refused file that the task offers to open after a stop of the implementer, else None.
+
+    It is the file that the implementer requested again, else the first protected one; root is a resolved repository
+    root.
+    """
+    if task["phase"] != "blocked" or RETURN_AGENTS.get(task["return_phase"]) != "implementer":
+        return None
+    refused = [record["path"] for record in task.get("settled", []) if record["outcome"] == "refuse"]
+    repeated = task.get("offered_file")
+    return repeated if repeated in refused else next((path for path in refused if owner_path(root, path)), None)
+
+
+def is_offered(task: dict, record: dict, root: str) -> bool:
+    """Tell whether the record is the refused file that the task offers to open."""
+    return record["kind"] == "file" and record["path"] == offered_file(task, root)
+
+
+def has_dangerous_block(fix_round: Round, log: Path) -> bool:
+    """Tell whether the fix-round file has a finding, or a ruled class with a finding, of the level critical or high."""
+    for block in blocks(read_optional(fix_file(fix_round))):
+        found = [entry_assessment(block.text)]
+        if block.is_class:
+            source = fix_round.prefix.replace("task-", "Task ")
+            found += [assessment for _, assessment in
+                      stopped_assessments(read_log(str(log))[0], block.label, source)]
+        if any(map(is_dangerous_path, found)):
+            return True
+    return False
+
+
+def task_stop(task: dict, number: int, root: str, workspace: Path, log: Path) -> Stopped | None:
+    """Return the stop of the task, or None when the task is in work."""
+    if task["phase"] != "blocked" and "checks_failed" not in task:
+        return None
+    path = offered_file(task, root)
+    protected = path is not None and owner_path(root, path)
+    return Stopped(number, file_matter(path) if protected else stop_matter(number), path,
+                   has_dangerous_block(round_of(workspace, str(number), task["round"]), log))
+
+
+def stopped_task(folder: Path, root: Path) -> Stopped | None:
+    """Return the stop of the current task of a cycle folder, or None when no task is stopped."""
+    state = read_driver(folder)
+    task = state["tasks"].get(str(state["task"])) if state else None
+    if task is None:
+        return None
+    workspace = Path(task["files"]["brief"]).parent
+    return task_stop(task, state["task"], os.path.realpath(root), workspace, log_path(root, f"{folder.name}.md"))
 
 
 def accept_command(plan: str, number: int) -> str:
@@ -822,8 +875,9 @@ def cap_task(ctx: Context, state: dict, task: dict, deferred: int) -> list[str]:
 
 
 def accept_task(ctx: Context, state: dict, task: dict, number: int) -> list[str]:
-    """Log the stop of the current task as accepted by the owner, complete the task and return the next action.
+    """Log the stop of the current task as accepted by the owner and return the next action.
 
+    The task is complete, except the last task of the plan that stopped before its push: its checks push the branch.
     Raises Refusal before any write when number is not the current task, when a dispatch runs or is issued, or when
     the task is not blocked and its last checks run did not ask or wait.
     """
@@ -850,8 +904,17 @@ def accept_task(ctx: Context, state: dict, task: dict, number: int) -> list[str]
     }
     log_task_entry(ctx, item, current, "accepted by the owner")
     task.pop("checks_failed", None)
-    task["phase"] = "complete"
+    if "accepted_stop" not in task and stopped_before_push(ctx, phase, stop["where"], number):
+        task.update(accepted_stop=True, phase="checks")
+    else:
+        task["phase"] = "complete"
     return next_action(ctx, state)
+
+
+def stopped_before_push(ctx: Context, phase: str, where: str, number: int) -> bool:
+    """Tell whether the task is the last one of the plan and stopped before task-done.sh pushed the branch."""
+    plan_text, _ = read_plan(ctx)
+    return number == max(task_numbers(plan_text)) and (phase == "blocked" or where == checks_name(plan_text))
 
 
 def resume_agent(ctx: Context, state: dict, task: dict, agent: str, text: str) -> list[str]:
@@ -905,20 +968,52 @@ def require_same_plan(ctx: Context, state: dict) -> None:
         raise Refusal(f"The plan changed since task next. {next_again(ctx)}")
 
 
-def open_file(ctx: Context, state: dict, task: dict, path: str) -> list[str]:
-    """Replace the record of the refused file that the driver offers, and return the action that resumes the task."""
-    if task["phase"] != "blocked" or path != task.get("offered_file"):
+def open_file(ctx: Context, state: dict, task: dict, path: str, by_stage: bool) -> list[str]:
+    """Replace the record of the refused file that the driver offers, and return the action that resumes the task.
+
+    Raises Refusal when the driver does not offer the file, or when neither the owner nor, for a file that is not
+    protected, the stage opens it.
+    """
+    root, number = project_root(str(ctx.cwd)), state["task"]
+    offered = offered_file(task, root)
+    if offered is None or offered != request_path(root, path):
         raise Refusal("task answer --open takes only the file that the driver offers")
     require_same_plan(ctx, state)
-    task["settled"] = [opened_record(record) if is_offered(task, record) else record for record in task["settled"]]
-    opened = [record for record in task["settled"] if is_offered(task, record)]
+    if by_stage and owner_path(root, offered):
+        raise Refusal(f"task answer --open takes no --by-stage for the protected file {shown_path(offered)}: "
+                      "only the owner opens it")
+    answer = None if by_stage else owner_permission(ctx, offered, number)
+    task["settled"] = [opened_record(record, by_stage, answer) if is_offered(task, record, root) else record
+                       for record in task["settled"]]
+    opened = [record for record in task["settled"] if record["kind"] == "file" and record["path"] == offered]
     task.update(phase=task["return_phase"], returned=0)
-    return resume_agent(ctx, state, task, "implementer", continue_message(state["task"], opened))
+    return resume_agent(ctx, state, task, "implementer", continue_message(number, opened))
+
+
+def request_path(root: str, path: str) -> str | None:
+    """Return the repo-relative path of the file that path names, else None."""
+    try:
+        return request_rel(root, path)
+    except ValueError:
+        return None
+
+
+def owner_permission(ctx: Context, path: str, number: int) -> str:
+    """Return the answer with which the owner opened the file for the task; raise Refusal when there is none."""
+    execution, _ = load_json(ctx.folder / "execution.json")
+    answer = file_permission(execution, path, number)
+    if answer is None:
+        raise Refusal(f"the state of the execution stage holds no permission of the owner for {shown_path(path)} "
+                      f"in task {number}")
+    return answer
 
 
 def task_answer(plan_arg: str, cwd: Path, resume: bool, alias: str | None, deferred: int | None,
-                accept: int | None, open_path: str | None) -> int:
-    """Run `task answer` with the one kind of answer that is given: print the next action, return the exit code."""
+                accept: int | None, open_path: str | None, by_stage: bool) -> int:
+    """Run `task answer` with the one kind of answer that is given: print the next action, return the exit code.
+
+    by_stage tells that the stage opens the file of open_path, with no permission of the owner.
+    """
     ctx = open_context(plan_arg, cwd)
     with accept_lock(ctx.folder):
         state, before, task = current_task(ctx)
@@ -927,7 +1022,7 @@ def task_answer(plan_arg: str, cwd: Path, resume: bool, alias: str | None, defer
         elif deferred is not None:
             found = cap_task(ctx, state, task, deferred)
         elif open_path is not None:
-            found = open_file(ctx, state, task, open_path)
+            found = open_file(ctx, state, task, open_path, by_stage)
         else:
             found = return_task(ctx, state, task, resume, alias)
         task.pop("offered_file", None)
@@ -973,6 +1068,11 @@ def local_checks(plan_text: str) -> str | None:
     return head_value(plan_text, CHECKS_LINE)
 
 
+def checks_name(plan_text: str) -> str:
+    """Return the name of the Checks: command in the record of a failed run."""
+    return f"Checks: {local_checks(plan_text)}"
+
+
 def pull_request_title(plan_text: str) -> str | None:
     """Return the title of the Pull request title: line of the plan head, else None."""
     return head_value(plan_text, TITLE_LINE)
@@ -1004,7 +1104,8 @@ def run_checks(ctx: Context, task: dict, number: int, plan_text: str,
 
     The command of the caller runs when there is one. Otherwise the last task of the plan runs task-done.sh, which
     pushes the branch; with a Checks: line in the plan head the last task runs that command first and task-done.sh
-    does not wait for the GitHub checks. An earlier task runs the Checks: command, and has no checks without that line.
+    does not wait for the GitHub checks. After an accepted stop the last task only pushes, and does not wait either.
+    An earlier task runs the Checks: command, and has no checks without that line.
     Returns the exit code, the code that the driver routes, the name of the checks, the first stderr line and the log.
     """
     local = local_checks(plan_text)
@@ -1021,16 +1122,17 @@ def run_checks(ctx: Context, task: dict, number: int, plan_text: str,
         where = "task-done.sh"
         run = ["bash", str(script), "--body-file", str(write_body(ctx, task, number, plan_text)),
                "--title", title]
-        if local:
+        if local and not task.get("accepted_stop"):
             proc = run_tool(["bash", "-c", local], ctx.cwd)
             if proc.returncode != 0:
                 log = workspace_file(ctx, number, f"checks-{task['round']}.log")
                 log.write_text(proc.stdout + proc.stderr, encoding="utf-8")
                 task["files"]["checks"] = str(log)
-                return proc.returncode, 1, f"Checks: {local}", "", log
+                return proc.returncode, 1, checks_name(plan_text), "", log
+        if local or task.get("accepted_stop"):
             run.append("--no-wait")
     elif local:
-        where, run = f"Checks: {local}", ["bash", "-c", local]
+        where, run = checks_name(plan_text), ["bash", "-c", local]
     else:
         where, run = "no Checks: line in the plan head", []
     proc = run_tool(run, ctx.cwd) if run else subprocess.CompletedProcess(run, 3, "", "")
