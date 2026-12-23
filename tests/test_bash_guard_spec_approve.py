@@ -1,4 +1,4 @@
-"""bash_guard.py: the owner prompt of the spec approvals."""
+"""bash_guard.py: the owner prompt of the spec approvals, and prompts that name each call of a command."""
 from __future__ import annotations
 
 import json
@@ -26,6 +26,28 @@ PLAN_EXISTS = (
     "A plan for the earlier version exists. After this approval only the tasks that the change affects "
     "are written again. The finished tasks stay."
 )
+SPEC_TEXT_ONLY = (
+    "this command holds the text of a spec approval, and the prompt cannot tell what the command approves. It can "
+    "approve the finished spec of a cycle, and then the plan, the code and the final review follow each other "
+    "without your approval. Decline, unless the command only handles this text."
+)
+SHORT_PATH = "python3 ~/.claude/tools/short-path.py"
+SHORT_PATH_TEXT_ONLY = (
+    "this command holds the text of a short path approval, and the prompt cannot tell which change the command "
+    "lets the agent commit. Decline, unless the command only handles this text."
+)
+FLAG = "--grant-" + "config"
+GRANT_TEXT_ONLY = (
+    f"this command holds {FLAG}, the flag that gives a stage session the right to edit "
+    "agent configuration (~/.claude, .claude/, CLAUDE.md). Declining runs nothing."
+)
+
+
+def grant(stage: str) -> str:
+    return (
+        f"this starts the {stage} stage with the right to edit agent configuration (~/.claude, .claude/, CLAUDE.md) "
+        "until the stage ends, because the plan edits such files. Declining starts nothing."
+    )
 
 
 def approve(kind: str, spec: str = SPEC_REL) -> str:
@@ -72,6 +94,11 @@ class BashGuardSpecApproveTest(unittest.TestCase):
         self.assertEqual(out["permissionDecision"], "ask")
         self.assertEqual(out["permissionDecisionReason"], f"bash_guard: {text}")
 
+    def assert_denied(self, command: str, form: str) -> None:
+        out = self.call(command)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny", out)
+        self.assertIn(form, out["permissionDecisionReason"])
+
     def test_prompt_texts(self):
         self.set_errors(2)
         coverage = (
@@ -89,7 +116,8 @@ class BashGuardSpecApproveTest(unittest.TestCase):
              "logic review of 2026-10-19-x." + TAIL),
             ("unreadable spec", approve("contract", "nowhere/2026-10-19-y-design.md"),
              "this records your approval of the contract of 2026-10-19-y: ? items." + TAIL),
-            ("no kind", f"python3 stage.py {APPROVE}", "this records an approval of the spec stage." + TAIL),
+            ("quoted spec", approve("contract", f"'{SPEC_REL}'"),
+             "this records your approval of the contract of 2026-10-19-x: 1 items." + TAIL),
         ]
         for label, command, text in rows:
             with self.subTest(label):
@@ -99,12 +127,50 @@ class BashGuardSpecApproveTest(unittest.TestCase):
                 self.set_errors(value)
                 self.assert_asks(approve("coverage"), coverage.format("?"))
 
-    def test_chain_and_env_prefix_ask(self):
-        spec = str(self.repo / SPEC_REL)
-        text = spec_prompt(CHANGES_SOMETHING)
-        for command in (f"cd /tmp && {approve('spec', spec)}", f"FOO=1 {approve('spec', spec)}"):
+    def test_a_spec_approval_in_another_form_is_denied(self):
+        spec = approve("spec")
+        for command in (
+            f"{approve('logic-review')} && {spec}",
+            f"{approve('coverage')}; {spec}",
+            f"{approve('contract')} | {spec}",
+            f"{approve('contract')}\n{spec}",
+            f"cd /tmp && {spec}",
+            f"FOO=1 {spec}",
+            f"! {spec}",
+            f"({spec})",
+            f"{spec} &",
+            f"{spec} 2>&1",
+            f"{spec} > out.txt",
+            f"{spec} # a comment",
+            f"{spec} --spec other-design.md",
+            f"{STAGE} {APPROVE} spec --spec={SPEC_REL}",
+            f"{STAGE} {APPROVE} --spec {SPEC_REL} spec",
+            f"{STAGE} {APPROVE}",
+            f'{STAGE} {APPROVE} spec --spec "$SPEC"',
+            f"{STAGE} {APPROVE} spec --spec docs/*-design.md",
+            f"{STAGE} {APPROVE} spec --spec $(cat path)",
+            f"{STAGE} spec 'approve' spec --spec {SPEC_REL}",
+            f"{STAGE} spec appr\\ove spec --spec {SPEC_REL}",
+            f"A=approve; {STAGE} spec $A spec --spec {SPEC_REL}",
+            f"T=~/.claude/tools/stage.py; python3 $T {APPROVE} spec --spec {SPEC_REL}",
+            f'"$TOOLS/stage.py" {APPROVE} spec --spec {SPEC_REL}',
+            f"bash ~/.claude/tools/stage.py {APPROVE} spec --spec {SPEC_REL}",
+            f'bash -c "{spec}"',
+            f"echo $({spec})",
+        ):
             with self.subTest(command=command):
-                self.assert_asks(command, text)
+                self.assert_denied(command, f"{STAGE} {APPROVE} <kind> --spec <spec>")
+
+    def test_text_of_a_spec_approval_asks_with_its_largest_effect(self):
+        words = approve("spec").split()
+        for command in (
+            f"grep -rn 'stage.py {APPROVE}' docs",
+            f'python3 -c "import subprocess; subprocess.run({words})"',
+            f"python3 - <<'EOF'\nimport subprocess\nsubprocess.run({json.dumps(words)})\nEOF",
+            f"echo 'stage.py {APPROVE} spec",
+        ):
+            with self.subTest(command=command):
+                self.assert_asks(command, SPEC_TEXT_ONLY)
 
     def test_prompt_of_the_finished_spec(self):
         rows = [
@@ -148,6 +214,67 @@ class BashGuardSpecApproveTest(unittest.TestCase):
 
     def test_other_spec_commands_pass(self):
         self.assertEqual(self.call(f"{STAGE} spec next --spec {self.repo / SPEC_REL}"), {})
+
+    def test_a_short_path_approval_in_another_form_is_denied(self):
+        for command in (
+            f"{SHORT_PATH} approve --repo a && {SHORT_PATH} approve --repo b",
+            f"cd /tmp && {SHORT_PATH} approve",
+            f"{SHORT_PATH} approve 2>&1",
+            f"{SHORT_PATH} approve --repo a --repo b",
+            f"{SHORT_PATH} approve --repo=a --repo b",
+            f"{SHORT_PATH} approve --type fix --type docs",
+            f"{SHORT_PATH} approve --rep b",
+            f"{SHORT_PATH} approve --repo=~/b",
+            f"{SHORT_PATH} approve --repo $B",
+            f"{SHORT_PATH} approve --repo",
+            f"{SHORT_PATH} 'approve' other",
+            "python3 other.py --repo short-path.py approve",
+            "> out.txt python3 short-path.py approve",
+            f'bash -c "{SHORT_PATH} approve"',
+        ):
+            with self.subTest(command=command):
+                self.assert_denied(command, f"{SHORT_PATH} approve [--repo <folder>] [--type <type>]")
+
+    def test_a_short_path_folder_below_home_is_read(self):
+        git_repo_in_home = self.home / "proj"
+        git_repo_in_home.mkdir()
+        git_repo(git_repo_in_home)
+        out = self.call(f"{SHORT_PATH} approve --repo ~/proj")["hookSpecificOutput"]
+        self.assertIn("the guard change in proj through the short path", out["permissionDecisionReason"])
+
+    def test_text_of_a_short_path_approval_names_no_repository(self):
+        for command in (f"grep -rn 'short-path.py approve' docs", "python3 -c \"['short-path.py', 'approve']\""):
+            with self.subTest(command=command):
+                self.assert_asks(command, SHORT_PATH_TEXT_ONLY)
+
+    def test_the_grant_prompt_names_each_stage_that_gets_the_flag(self):
+        plan = f"{STAGE} start plan --spec s.md"
+        execution = f"{STAGE} start execution --plan p.md"
+        listed = f"python3 -c \"['stage.py', 'start', 'execution', '{FLAG}']\""
+        rows = [
+            (f"{plan} && {execution} {FLAG}", [grant("execution")]),
+            (f"{plan} {FLAG}; {execution} {FLAG}", [grant("plan"), grant("execution")]),
+            (f"{STAGE} start --plan p.md execution {FLAG}", [GRANT_TEXT_ONLY]),
+            (f"{plan} {FLAG} && {listed}", [grant("plan"), GRANT_TEXT_ONLY]),
+            (f"{plan} --grant''-config && {listed}", [grant("plan"), GRANT_TEXT_ONLY]),
+            (f'{plan} {FLAG} "$({listed})"', [grant("plan"), GRANT_TEXT_ONLY]),
+        ]
+        for command, lines in rows:
+            with self.subTest(command=command):
+                self.assert_asks(command, "\n".join(lines))
+
+    def test_the_installer_prompt_names_each_effect(self):
+        installer = self.home / "H" / "install.sh"
+        (installer.parent / "claude" / "hooks").mkdir(parents=True)
+        installer.write_text("#!/bin/sh\n")
+        link = (
+            "this command links ~/.claude, guards included, into /tmp/cfg; "
+            "approve only if /tmp/cfg is a config folder of yours."
+        )
+        replace = "this command replaces the guards in ~/.claude with the files of the repository"
+        linked = f"{installer} --link-only --link /tmp/cfg"
+        self.assert_asks(f"{linked} && {installer}", f"{link}\n{replace}")
+        self.assert_asks(f"{installer}; {installer}", replace)
 
 
 if __name__ == "__main__":

@@ -548,6 +548,7 @@ class DocsTest(unittest.TestCase):
         approvals = joined(text("workflow/stages.md")).split("## Approvals")[1].split("## Questions")[0]
         for needle in (
             "The owner approves the contract and the finished spec, each in its own native prompt.",
+            "Run it as its own Bash call, exactly as printed",
             "only after the reply of the owner",
             "A changed spec needs a new approval.",
             "the owner has not approved the present version of",

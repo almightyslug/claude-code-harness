@@ -38,7 +38,7 @@ After each exit, run `stage.py show <stage> (--spec <spec> | --plan <plan>)`. `s
 
 ## Approvals
 
-- The owner approves the contract and the finished spec, each in its own native prompt. `stage.py spec next` prints the command of each approval. Open the prompt of the finished spec only after the reply of the owner to your message about the spec.
+- The owner approves the contract and the finished spec, each in its own native prompt. `stage.py spec next` prints the command of each approval. Run it as its own Bash call, exactly as printed: `bash_guard.py` denies each other form. Open the prompt of the finished spec only after the reply of the owner to your message about the spec.
 - A changed spec needs a new approval. When `start` or `resume` exits with `4` and says "the owner has not approved the present version of", run the `spec next` command that the text names and do what it prints.
 - Before a stage starts, ask the owner in one batch for every approval the stage needs. The batch holds one item: the config gate.
 - `bash_guard.py` always asks for a command that runs `stage.py` with `--grant-config`. That native prompt is the owner's approval. No choice form asks about it a second time.
