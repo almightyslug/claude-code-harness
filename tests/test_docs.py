@@ -41,7 +41,7 @@ MESSAGE_TEXTS = (
     'An agent can correct it when you ask for it."',
     '"No finding was recorded in this cycle."',
     '"The local list could not be written: <cause in words>. These findings are now only in <path of the findings log>, '
-    'which is deleted with the worktree. The worktree stays until the list is written."',
+    'which stays in the main checkout."',
     '"you are asked about it after this message; the merge does not wait"',
 )
 MERGE_PLAN_TEXTS = (
@@ -183,7 +183,7 @@ class DocsTest(unittest.TestCase):
         end = joined(text("workflow/execution.md").split("### 7. End of cycle")[1])
         for needle in (
             "The stage made <N> decisions without you: <F> files and <Q> questions. The full record is in <path of the "
-            "findings log>, until the worktree of this cycle is deleted.",
+            "findings log>.",
             "<n>. The stage let the agent change <path>, because <reason>. If this is wrong: <cost>.",
             "did not let the agent change",
             "<n>. The agent asked: <question>. The stage chose: <choice>, because <why>. If this is wrong: <cost>.",
@@ -301,6 +301,7 @@ class DocsTest(unittest.TestCase):
                        '"Your merge also accepts this limit."'):
             self.assertIn(needle, end)
         self.assertLess(end.index("record-debt --unanswered"), end.rindex("remove the worktree"))
+        self.assertIn("Then remove the worktree; the findings log is in the main checkout and stays there.", end)
         self.assertLess(end.index("report.py fixed"), end.index("remove its entry from docs/superpowers/tech-debt.md"))
 
     def test_reply_with_a_number_of_a_recorded_finding(self):
@@ -503,7 +504,7 @@ class DocsTest(unittest.TestCase):
         self.assertIn("cycle-stats.py close --plan", end_of_cycle)
         self.assertIn(
             "Minor findings are recorded in the findings log <path of the log>. They need no decision. "
-            "The log is not committed and is deleted together with the worktree of this cycle.",
+            "The log is not committed and stays in the main checkout.",
             end_of_cycle,
         )
         self.assertIn("does not start with `- Source: plan review`", end_of_cycle)

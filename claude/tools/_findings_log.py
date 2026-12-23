@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "hooks"))
+from _paths import marker_root  # noqa: E402
 from _state import state_lock  # noqa: E402
 
 STAGE_DECIDED = "decided by the stage"
@@ -46,9 +48,9 @@ def one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def log_path(top: str | Path, plan: str | Path) -> Path:
-    """Return the path of the findings log of a plan in the git top level folder."""
-    return Path(top) / "docs" / "superpowers" / "findings" / f"{Path(plan).stem}.md"
+def log_path(folder: str | Path, plan: str | Path) -> Path:
+    """Return the path of the findings log of a plan in the main checkout of folder, outside git in folder itself."""
+    return Path(marker_root(str(folder))) / "docs" / "superpowers" / "findings" / f"{Path(plan).stem}.md"
 
 
 @contextmanager

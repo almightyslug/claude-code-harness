@@ -1,21 +1,30 @@
 """Tests for the findings log of a plan and the lock of its writers."""
 from __future__ import annotations
 
+import contextlib
+import importlib.util
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from tests.driver_helpers import PLAN_REL, PLAN_STEM, DriverRepo, driver_repo_for, git, reviewer_report
-from tests.helpers import TOOLS
+from tests.helpers import TOOLS, git as run_git, write
+from tests.test_report_security import SLUG, SecurityCase, security
 
 sys.path.insert(0, str(TOOLS))
 from _findings_log import (  # noqa: E402
     OWNER_DECIDED, OWNER_QUESTION, STAGE_DECIDED, decision_counts, entry_values, log_entry, log_lock, log_path,
     put_entry, refused_places, settled_entry,
 )
+import task_driver  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("cycle_stats", TOOLS / "cycle-stats.py")
+cycle_stats = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cycle_stats)
 
 ITEM = {"title": "Title", "where": "src/a.py:3", "what": "what", "why": "why", "fix_cost": "small",
         "severity": "important", "class": "class-a"}
@@ -231,6 +240,26 @@ class FindingsLogTest(unittest.TestCase):
         for name, text, source, expected in rows:
             with self.subTest(name):
                 self.assertEqual(refused_places("# Findings log: x\n\n" + text, source), expected)
+
+
+class WorktreeLogTest(SecurityCase):
+    def test_a_worktree_uses_the_log_of_the_main_checkout(self):
+        main, linked = self.repo, self.work / "linked"
+        run_git(main, "worktree", "add", "-q", "--detach", str(linked))
+        main_log = main / "docs" / "superpowers" / "findings" / f"{SLUG}.md"
+        text = self.plan.read_text()
+        self.repo, self.plan = linked, linked / self.plan.relative_to(main)
+        self.write_plan(text)
+        write(linked, "src/worktree-only.py", "one\n")
+        self.assertEqual({log_path(linked, self.plan), log_path(main, self.plan)}, {main_log})
+        self.assertIn("logged: 1\n", self.route(security(outside=["src/worktree-only.py:1"])))
+        self.assertIn("- Where: src/worktree-only.py:1", self.entry())
+        ctx = SimpleNamespace(cwd=str(linked), plan=str(self.plan))
+        self.assertEqual(task_driver.findings_log(ctx), main_log)
+        with contextlib.chdir(linked):
+            relative, log_text = cycle_stats._plan_log(str(self.plan))
+        self.assertEqual((main / relative, log_text), (main_log, main_log.read_text()))
+        self.assertFalse((linked / "docs" / "superpowers" / "findings").exists())
 
 
 if __name__ == "__main__":

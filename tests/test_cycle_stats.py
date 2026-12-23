@@ -490,7 +490,7 @@ STAGE_LOG = """# Findings log: 2026-10-19-x
 
 def decisions(files: int = 0, questions: int = 0) -> str:
     return (f"The stage made {files + questions} decisions without you: {files} files and {questions} questions. The full "
-            f"record is in {LOG_REL}, until the worktree of this cycle is deleted.")
+            f"record is in {LOG_REL}.")
 
 
 def finding(number: int, *lines: str, severity: str = "important") -> str:
@@ -505,7 +505,7 @@ def reviews(rounds: int = 0, fixed: int = 0, asked: int = 0, recorded: int = 0, 
 
 ANSWER = "- Owner answer: Fix it now"
 SETTLED = "## F1. Question of the agent: Q?\n\n- Question: Q?\n- Owner answer: yes\n- Status: decided by the owner\n"
-CLOSED_LINE = (f"The closed findings and their proofs are in {LOG_REL}, until the worktree of this cycle is deleted.")
+CLOSED_LINE = f"The closed findings and their proofs are in {LOG_REL}."
 LOCKED = "Another run already counts the cycle summary. Run the command again after it ends."
 HAND = "start given by hand"
 LATE = "counted after the fact"
@@ -966,7 +966,7 @@ class CloseTest(unittest.TestCase):
     def test_last_line_counts_the_decisions_of_the_stage(self):
         worktree = self.tmp / "worktree"
         subprocess.run(["git", "worktree", "add", "-q", str(worktree)], cwd=self.repo, env=self.env(), check=True)
-        log = worktree / LOG_REL
+        log = self.repo / LOG_REL
         log.parent.mkdir(parents=True)
         log.write_text(STAGE_LOG)
         folder = worktree / "src"
@@ -976,6 +976,19 @@ class CloseTest(unittest.TestCase):
             with self.subTest(name):
                 result = self.close(extra=extra, repo=folder)
                 self.assertEqual((result.returncode, result.stdout.splitlines()[-1]), (code, decisions(2, 1)))
+
+    def test_the_two_messages_of_close_name_the_log(self):
+        worktree = self.tmp / "worktree"
+        subprocess.run(["git", "worktree", "add", "-q", str(worktree)], cwd=self.repo, env=self.env(), check=True)
+        log = self.repo / LOG_REL
+        log.parent.mkdir(parents=True)
+        log.write_text(STAGE_LOG + "\n" + finding(4, "- Status: closed: no path", severity="minor"))
+        for name, folder in (("main checkout", self.repo), ("worktree", worktree)):
+            with self.subTest(name):
+                lines = self.close(extra=["--start", START, "--end", END], repo=folder).stdout.splitlines()
+                self.assertIn(CLOSED_LINE, lines)
+                self.assertEqual(lines[-1], decisions(2, 1))
+                self.assertNotIn("worktree", CLOSED_LINE + lines[-1])
 
     def test_review_counts_line(self):
         arguments = ["--start", START, "--end", END]

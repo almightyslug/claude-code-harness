@@ -252,7 +252,9 @@ python3 ~/.claude/tools/report.py rule <fix-round file> --class <label> --option
 ### 2. Findings log: the user decides
 
 File: `docs/superpowers/findings/<plan-basename>.md`. It is not part of the
-skill's workspace, so it survives the workspace deletion.
+skill's workspace, so it survives the workspace deletion. It is in the main
+checkout of the clone, also for a command that runs in a worktree, and stays
+there when the worktree is removed.
 
 A finding of the kind `spec` or `quality` is fixed in the task when it is
 Critical or Important and belongs to the current task. Logged only, never fixed
@@ -492,8 +494,8 @@ has the skip line as the first line after the `close` output.
       with `(minor)` and does not start with `- Source: plan review`, and whose
       Status is neither `technical debt` nor starts with `closed`, the line
       "Minor findings are recorded in the findings log <path of the log>. They
-      need no decision. The log is not committed and is deleted together with
-      the worktree of this cycle." `<path of the log>` is
+      need no decision. The log is not committed and stays in the main
+      checkout." `<path of the log>` is
       `docs/superpowers/findings/<plan-basename>.md`. This line is all that the
       message says about the Minor findings.
 
@@ -506,9 +508,8 @@ has the skip line as the first line after the `close` output.
 
    - "Decided without you" starts with the last line of `close`, moved here:
      "The stage made <N> decisions without you: <F> files and <Q> questions. The
-     full record is in <path of the findings log>, until the worktree of this
-     cycle is deleted." Then it lists every entry in three groups, with one
-     numbering through all groups:
+     full record is in <path of the findings log>." Then it lists every entry
+     in three groups, with one numbering through all groups:
      1. Files, the entries `decided by the stage` with a `- File:` line: "<n>.
         The stage let the agent change <path>, because <reason>. If this is
         wrong: <cost>." A refused file says "did not let the agent change".
@@ -567,8 +568,8 @@ has the skip line as the first line after the `close` output.
        docs/superpowers/tech-debt.md. To have one fixed later, name its title."
      - When `record-debt` failed, this text replaces the last two sentences:
        "The local list could not be written: <cause in words>. These findings
-       are now only in <path of the findings log>, which is deleted with the
-       worktree. The worktree stays until the list is written."
+       are now only in <path of the findings log>, which stays in the main
+       checkout."
      - When the last line of `threat-model.md` names missing facts, the section
        also has one of these texts:
        - "The project description project-profile.yaml does not say whose
@@ -731,4 +732,4 @@ has the skip line as the first line after the `close` output.
    repo's merge path. The merge gets the same native prompt. Before it removes the
    worktree, the main session runs
    `python3 ~/.claude/tools/report.py record-debt --unanswered --plan <plan>`,
-   also when an earlier run failed. The worktree stays until this run exits 0.
+   also when an earlier run failed.

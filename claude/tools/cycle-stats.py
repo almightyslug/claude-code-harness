@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import _sandbox_hint  # noqa: E402
 
 _sandbox_hint.install("cycle-stats.py")
-from _paths import main_repo_root, project_root, repo_key  # noqa: E402
+from _paths import main_repo_root, marker_root, project_root, repo_key  # noqa: E402
 
 import _dead_weight  # noqa: E402
 import _transcripts  # noqa: E402
@@ -554,7 +554,7 @@ def _review_lines(reviews: dict[str, int], log: Path) -> list[str]:
              f"{reviews['asked']} findings asked to you, {reviews['recorded']} recorded without a question, "
              f"{reviews['closed']} closed with proof."]
     if reviews["closed"]:
-        lines.append(f"The closed findings and their proofs are in {log}, until the worktree of this cycle is deleted.")
+        lines.append(f"The closed findings and their proofs are in {log}.")
     return lines
 
 
@@ -645,10 +645,10 @@ def _count_tasks(plan_path: str) -> int:
 
 
 def _plan_log(plan: str) -> tuple[Path, str]:
-    """Return the path of the findings log, relative to the repository, and its text."""
+    """Return the path of the findings log, relative to the main checkout, and its text."""
     top = project_root(os.getcwd())
     log = log_path(top, plan)
-    return log.relative_to(top), read_log(str(log))[0]
+    return log.relative_to(marker_root(top)), read_log(str(log))[0]
 
 
 def _reviews(plan: str, log_text: str) -> dict[str, int]:
@@ -752,7 +752,7 @@ def _decisions_line(plan: str) -> str:
     log, text = _plan_log(plan)
     files, questions = decision_counts(text)
     return (f"The stage made {files + questions} decisions without you: {files} files and {questions} questions. "
-            f"The full record is in {log}, until the worktree of this cycle is deleted.")
+            f"The full record is in {log}.")
 
 
 def _dead_weight_command(args: argparse.Namespace) -> int:

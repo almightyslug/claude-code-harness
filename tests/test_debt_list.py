@@ -266,11 +266,11 @@ class RecordDebtTest(DebtCase):
         main = self.repo
         self.repo = self.work / "linked"
         git(main, "worktree", "add", "-q", "-b", "other", str(self.repo))
-        self.log = self.repo / self.log.relative_to(main)
         self.write_log(logged(1, DEBT_STATUS))
         self.assertEqual(self.record(), 1)
         self.assertEqual(self.titles(), ["Title S1"])
         self.assertFalse((self.repo / LIST).exists())
+        self.assertFalse((self.repo / "docs" / "superpowers" / "findings").exists())
         self.assertEqual((self.status(), self.status(main)), ("", ""))
 
     def test_ignored_without_a_global_rule(self):

@@ -507,7 +507,6 @@ class ReportSecurityTest(SecurityCase):
         write(self.repo, "docs/superpowers/tech-debt.md", DEBT)
         git(self.repo, "worktree", "add", "-q", "--detach", str(self.work / "linked"))
         self.repo = self.work / "linked"
-        self.log = self.repo / "docs" / "superpowers" / "findings" / f"{SLUG}.md"
         self.route(security(in_task=False))
         self.assertIn("- Recorded before: 2026-12-01, cycle 2026-12-01-x", self.entry())
 
