@@ -63,13 +63,11 @@ class OwnSchemaTest(RepoCase):
         git(self.repo, "add", SCHEMA_NAME)
         commit_file(self.repo, "project-profile.yaml", profile_text)
 
-    def assert_lines(self, expected_code: int, check, names=("validate",)) -> None:
-        for name in names:
-            with self.subTest(name):
-                cp = run_tool(*self.commands()[name])
-                self.assertEqual(cp.returncode, expected_code, cp.stdout + cp.stderr)
-                self.assertNotIn("Traceback", cp.stderr)
-                check(cp.stdout.splitlines())
+    def assert_lines(self, expected_code: int, check) -> None:
+        cp = run_tool("validate", str(self.profile))
+        self.assertEqual(cp.returncode, expected_code, cp.stdout + cp.stderr)
+        self.assertNotIn("Traceback", cp.stderr)
+        check(cp.stdout.splitlines())
 
     def test_own_field_passes(self):
         self.committed(JOB_PROFILE, json.dumps(schema_with_schedule()))

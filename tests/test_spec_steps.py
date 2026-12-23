@@ -243,10 +243,7 @@ class SpecNextTest(unittest.TestCase):
             with self.subTest(items=items):
                 self.write_contract(items)
                 lines = out(self.next())
-                if item_lines is None:
-                    self.assertEqual(lines[0], "spec stage: all 8 steps are closed")
-                else:
-                    self.assertEqual(lines, [header(3), *item_lines, f"action: {CONTRACT_LATER}"])
+                self.assertEqual(lines, [header(3), *item_lines, f"action: {CONTRACT_LATER}"])
 
     def test_coverage_outputs(self):
         added = "R9 added 0.91 the tool logs Y\ncovered 3, missing 0, added 2, errors 0\n"

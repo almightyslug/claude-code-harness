@@ -22,8 +22,8 @@
   },
   "claude/skills/test-audit": {
     "kind": "third-party",
-    "source": "https://github.com/mblode/agent-skills",
-    "commit": "ac84034e077304398f76ce933fb660e9e6dcf5a7",
-    "sha256": "14621d417015bb112cb2607b74ae566c3c5c559dbf7dfc84e69e4ce3dbe8c36d"
+    "source": "https://github.com/openclaw/openclaw",
+    "commit": "80930af448ebabc84174146b56bc106d37fab3b4",
+    "sha256": "b0ba92451403184b5cb60443775b06083ec8fc8047f6cc428a9e8ac4b1a1ec5d"
   }
 }

@@ -401,7 +401,6 @@ class DocsTest(unittest.TestCase):
         for needle in ("the line `- Earlier ids:`", '"Close the class"', '"Accept the gap"',
                        "What works today and changes: <behaviour, or nothing>."):
             self.assertIn(needle, execution.split("A class that came back: ")[1])
-        self.assertIn("keep the tests of that fix", joined(text("agents/implementer.md")))
         self.assertIn("the code of the earlier fixes of this class", joined(text("agents/re-reviewer.md")))
 
     def test_question_for_a_refused_finding(self):

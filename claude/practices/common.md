@@ -233,7 +233,7 @@ Apply these rules before you choose a value or a range:
 3. Unknown is not a number. Use the optional type of the language. Never turn a missing value into 0, -1 or a success.
 4. One source. Read or import a value that another place owns. Never copy it.
 5. A correct input that the number refuses is a defect to fix or an owner decision. A note in a document does not close it.
-6. A guard gets a test only when it passes the four questions of "Tests" in `~/.claude/RULES.md`. The cause of rule 2 is the reason to keep a guard that has no test.
+6. A guard gets a test only when the test passes the authoring gate of the skill `test-audit`. The cause of rule 2 is the reason to keep a guard that has no test.
 
 A guard is a check that refuses an input or stops a state: a condition that raises, returns early, clamps a value or skips work. Rules 2 and 3 also apply to a guard with no number, for example a check that a file of the shipped image exists, or a branch for a state that an earlier check already excludes. For a guard that the plan task does not require as behavior, the implementer report names the guard and the cause of rule 2.
 
@@ -251,7 +251,7 @@ When a number uses a resource of the platform that the project runs on (CPU, mem
 
 - "No maximum" is permitted only as an explicit decision of the owner.
 - The code refuses a value outside the range, and the message names the range.
-- For a setting that a user or an administrator changes, one test shows that a value outside the range is refused.
+- For a setting that a user or an administrator changes, one test shows that a value outside the range is refused, when that test passes the authoring gate of the skill `test-audit`.
 - A text that proposes a larger value has a case for a setting that is at its maximum.
 
 A spec has exactly one section `## Added or changed numbers`; the heading may carry a section number. Its body is the word `none`, or one `###` subsection per number, with the name of the number as the heading. Prose before the first subsection is permitted. `spec-check.py` checks this format:

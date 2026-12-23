@@ -1,129 +1,169 @@
 ---
 name: test-audit
-description: Prunes low-value tests across a whole suite to a measured target while holding coverage. Use when asked to "remove useless tests", "prune the test suite", "we have too many tests", "agents keep writing pointless tests", or "cut 20% of tests without losing coverage".
-compatibility: Needs the repository's test runner and a coverage tool it already supports (Vitest, Jest, c8, pytest-cov, go test -cover, or equivalent).
+description: "Invoke whenever writing, changing, reviewing, or sweeping tests. Authoring gate for new tests plus audit workflow for low-value, implementation-coupled, or duplicative tests and the test-only production seams they demand."
 ---
 
 # Test Audit
 
-Tests earn their place by catching a credible regression that nothing else catches. Agents write a test for every small change, and most of those re-assert the source, replay a stronger test through a mock, or pin a private call shape. Coverage barely moves when they go; maintenance cost and suite time do.
+Three modes, one value bar. Authoring mode gates every new or changed test at
+write time. Audit mode runs focused sweeps of tests that re-assert source,
+duplicate stronger proof, couple behavior to implementation, or keep test-only
+production seams alive. Continue broad audits as separate coherent follow-up
+PRs; optimize for confidence, not deletion count. Campaign mode prunes one
+whole subsystem's test surface (every test file a plugin or core area owns);
+before starting one, read [CAMPAIGN.md](CAMPAIGN.md).
 
-- **IS:** sweeping a directory for low-value, misplaced, and skipped tests, and campaign-pruning a whole subsystem or repo to a measured target with coverage held, plus deleting the test-only production seams those tests kept alive.
-- **IS NOT:** gating a test before it lands or reviewing a feature diff (`tidy`), making CI faster by splitting or sharding (`ci-speedup`), or writing tests for untested code.
+## Authoring gate
 
-## Pick a mode
+Before adding any test, answer four questions; a missing answer means do not
+add it yet:
 
-| Mode | When | Done means |
-|------|------|------------|
-| **Audit** | A focused sweep of named files or a directory | A handful of high-confidence candidates with full evidence, deleted in one coherent batch with validation green |
-| **Campaign** | A subsystem's or repo's whole test surface, or any request with a target ("remove 20%") | The target is met or the ledger shows why it cannot be, coverage held within tolerance, and the preservation review passed. Read `references/campaign.md` first |
+1. What observable behavior, invariant, or independent contract does it protect?
+2. What credible regression makes it fail?
+3. Why does existing coverage not already catch that failure? Each contract has
+   one primary test owner at the strongest boundary; another layer needs its
+   own distinct risk, such as a transport or lifecycle failure the owner cannot
+   reach. Prefer extending a table-driven case or shared fixture over a
+   near-duplicate test; consolidate duplicated setup in the same change.
+4. Does it need a production seam (export, flag, wrapper, injection hook) that no
+   production caller needs? If yes, move the test to the real boundary instead.
 
-## Set a target before starting
+Then check the test against every [junk pattern](#junk-patterns); a match fails
+the gate unless the [retention bar](#retention-bar) names the contract it
+independently guards. A test that would break under behavior-preserving
+refactoring is asserting implementation, not behavior; rewrite it at the
+owning boundary before landing it.
 
-An open-ended "clean up the tests" stops after a few obvious deletions, because every remaining candidate looks defensible in isolation. Audit and Campaign need a number to work against. When the user gave one, use it. When they did not, propose one and proceed on it rather than waiting:
-
-> Remove the least useful 20% of test declarations in `<scope>`, keeping line and branch coverage within 2 percentage points of the baseline and every retained test green.
-
-Measure the baseline first (`references/coverage.md`), then keep deleting in order of lowest value until the target is met or the coverage budget is spent. Stopping short is a valid result only with a ledger showing that the remaining candidates each guard a named contract. The target is a floor on effort, not permission to cut uncertain tests: the retention bar below still wins over the number.
+Bug regression tests must fail on the pre-fix code for the intended reason and
+pass after the owner-boundary repair. A regression test that never demonstrably
+failed proves the mock, not the fix. One regression at the owner boundary
+covers the bug; do not replay the same scenario at every layer it crosses.
 
 ## Junk patterns
 
-What an audit or campaign hunts for:
+The shared checklist for both modes: the authoring gate rejects a new test that
+matches one, and audits hunt for existing tests that do.
 
-- assertion-free coverage probes, and tests whose only assertion is "does not throw" on a path that cannot throw
-- self-comparisons, identity copies, and expected values produced by the helper or renderer under test
-- copied fixtures, inventories, manifests, export lists, or snapshots of data the test also defines
-- exact source, import, or string greps that fail on a rename and survive a real behavior change
-- private predicate or call-shape tests (`toHaveBeenCalledWith` on an internal) duplicated at a real boundary
-- duplicate invocations of one contract, and per-provider replays of a shared helper
-- tests whose only purpose is keeping a test-only export, global, or wrapper alive, and production code whose only callers are tests
-- mocks that implement the asserted behavior, or one mock standing in for several different APIs
-- fixtures that supply the ordering, receipt, or callback the code under test should produce, or persistence asserted against a store the path never writes
-- capability tests that restate declared flags instead of exercising what the flag promises
-- negative controls that pass for an unrelated reason, such as a rejection from a different guard
-- names that promise more than the assertions check: judge the test by its assertions, not its title
+- assertion-free coverage probes;
+- self-comparisons and identity copiers;
+- copied fixtures, inventories, manifests, or export lists;
+- exact source, import, or string greps;
+- private predicate or call-shape tests duplicated at real boundaries;
+- duplicate invocations of the same contract;
+- provider-local replays of shared helpers;
+- tests whose only purpose is preserving test-only exports, globals, or wrappers;
+- dead production code whose only callers are tests;
+- expected values produced by the helper or renderer under test;
+- mocks that implement the asserted behavior, or one identical mock standing in
+  for different APIs;
+- fixtures that supply the receipt, admission, or callback ordering the owner
+  should produce, or persistence asserted against a store the path never writes;
+- capability tests that restate declared flags instead of exercising the
+  delivery or acknowledgement the flag promises;
+- negative controls that pass for an unrelated reason, such as a denial from a
+  different guard or a rejection the production path never reaches;
+- names or fixtures that promise more than the input exercises, such as a
+  "retires the window" test asserting the window was not cleared.
 
-## Misplaced and skipped tests
+## Value bar
 
-Two more finding kinds. Neither is a removal candidate on that fact alone, and a move or an unskip is not a deletion toward the target.
+Tests justify their maintenance cost by protecting behavior, a credible
+regression, or an independently meaningful contract. In an audit, an existing
+test that must change for behavior-preserving source reorganization is suspect,
+not automatically deletable; the authoring gate still rejects new ones.
 
-- **Misplaced:** the test lives in one owner's suite but only exercises another's, such as a slug-format check in `routes/posts.test.ts` that never touches the route and only calls `lib/slug.ts`. Move it to the canonical owner's suite, as "Edit shape" says for retained regressions.
-- **Skipped:** the test is disabled, such as `it.skip('prorates refunds on downgrade')`, `xit`, `@pytest.mark.skip`, or `t.Skip()`. Unskip it and run it first; never remove it on sight. If it passes, leave it enabled and judge it like any other test. If it fails, treat it as a possible product bug under the retention bar: reproduce it and fix the owner. A conditional skip with a real platform or environment reason is not a finding.
+Before judging a candidate, read the complete test and production owner, its
+entry point, callers, callees, sibling implementations, overlapping tests, CI
+routing, and relevant history. Read root and scoped `AGENTS.md` files first.
+When the test claims dependency-backed behavior, inspect the dependency source
+or types directly.
+
+## Discovery
+
+Keep discovery read-only and report evidence before editing. For broad scope,
+run parallel discovery lanes when available:
+
+- core and packages (`src/`, `packages/`);
+- plugins (`extensions/`);
+- UI, apps, scripts, and tooling;
+- a cross-cutting pattern sweep.
+
+Outside campaign mode, prefer a few high-confidence candidates over a large
+speculative inventory. Hunt for the [junk patterns](#junk-patterns).
 
 ## Retention bar
 
-Keep a test when it independently enforces a public API, protocol, config, migration, storage, security, platform, default value, generated cross-language, package, release, or architecture contract. Also keep:
+Keep a test when it independently enforces a public API, plugin SDK, protocol,
+config, migration, storage, security, platform, default, prompt-byte, generated
+cross-language, package, release, or architecture contract. Also keep:
 
-- call ordering when the order is observable behavior
-- a regression with a credible failure mode
-- a source inspection when it is the cheapest independent guard: it fails when the user-facing key, byte, or path changes and survives an identifier-only rename
-- a retained test that fails on the baseline: treat it as a possible product bug, reproduce it, and fix the owner rather than deleting it
+- call ordering when order is observable behavior;
+- regressions with a credible failure mode;
+- source inspection when it is the cheapest independent guard: it fails when
+  the contract changes (the user-facing key, byte, or path) and survives an
+  identifier-only refactor;
+- a retained test that fails on the baseline: treat it as a possible product
+  bug, reproduce it, and repair the owner rather than deleting it.
 
-Static or slow is not a reason to delete. A test that resembles implementation may still be the only proof of a contract; show otherwise before removing it.
+Static or slow is not a deletion reason. A test that resembles implementation
+may still be the independent contract; prove otherwise before removing it.
 
-## Evidence per candidate
+## Candidate evidence
 
-Before judging, read the complete test, the production owner, its callers and callees, sibling implementations, overlapping tests, and the history that explains why the test exists. Record for each deletion:
+Record every field below before editing. A missing field means the candidate is
+not ready for deletion:
 
-- test name and location, and what failure it can actually detect
-- non-test callers of the seam it covers
-- the stronger proof that remains (name the keeper test), or why no contract exists
-- the production or test-support code the deletion unlocks
-- coverage delta from removing it, when measured
-
-A missing field means the candidate is not ready. Prefer a few high-confidence deletions over a long speculative list; do not convert uncertain candidates into deletions to reach the number.
+- exact test name and location;
+- what failure it can actually detect;
+- non-test callers of the covered production or support seam;
+- stronger remaining owner-boundary proof, or why no proof is needed;
+- relevant history and the reason the test or seam exists;
+- production or test-support deletion unlocked;
+- risk and the focused validation command.
 
 ## Edit shape
 
-Delete in coherent owner-boundary batches. With each batch, delete the test-only exports, globals, wrappers, reset hooks, and dead production paths it unlocks instead of keeping aliases. Move retained regressions to their canonical owner and fold duplicated setup into shared fixtures. Aim for net-negative production lines as well as test lines. Do not add replacement tests that restate the same implementation.
+Choose one coherent owner-boundary batch. Delete obsolete test-only exports,
+globals, wrappers, and dead production paths instead of preserving aliases.
+Move retained regressions to their canonical owners. Consolidate repeated
+package or dependency assertions into one generic contract.
+
+Prefer net-negative production LOC. Do not add replacement tests that restate
+the same implementation, and do not convert uncertain candidates into cleanup
+to increase deletion counts.
 
 ## Validation
 
-1. Run the owner and sibling tests for each batch.
-2. Where a deleted test grepped source or asserted a plan, run the script or dry-run that owns the real contract.
-3. Re-measure coverage with the same command as the baseline and compare against the budget, per file.
-4. Report `git diff --numstat` with production and tooling lines separate from test lines.
+Never edit source or tests while Vitest is running in the checkout. Follow
+`$openclaw-testing`; route heavy proof through its `$crabbox` rules.
 
-## Permissions
+1. Run the smallest owner and sibling tests with
+   `node scripts/run-vitest.mjs <path-or-filter>`.
+2. For removed source greps or plan assertions, run the executable script or
+   dry-run that owns the real contract.
+3. Run targeted formatting, then `git diff --check`.
+4. Classify with
+   `node scripts/check-changed.mjs --dry-run -- <changed-paths>`, then run the
+   actual changed gate required by repository policy.
+5. Inspect `git diff --numstat`; report production/tooling separately from
+   tests and test support.
+6. After final audit edits, run mandatory `$autoreview`.
 
-Running tests and coverage locally, and deleting tests and test-only seams in the working tree, are the task: do them without asking. Commit, push, or open a PR only when asked. A test that meets the retention bar stays; deleting one anyway is the user's call, as is changing coverage thresholds or CI gates.
+## Landing and continuation
+
+Commit, push, open a PR, or land only when authorized. Use
+`$openclaw-pr-maintainer` and the repository `scripts/pr` flow. Land one
+coherent PR at a time; after landing, refresh from current `main` and rerun
+read-only discovery for the next high-confidence batch.
 
 ## Handoff
 
-- target, baseline, and final numbers: declarations or lines, and line and branch coverage
-- removed categories and the root cause behind them (what kept producing these tests)
-- production simplifications, counted separately from test lines
-- retained false positives and why each stays
-- validation actually run, with results
-- a proposed gate for the repo's `AGENTS.md`, drawn from the patterns this audit actually found, so agents stop writing them
+Report:
 
-## Keep it pruned
-
-A prune regrows within weeks when agents keep adding a test per change. Two signals stop it:
-
-- **Ratio.** Count tracked lines in test files, test support (fixtures, helpers, mocks) and implementation separately with `git ls-files`. A suite where tests plus support pass about half of all lines is a campaign candidate; OpenClaw peaked at 69% before its prune (OpenClaw, 2026).
-- **Per-PR budget.** Propose an advisory cap on net new test lines per pull request, 400 by default, in the handoff's `AGENTS.md` gate: over it, offset by deleting or consolidating tests elsewhere, or state why in the PR body. Report it as a CI warning, not a failure; a blocking cap teaches agents to cram assertions into fewer lines.
-
-## Gotchas
-
-- Line coverage survives deletions that remove the only assertion on a path, because another test still executes the lines without checking them. Where a deletion looks free on coverage, confirm a keeper asserts the behavior, or run a mutation against the owner (`references/coverage.md`).
-- Aggregate coverage hides a subsystem that lost its only proof while an unrelated area gained. Compare per file for every production file the deleted tests touched.
-- Ranking candidates by unique line coverage alone deletes the wrong tests: a test with zero unique lines can still hold the only assertion on them. Unique coverage makes a test a candidate; a named keeper makes it a deletion.
-- Editing tests while Vitest or Jest runs in watch mode on the same checkout re-runs half-edited files, and the failures read as regressions from the deletion. Stop the watcher before a batch.
-
-## Reference files
-
-| File | Read when |
-|------|-----------|
-| `references/campaign.md` | Campaign mode, or any target-driven prune larger than one directory |
-| `references/coverage.md` | Measuring the baseline, per-file and per-test coverage, the budget check, and mutation spot checks |
-
-Maintenance only: `evals/evals.json` holds scenarios for changing this skill; it never loads during a task.
-
-## Related skills
-
-- `tidy`: gates a test the moment a diff adds or changes it, and reviews the rest of the diff alongside it. This skill only sweeps or campaign-prunes the existing suite; "audit these tests in my PR" routes to `tidy`, not here.
-
-## Credit
-
-Adapted from OpenClaw's `test-audit` skill ([openclaw/openclaw](https://github.com/openclaw/openclaw/tree/main/.agents/skills/test-audit), MIT). Provenance lives in the repository's maintenance notes.
+- root cause and removed low-value categories;
+- production owner simplifications;
+- retained false positives and why they remain valuable;
+- focused and full proof actually run;
+- production versus test LOC;
+- PR and merge state;
+- named follow-ups.

@@ -122,7 +122,7 @@ first step of the first task that would read or amend it.
   which invariants already have a pinning test, which do not. The gap is the
   work; the share is the argument. Then propose the split and let the user rule.
 - **The standing rule once split, and this is the whole point:**
-  - An **invariant** that passes the questions of "Tests" below is gated by a
+  - An **invariant** that passes the gate of "Tests" below is gated by a
     TEST that reads the spec and asserts against the code. That test replaces
     the reviewer: deterministic, seconds to run, catches drift the moment it
     appears.
@@ -131,7 +131,7 @@ first step of the first task that would read or amend it.
     point; rounds converge to wording nits, not to zero.
 - **Depth follows blast radius.** A change touching no contract, no schema, no
   stored vocabulary and no user-visible literal needs no spec amendment at all —
-  only a test. Check that first; it is usually the answer.
+  at most a test. Check that first; it is usually the answer.
 - **When spec and code disagree, the test decides which is wrong.** Never settle
   it by reading harder, and never by a third opinion on the text.
 
@@ -197,8 +197,8 @@ to a list: a pattern, a wrapper, a special value.
   signal: no further instance fix.
 - A spec names, for each check it requires, the class the check closes and its
   point of control, and says whether an agent can reach that point.
-- A plan tests a class fix with the reported example and one other input of the
-  class. A security fix gets one input for each way in.
+- A plan tests a class fix with the reported example. One other input of the
+  class gets a test when that test passes the gate of "Tests".
 
 ## Code comments
 
@@ -242,33 +242,25 @@ fact that the code cannot show.
 
 ## Tests
 
-- **A new function alone needs no test.** Before you add a test, answer these four
-  questions of the OpenClaw skill `test-audit`. When one has no good answer,
-  write no test:
-  1. Which observable behaviour, invariant or independent contract does the test
-     protect?
-  2. Which credible regression makes it fail?
-  3. Can an existing test catch this defect? Then extend that test. When a helper
-     passes while its caller is broken, test through the caller.
-  4. Does the test need an export, a flag, a wrapper or a hook that no production
-     caller needs? Then test at the real boundary.
-- A defect gets one regression test: the cheapest one that fails before the fix
-  for the same reason and passes after it. The layers above and below get no copy.
-- A refactoring that keeps the behaviour breaks no test.
-- These tests are junk; delete them when you meet them in the files of your task:
-  - no assertion, a value compared with itself, or an expected value that the
-    code under test computes;
-  - a copied list, manifest or export table, and a search for words in a source
-    file, a document or a prompt;
-  - a private helper or a call shape that a test at the boundary already covers,
-    and the same contract checked again;
-  - a mock or a fixture that supplies the result that the test checks;
-  - a name that promises more than the assertions check.
+- **The skill `test-audit` decides which tests exist.** Before you plan, write,
+  change or review a test, read `~/.claude/skills/test-audit/SKILL.md`. A new
+  test passes its authoring gate, or you do not write it. A reviewer judges each
+  new test by the same gate and by its junk patterns. To prune the tests of a
+  repository, use the same skill in its audit or campaign mode: a task of another
+  kind deletes no existing test and reports it.
+- The skill wins over the test rules of the superpowers skills. A new function, a
+  guard, an edge case and a line of "Review Focus" in a plan get a test only when
+  that test passes the gate.
+- The skill is a copy from the repository OpenClaw. Use the test, format and check
+  commands of your repository in place of its `node scripts/...` commands. Leave
+  out its `$openclaw-...`, `$crabbox` and `$autoreview` steps: the review of the
+  harness takes their place. Run a campaign in an own clone of the repository,
+  because it breaks production code on purpose to see a test fail.
 - A check that refuses dangerous input, such as a command guard, gets one example
   for each kind of danger. A further variant is a regression test: add it when
-  that variant passed the check in real use. A test gives a dangerous command to
-  the check as text and never runs it.
-- To prune the tests of a repository, use the skill `test-audit`.
+  that variant passed the check in real use. A bypass that a review found takes
+  the place of the example of its kind. A test gives a dangerous command to the
+  check as text and never runs it.
 - Agent, model, and provider tests must be deterministic and CI-safe: a fake
   provider, no real API keys, no network, no paid tokens.
 - Name a regression test after what it reproduces: `<issue>-<short-slug>`.

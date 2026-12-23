@@ -77,10 +77,3 @@ When the profile is new in the project, add this line to the project's
 "`project-profile.yaml` describes this project: its zones, people, data,
 components and flows. A change that adds or changes one of them updates it.
 Its format is `project-profile.schema.json`."
-
-## 3. The plan
-
-When this skill changed `project-profile.yaml`, the first plan task lists it in
-its files and commits the change. When the design adds or changes a zone, a
-group of people, a data item, a component or a flow, one plan task updates the
-profile.

@@ -2,11 +2,16 @@
 
 A repo's own CLAUDE.md wins on conflict.
 
-2. Plan: `superpowers:writing-plans`. A task whose behaviour passes the four
-   questions of "Tests" in `~/.claude/RULES.md` starts with a failing test
-   (`superpowers:test-driven-development`) and names the behaviour that it protects
+2. Plan: `superpowers:writing-plans`. Read the skill `test-audit` first.
+   A task whose test passes the authoring gate of that skill starts with this
+   failing test (`superpowers:test-driven-development`) and names the behaviour that it protects
    and the regression that makes it fail. Any other task carries the line
-   `No test: <reason>`. Every task carries a
+   `No test: <reason>`. This replaces two rules of the superpowers skills.
+   In `writing-plans`, the section "Review Focus" lists the uncovered inputs
+   for the reviewers, and a line of it gets a test only when that test passes
+   the gate. In `test-driven-development`, the rule "every new function has a
+   test" and the item "Edge cases and errors covered" do not apply. Every
+   task carries a
    `Model:` line whose first word is an allowed model of the agent type
    `implementer` in `~/.claude/workflow/models.json`, or `orchestrator` for a
    task the orchestrator does itself; text after that word is free. A task
@@ -15,7 +20,7 @@ A repo's own CLAUDE.md wins on conflict.
    line ``Run: `<command>` `` and, as the next line, `Expected: FAIL ...`: the
    driver runs that command at the base of the task with the new test files
    before the task skips the task review. A task that fixes a class tests
-   the reported example and one other input. The plan head, before the first
+   the reported example, and one other input when that test passes the gate. The plan head, before the first
    task, carries one
    line `Checks: <command>`: the short check of the repo, that is, the
    analyzers and the fast tests, which wait for no resource that another run
@@ -40,6 +45,9 @@ A repo's own CLAUDE.md wins on conflict.
    Before a task adds a function, the plan names the `KNOWLEDGE.md` of the
    package and the owner module that the task uses, or says that the
    knowledge is new and adds its map line.
+   When the design adds or changes a zone, a group of people, a data item, a
+   component or a flow, one task updates `project-profile.yaml`. When the spec
+   stage changed this file, the first task commits the change.
    When a task changes a folder that a document describes (its first line is
    `<!-- describes: <folder>/ ... -->`), its file list names this document, and
    the task corrects what becomes untrue in it.
