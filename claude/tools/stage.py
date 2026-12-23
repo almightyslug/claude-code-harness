@@ -48,7 +48,7 @@ from _findings_log import (  # noqa: E402
     CLOSED, FIXED, OPEN_AFTER_CAP, OWNER_DECIDED, OWNER_QUESTION, SECURITY_QUESTION, STAGE_DECIDED, TECH_DEBT,
 )
 from _plan_files import SPEC_LINE  # noqa: E402
-from _stage_questions import MAX_QUESTIONS  # noqa: E402
+from _stage_questions import MAX_OPTIONS, MAX_QUESTIONS, check_answers  # noqa: E402
 from _task_settle import task_settle  # noqa: E402
 from task_accept import task_accept  # noqa: E402
 from guard_paths import is_guard  # noqa: E402
@@ -68,7 +68,6 @@ from task_driver import (  # noqa: E402
 STAGES = ("plan", "execution", "final-review")
 PLAN_STEPS = ("write", "check", "review", "fix")
 SUMMARY_MAX = 2000
-MAX_OPTIONS = 4
 MAX_REPORT_LINES = 40
 LOG_TAIL_LINES = 20
 LOG_LINE_MAX = 300
@@ -294,25 +293,6 @@ def check_questions(data: object, stage: str) -> str | None:
             return f"each option of {question['id']} needs a label and a description"
         if not is_index(question["recommended"], len(options)):
             return f"recommended of {question['id']} is not an option index"
-    return None
-
-
-def check_answers(data: object, questions: dict) -> str | None:
-    """Return None for valid answers to the questions file, else the defect text."""
-    if not isinstance(data, dict) or set(data) != {"answers"} or not isinstance(data["answers"], dict):
-        return "the answers file must be an object with answers"
-    sizes = {q["id"]: len(q["options"]) for q in questions["questions"]}
-    answers = data["answers"]
-    if set(answers) != set(sizes):
-        return f"answers must cover exactly the questions {', '.join(sizes)}"
-    for qid, answer in answers.items():
-        if not isinstance(answer, dict) or len(answer) != 1:
-            return f"answer {qid} must hold option or text"
-        if "option" in answer:
-            if not is_index(answer["option"], sizes[qid]):
-                return f"option of {qid} is not an option index"
-        elif not is_text(answer.get("text")):
-            return f"answer {qid} must hold option or a non-empty text"
     return None
 
 

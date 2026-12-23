@@ -196,7 +196,10 @@ class OutputChecks(RepoCase):
             ],
         }
         ok = {"answers": {"q1": {"option": 2}, "q2": {"text": "x"}}}
-        self.assertIsNone(stage.check_answers(ok, questions))
+        both = {"answers": {"q1": {"option": 0, "text": "x"}, "q2": {"text": "x"}}}
+        for data in (ok, both):
+            with self.subTest(data):
+                self.assertIsNone(stage.check_answers(data, questions))
         defects = [
             ("option 3", {"answers": {"q1": {"option": 3}, "q2": {"text": "x"}}}),
             ("option -1", {"answers": {"q1": {"option": -1}, "q2": {"text": "x"}}}),
@@ -204,7 +207,6 @@ class OutputChecks(RepoCase):
             ("extra q3", {"answers": {**ok["answers"], "q3": {"text": "x"}}}),
             ("q2 missing", {"answers": {"q1": {"option": 0}}}),
             ("empty text", {"answers": {"q1": {"option": 0}, "q2": {"text": ""}}}),
-            ("both", {"answers": {"q1": {"option": 0, "text": "x"}, "q2": {"text": "x"}}}),
             ("no answers key", {"q1": {"option": 0}}),
         ]
         for label, data in defects:
