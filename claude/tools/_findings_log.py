@@ -33,13 +33,15 @@ OWNER_ANSWER = "Owner answer"
 STAGE_ANSWER = "Stage answer"
 EARLIER_ANSWER = "Earlier stage answer"
 FOLLOWS = "Follows"
+FINAL_REVIEW = "final review"
 JUDGEMENT = ("component", "class", "result", "level")
 # Each key that the entry of a finding, and of a settled item, can have; put_entry keeps a line with another key
 # as a line by hand.
 ENTRY_KEYS = ("Where", "What is wrong", "Risk", "Cost", "Source", "Class", "Status", "Assessment", "Reason",
               "Asked by", "Missing facts", "Recorded before", "Changed", "Lines", "Fix round",
               "Refused proposals", "Refused because", "Counts for", "Earlier ids", "Options")
-SETTLED_KEYS = ("File", "Question", "Choice", "Why", "Cost if wrong", "Owner answer", "Source", "Status")
+SETTLED_KEYS = ("File", "Question", "Choice", "Other options", "Why", "Cost if wrong", "Owner answer", "Matter", "Task",
+                "Source", "Status")
 # The heading, one empty line and the lines up to the next empty line or heading.
 ENTRY = re.compile(r"^## F(\d+)\. .*\n?(?:\r?\n)?(?:(?!## |\r?\n).+\n?)*", re.MULTILINE)
 WRITTEN_LINE = re.compile(rf"## F\d+\. |\r?\n|- (?:{'|'.join(ENTRY_KEYS)}):")
@@ -383,6 +385,11 @@ def settled_entry(number: int, task: int, record: dict) -> str:
     lines = [f"## F{number}. {title}", "", settled_line(record),
              *(f"- {key}: {one_line(value)}" for key, value in values)]
     return "\n".join(lines) + "\n"
+
+
+def question_entry(number: int, values: list[tuple[str, str]], title: str) -> str:
+    """Return the text of the entry of a question of a stage; the title and each value are on one line already."""
+    return "\n".join([f"## F{number}. {title}", "", *(f"- {key}: {value}" for key, value in values)]) + "\n"
 
 
 def is_settled_entry(chunk: str, task: int, record: dict) -> bool:

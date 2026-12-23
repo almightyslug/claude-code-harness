@@ -30,6 +30,7 @@ LAST_ROUND = 2
 OUTSIDE_REASON = "the defect is older than this work and outside its task"
 ROUNDS_REASON = "two fix rounds did not close it"
 FIX = "Fix it now"
+CLOSE_CLASS = "Close the class"
 RECORD = "Record it in the local list"
 LEAVE = "Leave it recorded"
 ACCEPT = "It is meant to be so"

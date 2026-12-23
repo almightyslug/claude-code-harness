@@ -82,16 +82,16 @@ sys.path.insert(0, os.path.join(TOOLS_DIR, "..", "hooks"))
 import _reports  # noqa: E402
 from _accepted_limits import add_limit  # noqa: E402
 from _assessment import (  # noqa: E402
-    ACCEPT, DANGEROUS, FIX, LAST_ROUND, NO_COMPONENT, Place, approved_texts, assessment_line, code_defects, finding_level,
-    is_dangerous_path, known_assessment, no_model_reason, options, place, readable_lines,
+    ACCEPT, CLOSE_CLASS, DANGEROUS, FIX, LAST_ROUND, NO_COMPONENT, Place, approved_texts, assessment_line, code_defects,
+    finding_level, is_dangerous_path, known_assessment, no_model_reason, options, place, readable_lines,
 )
 from _debt_list import NotIgnored, debt_path, find_recorded, keep_out_of_git, record  # noqa: E402
 from _findings_log import (  # noqa: E402
-    CLASS_STOP, CLOSED, EARLIER_ANSWER, ENTRY, FIXED, FOLLOWS, LIMIT_ACCEPTED, NEEDS_ANSWER, OPEN_AFTER_CAP,
-    OWNER_ANSWER, OWNER_DECIDED, OWNER_QUESTION, SECURITY_QUESTION, STAGE_ANSWER, STAGE_DECIDED, TECH_DEBT,
-    assessed_entries, entry_assessment, entry_value, entry_values, followed_entry, has_answer, is_stop_of, log_entry,
-    log_lock, log_path, one_line, open_entry, read_log, refused_entries, refused_places, reopened, replace_entry,
-    split_entries, split_entry, stopped_assessments, title_and_place, with_entries, write_log,
+    CLASS_STOP, CLOSED, EARLIER_ANSWER, ENTRY, FINAL_REVIEW, FIXED, FOLLOWS, LIMIT_ACCEPTED, NEEDS_ANSWER,
+    OPEN_AFTER_CAP, OWNER_ANSWER, OWNER_DECIDED, OWNER_QUESTION, SECURITY_QUESTION, STAGE_ANSWER, STAGE_DECIDED,
+    TECH_DEBT, assessed_entries, entry_assessment, entry_value, entry_values, followed_entry, has_answer, is_stop_of,
+    log_entry, log_lock, log_path, one_line, open_entry, read_log, refused_entries, refused_places, reopened,
+    replace_entry, split_entries, split_entry, stopped_assessments, title_and_place, with_entries, write_log,
 )
 from _paths import entry_matches, marker_root  # noqa: E402
 from _plan_files import SPEC_LINE  # noqa: E402
@@ -116,7 +116,6 @@ TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[
 NOT_RUN = "defect: the red check did not run: "
 HOME_CLAUDE = "~/.claude/"
 NO_BASE = "{} is no commit before HEAD; give the commit before the fix"
-FINAL_REVIEW = "final review"
 MAIN_SESSION = "main session"
 ANSWER_STATUS = {"record": TECH_DEBT, "accept": LIMIT_ACCEPTED}
 FIX_RECORD = ("Changed", "Lines", "Fix round")
@@ -124,7 +123,6 @@ RUN_AGAIN = "correct this, then run the command again"
 REFUSED_REASON = "the agents described a fix three times and the reviewer refused each one, the last time because {}. {}"
 NO_CODE = "No code was written for it."
 EARLIER_FIX = "An earlier fix is in the branch and does not close the defect."
-CLOSE_CLASS = "Close the class"
 DEFER = "Defer to TODO.md"
 ACCEPT_GAP = "Accept the gap"
 SAME_REFUSAL = ("Title", "Where", "What is wrong", "Class", "Status", "Assessment")

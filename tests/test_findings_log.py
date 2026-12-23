@@ -19,7 +19,8 @@ from tests.test_report_security import SLUG, SecurityCase, security
 sys.path.insert(0, str(TOOLS))
 from _findings_log import (  # noqa: E402
     OWNER_DECIDED, OWNER_QUESTION, STAGE_DECIDED, decision_counts, entry_values, log_entry, log_lock, log_path,
-    has_answer, open_entry, put_entry, refused_places, reopened, review_counts, settled_entry,
+    has_answer, open_entry, put_entry, question_entry, refused_places, reopened, review_counts, settled_entry,
+    split_entry,
 )
 from _assessment import assessment_line  # noqa: E402
 import task_driver  # noqa: E402
@@ -214,6 +215,15 @@ class FindingsLogTest(unittest.TestCase):
         ruled = log_entry(1, ITEM, "Task 1", "class stop") + "- Ruling: close: x\n"
         self.assertEqual(decision_counts(ruled), (0, 1))
         self.assertEqual(decision_counts(ruled + "- Refused proposals: 3\n"), (0, 0))
+
+    def test_question_entry(self):
+        values = [("Question", "Q?"), ("Choice", "A"), ("Other options", "B | C"), ("Matter", 'file:"a  b"'),
+                  ("Task", "2"), ("Source", "execution stage"), ("Status", STAGE_DECIDED)]
+        entry = question_entry(4, values, "Question of the stage: Q?")
+        self.assertEqual(entry, "## F4. Question of the stage: Q?\n\n- Question: Q?\n- Choice: A\n"
+                         "- Other options: B | C\n- Matter: file:\"a  b\"\n- Task: 2\n- Source: execution stage\n"
+                         "- Status: decided by the stage\n")
+        self.assertEqual(split_entry(entry + "- My note.\n"), (entry, "- My note.\n"))
 
     def test_refused_places(self):
         def entry(source: str = "Task 2", status: str = "open after cap", **extra: str) -> str:
