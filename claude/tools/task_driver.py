@@ -760,7 +760,7 @@ def next_action(ctx: Context, state: dict) -> list[str]:
     if state.get("session_end"):
         return head + ["action: end-session", END_SESSION_NOTE]
     if task is not None:
-        if read_optional(Path(task["files"]["brief"])) != task_block(plan_text, number):
+        if task_text(read_optional(Path(task["files"]["brief"]))) != task_text(task_block(plan_text, number)):
             return head + [
                 "action: wait",
                 f"note: The text of task {number} changed in the plan. Run {CMD} reset --plan {ctx.plan_arg}.",
@@ -805,6 +805,22 @@ def leave_ruling(ctx: Context, task: dict, number: int) -> None:
         task.update(phase="checks", ruling_start=None)
 
 
+def go_to_open_task(state: dict, plan_text: str) -> bool:
+    """Set the current task after a change of the plan; return False when no task is left.
+
+    A task in work stays the current one, else the first task that did not start becomes it.
+    """
+    number, task = state["task"], state["tasks"].get(str(state["task"]))
+    if task is not None and task["phase"] != "complete":
+        return True
+    first = number if task is None else number + 1
+    later = [n for n in task_numbers(plan_text) if n >= first]
+    if not later:
+        return False
+    state["task"] = later[0]
+    return True
+
+
 def task_next(plan_arg: str, cwd: Path, start_from: int | None) -> int:
     """Run `task next`: print the next action of the plan and return the exit code."""
     ctx = open_context(plan_arg, cwd)
@@ -823,7 +839,11 @@ def task_next(plan_arg: str, cwd: Path, start_from: int | None) -> int:
             )
         state = {"plan_sha256": sha, "task": start_from or 1, "accepted": [], "issued": None, "running": None,
                  "tasks": {}}
-    found = next_action(ctx, state)
+    # Only a saved state is at a task that ended before the change: next_action also runs right after a task ends.
+    if state["plan_sha256"] == sha or go_to_open_task(state, plan_text):
+        found = next_action(ctx, state)
+    else:
+        found = [f"task {state['task']} of {len(task_numbers(plan_text))}: complete", "action: done"]
     finish(ctx, before, state)
     print("\n".join(found))
     return 0

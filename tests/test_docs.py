@@ -618,6 +618,19 @@ class DocsTest(unittest.TestCase):
             self.assertIn(needle, approvals)
         self.assertIn("the owner has not approved the present version of", text("tools/stage.py"))
 
+    def test_stages_after_a_changed_spec(self):
+        stages = joined(text("workflow/stages.md"))
+        self.assertIn("the start that `cycle next` prints with --grant-" + "config after an update of the plan", stages)
+        changed = stages.split("## After a changed spec")[1].split("## Questions")[0]
+        for needle in (
+            "stage.py start plan --update --spec <spec>",
+            "goes on from its place",
+            "A `run:` line below a `relay:` line is the command that sends the answers",
+            "A final review from before the change starts again",
+        ):
+            with self.subTest(needle):
+                self.assertIn(needle, changed)
+
     def test_end_of_cycle_splits_between_stage_and_main_session(self):
         execution = joined(text("workflow/execution.md"))
         end_of_cycle = execution.split("### 7. End of cycle")[1]

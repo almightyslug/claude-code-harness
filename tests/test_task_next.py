@@ -12,7 +12,7 @@ from pathlib import Path
 
 from tests.driver_helpers import (
     issued_prompt,
-    PLAN_REL, SID, DriverRepo, accept_fixes, driver_repo_for, git, implementer_report, lines, run_driver, state, values,
+    PLAN_REL, PLAN_TEXT, SID, DriverRepo, accept_fixes, driver_repo_for, git, implementer_report, lines, run_driver, state, values,
 )
 from tests.helpers import HOOKS, TOOLS
 
@@ -526,6 +526,97 @@ class TaskNextTest(DriverTest):
         d = self.make()
         cp = run_driver(d, "next", "--plan", "docs/none.md")
         self.assertEqual(cp.returncode, 64, cp.stderr)
+
+
+class ChangedPlanTest(DriverTest):
+    """The driver goes on from its place after an update of the plan."""
+
+    HEAD = PLAN_TEXT.split("### Task 1:")[0]
+    DONE_SCRIPT = '#!/usr/bin/env bash\ntouch "{}"\n'
+
+    def task(self, number: int, text: str = "Do it.") -> str:
+        return f"### Task {number}: T{number}\n\n**Model:** sonnet\n\n{text}\n"
+
+    def write_plan(self, d: DriverRepo, *numbers: int, **texts: str) -> None:
+        """Write a plan of the numbered tasks; t3 is another text for task 3."""
+        tasks = [self.task(number, texts.get(f"t{number}", "Do it.")) for number in numbers]
+        self.plan(d).write_text(self.HEAD + "\n---\n\n".join(tasks))
+
+    def at(self, current: int, phase: str | None) -> DriverRepo:
+        """Return a repository with a plan of 5 tasks: those below current are complete, current is in the phase."""
+        d = self.make()
+        self.write_plan(d, 1, 2, 3, 4, 5)
+        self.next_ok(d, "--from", str(current))
+        data = state(d)
+        task = data["tasks"].pop(str(current))
+        data["tasks"] = {str(number): {**task, "phase": "complete"} for number in range(1, current)}
+        if phase:
+            data["tasks"][str(current)] = {**task, "phase": phase, "round": 1, "implementer": "agent-impl"}
+            (d.workspace / f"task-{current}-fix-round-1.md").write_text("# Fix round\n")
+        data["issued"] = None
+        (d.folder / "driver.json").write_text(json.dumps(data))
+        return d
+
+    def test_the_next_action(self):
+        rows = [
+            ("a changed task that did not start", 3, None, (1, 2, 3, 4, 5), {"t3": "Other."}, 3, "implement"),
+            ("a new task in place of the next ones", 3, None, (1, 2, 4), {}, 4, "implement"),
+            ("a later task changed", 3, "fix", (1, 2, 3, 4, 5), {"t4": "Other."}, 3, "fix"),
+            ("a new task after the last one in work", 5, "fix", (1, 2, 3, 4, 5, 6), {}, 5, "fix"),
+            ("the later tasks removed", 3, "fix", (1, 2, 3), {}, 3, "fix"),
+            ("a new task after the end", 5, "complete", (1, 2, 3, 4, 5, 6), {}, 6, "implement"),
+        ]
+        for name, current, phase, numbers, texts, number, shown in rows:
+            with self.subTest(name):
+                d = self.at(current, phase)
+                self.write_plan(d, *numbers, **texts)
+                cp = self.next_ok(d)
+                self.assertEqual(lines(cp)[0], f"task {number} of {len(numbers)}: {shown}")
+                self.assertEqual(values(cp, "action"), ["resume" if shown == "fix" else "dispatch"])
+                self.assertEqual(state(d)["task"], number)
+                self.assertEqual(state(d)["plan_sha256"], hashlib.sha256(self.plan(d).read_bytes()).hexdigest())
+                if shown == "implement":
+                    self.assertEqual(Path(self.brief(d, number)).read_text(),
+                                     task_driver.task_block(self.plan(d).read_text(), number))
+
+    def test_a_changed_text_of_the_task_in_work_waits_for_a_reset(self):
+        d = self.at(3, "fix")
+        self.write_plan(d, 1, 2, 3, 4, 5, t3="Do it. And more.")
+        self.assertEqual(lines(self.next_ok(d)), [
+            "task 3 of 5: fix", "action: wait",
+            f"note: The text of task 3 changed in the plan. Run {CMD} reset --plan {PLAN_REL}.",
+        ])
+
+    def test_no_new_task_after_the_end(self):
+        d = self.at(5, "complete")
+        ledger = d.workspace / "progress.md"
+        ledger.write_text("Task 5: complete\nA line of a later stage\n")
+        self.write_plan(d, 1, 2, 3, 4, 5)
+        self.plan(d).write_text(self.plan(d).read_text().replace("**Spec:**", "A new line.\n\n**Spec:**"))
+        for _ in range(2):
+            self.assertEqual(lines(self.next_ok(d)), ["task 5 of 5: complete", "action: done"])
+            self.assertEqual(self.ledger(d), ["Task 5: complete", "A line of a later stage"])
+
+    def test_the_checks_of_the_first_command_after_the_update(self):
+        for name, current, phase, numbers, pushes, after in (
+            ("a new last task", 5, "complete", (1, 2, 3, 4, 5, 6), True, "Task 6: complete"),
+            ("a task in work that is now the last one", 3, "checks", (1, 2, 3), True, "Task 3: complete"),
+            ("a task in work with later tasks", 3, "checks", (1, 2, 3, 4), False, "Task 4: start"),
+        ):
+            with self.subTest(name):
+                d = self.at(current, phase)
+                self.write_plan(d, *numbers)
+                pushed = d.repo.parent / "pushed"
+                (d.home / ".claude" / "tools" / "task-done.sh").write_text(self.DONE_SCRIPT.format(pushed))
+                if phase == "complete":
+                    self.next_ok(d)
+                    self.set_task(d, 6, phase="checks")
+                done = run_driver(d, "checks", "--plan", PLAN_REL)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(pushed.exists(), pushes)
+                self.assertEqual(self.ledger(d)[-1], after)
+                if not pushes:
+                    self.assertEqual(self.ledger(d)[-2], "Task 3: complete")
 
 
 class ClaimTest(DriverTest):

@@ -108,6 +108,7 @@ CONTINUE_PROMPT = (
     "do not repeat finished work, and continue the stage. "
     "When the stage ends, write the output file of your first prompt."
 )
+SPEC_CHANGED = "The spec and the plan changed. Read both again before you go on."
 STAGE_HEAD = (
     "No person answered. stage.py took the recommended option of each question below. "
     "Record each one as a decision of the stage, never as an answer of the owner."
@@ -654,6 +655,21 @@ def read_file(path: Path) -> str:
         raise Refusal(f"{path}: {error}") from error
 
 
+def open_tasks(cycle: Cycle) -> list[int]:
+    """Return the tasks of the present plan that are not finished; raise Refusal when a file cannot be read."""
+    plan = read_file(cycle.root / plan_file(cycle))
+    numbers = task_numbers(plan)
+    if not numbers:
+        return []
+    found = progress(read_driver(cycle.folder), plan)
+    return [number for number in numbers if number not in found.kept or number == found.in_work]
+
+
+def all_finished(cycle: Cycle) -> bool:
+    """Tell whether each task of the present plan is finished."""
+    return not open_tasks(cycle)
+
+
 def update_values(cycle: Cycle) -> dict[str, str]:
     """Return the values of the prompt of an update; raise Refusal when the driver state or the plan cannot be read."""
     before = cycle.folder / PLAN_BEFORE
@@ -850,19 +866,61 @@ def check_start(cycle: Cycle, stage: str, state: dict | None, restart: bool, gra
         before = read_state(cycle, previous)
         if before is None or before.get("status") != "done":
             raise Refusal(f"the {previous} stage is not done")
+    if stage == "final-review" and (left := open_tasks(cycle)):
+        command = new_session_command(cycle, "execution", repo_path(cycle, cycle.spec))
+        raise Refusal(f"task {left[0]} of the plan is not finished; run {command}")
     status = state.get("status") if state else None
     if status == "questions":
         raise Refusal(f"the {stage} stage waits for answers: use resume")
-    if status == "done" and not restart:
+    if status == "done" and not restart and (stage != "execution" or all_finished(cycle)):
         raise Refusal(f"the {stage} stage is done: use --restart to run it again")
-    if status == "running" and grant_config:
+    if status == "running" and grant_config and not needs_new_grant(cycle, stage, state):
         raise Refusal(f"the {stage} stage continues with its stored grant: run start without --grant-config")
 
 
 def has_old_documents(cycle: Cycle, stage: str, state: dict | None) -> bool:
-    """Tell whether the last session of a plan stage that is not done read earlier versions of its documents."""
-    return (stage == "plan" and state is not None and state.get("status") != "done"
+    """Tell whether a stage begins again because its last session read earlier versions of its documents.
+
+    A plan that is done gets an update, and the execution stage goes on from its place.
+    """
+    if state is None or stage == "execution" or (stage == "plan" and state.get("status") == "done"):
+        return False
+    return changed_document(cycle, state) is not None
+
+
+def plan_needs_grant(cycle: Cycle) -> bool:
+    """Tell whether the result of the plan stage says that a task edits agent configuration."""
+    result, defect = load_json(cycle.folder / "plan-result.json")
+    needs = result.get("needs") if defect is None and isinstance(result, dict) else None
+    return isinstance(needs, dict) and needs.get("config") is True
+
+
+def needs_new_grant(cycle: Cycle, stage: str, state: dict) -> bool:
+    """Tell whether the plan needs the grant since its update and the stage started without the grant."""
+    return (stage in GRANT_STAGES and state.get("grant_config") is not True and plan_needs_grant(cycle)
             and changed_document(cycle, state) is not None)
+
+
+def new_session_command(cycle: Cycle, stage: str, spec: str) -> str:
+    """Return the start command of a new session of a stage, with the grant that the plan needs."""
+    return stage_command("start", stage, spec, plan_file(cycle),
+                         stage in GRANT_STAGES and plan_needs_grant(cycle), stage == "plan" and is_outdated(cycle))
+
+
+def renew_documents(cycle: Cycle, state: dict) -> bool:
+    """Put the present versions of the documents into the state of a stage; tell whether one of them changed.
+
+    After a change, only the answers to the questions of the last call stay.
+    """
+    if changed_document(cycle, state) is None:
+        return False
+    state["docs"] = document_entries(cycle)
+    state["answers"] = [record for record in state.get("answers", []) if record["call"] == state["calls"]]
+    return True
+
+
+def document_entries(cycle: Cycle) -> list[dict]:
+    return [{"path": repo_path(cycle, path), "sha256": file_sha256(path)} for path in cycle.docs]
 
 
 def prepare_update(cycle: Cycle, state: dict | None) -> None:
@@ -880,7 +938,7 @@ def new_state(cycle: Cycle, grant_config: bool, previous: dict | None, keep_answ
     return {
         "session_id": str(uuid.uuid4()),
         "status": "running",
-        "docs": [{"path": repo_path(cycle, path), "sha256": file_sha256(path)} for path in cycle.docs],
+        "docs": document_entries(cycle),
         "grant_config": grant_config,
         "limit_waits": 0,
         "started": zulu(now_utc()),
@@ -1322,15 +1380,19 @@ def run_call(cycle: Cycle, stage: str, state: dict, prompt: str, lock_fd: int, r
         prompt, resume = continuation(cycle, stage, state, outcome)
 
 
-def continue_interrupted(cycle: Cycle, stage: str, state: dict, lock_fd: int) -> int:
-    """Settle the output of an interrupted stage, start the session of the next plan task, or continue the session."""
+def continue_interrupted(cycle: Cycle, stage: str, state: dict, lock_fd: int, news: str) -> int:
+    """Settle the output of an interrupted stage, start the session of the next plan task, or continue the session.
+
+    news starts the first message after a change of the documents; an output from before the change does not count.
+    """
     if ends_session(cycle, stage):
-        return run_call(cycle, stage, state, next_task_session(cycle, stage, state), lock_fd, resume=False)
-    text = conclude(cycle, stage, state) if has_output(cycle, stage) else with_answers(state, CONTINUE_PROMPT)
+        return run_call(cycle, stage, state, news + next_task_session(cycle, stage, state), lock_fd, resume=False)
+    settles = has_output(cycle, stage) and not news
+    text = conclude(cycle, stage, state) if settles else with_answers(state, CONTINUE_PROMPT)
     if isinstance(text, int):
         return text
     prompt, resume = continuation(cycle, stage, state, text)
-    return run_call(cycle, stage, state, prompt, lock_fd, resume)
+    return run_call(cycle, stage, state, news + prompt, lock_fd, resume)
 
 
 def check_outside_sandbox() -> None:
@@ -1357,11 +1419,17 @@ def start(cycle: Cycle, stage: str, grant_config: bool, restart: bool, update: b
         previous = read_state(cycle, stage)
         begins = has_old_documents(cycle, stage, previous) or (update and not is_open_update(previous))
         check_start(cycle, stage, None if begins else previous, restart, grant_config)
+        renewed = stage != "plan" and previous is not None and renew_documents(cycle, previous)
+        news = SPEC_CHANGED + "\n" if renewed else ""
         if not begins and previous is not None and previous.get("status") == "running":
-            return continue_interrupted(cycle, stage, previous, lock_fd)
+            if grant_config:
+                write_grant(previous["session_id"])
+                previous["grant_config"] = True
+                news += GRANT_LINE + "\n"
+            return continue_interrupted(cycle, stage, previous, lock_fd, news)
         if update:
             prepare_update(cycle, previous)
-        prompt = build_prompt(cycle, stage, grant_config, update)
+        prompt = news + build_prompt(cycle, stage, grant_config, update)
         state = new_state(cycle, grant_config, previous, not (restart or begins), update)
         step = first_step(cycle, stage)
         if step:
@@ -1408,9 +1476,10 @@ def resume(cycle: Cycle, stage: str, grant_config: bool) -> int:
         if stage != "plan" or not is_open_update(state):
             check_version(cycle)
         if has_old_documents(cycle, stage, state):
-            command = stage_command("start", stage, repo_path(cycle, cycle.spec), "", update=is_open_update(state))
-            raise Refusal(f"the {stage} session read an earlier version of its documents; run {command}")
+            raise Refusal(f"the {stage} session read an earlier version of its documents; "
+                          f"run {new_session_command(cycle, stage, repo_path(cycle, cycle.spec))}")
         store_answers(cycle, stage, state, check_resume(cycle, stage, state))
+        renewed = renew_documents(cycle, state)
         session_id = state["session_id"]
         if grant_config:
             write_grant(session_id)
@@ -1420,6 +1489,8 @@ def resume(cycle: Cycle, stage: str, grant_config: bool) -> int:
         prompt = answers_message(state)
         if grant_config:
             prompt = GRANT_LINE + "\n" + prompt
+        if renewed:
+            prompt = SPEC_CHANGED + "\n" + prompt
         return run_call(cycle, stage, state, prompt, lock_fd, resume=True)
     finally:
         os.close(lock_fd)
@@ -1605,8 +1676,8 @@ def stopped_message(cycle: Cycle, stage: str, state: dict) -> str:
         where = f" at task {task} of {total}"
         finished = f" Finished before it: {listed}."
     plan = repo_path(cycle, cycle.plan) if cycle.plan else ""
-    command = stage_command("start", stage, repo_path(cycle, cycle.spec), plan, state.get("grant_config") is True,
-                            is_open_update(state))
+    grant = state.get("grant_config") is True or needs_new_grant(cycle, stage, state)
+    command = stage_command("start", stage, repo_path(cycle, cycle.spec), plan, grant, is_open_update(state))
     cause = first_sentence(blocked_reason(cycle, stage, state))
     return f"The {stage} stage stopped{where}. Cause: {cause}{finished} To go on, run: {command}"
 
@@ -1616,40 +1687,57 @@ def cycle_next(spec_arg: str, cwd: Path) -> int:
     spec_cycle = locate(spec_arg, cwd)
     record, _ = read_record(spec_cycle)
     cycle = Cycle(spec_cycle.root, spec_cycle.name, spec_cycle.folder, spec_cycle.spec, None, [])
-    if read_state(cycle, "plan") is None:
+    states = {stage: read_state(cycle, stage) for stage in STAGES}
+    for stage, state in states.items():
+        if state is not None and state.get("status") == "running" and pid_alive(state.get("runner_pid")):
+            print(f"wait: {stage}")
+            return 0
+    if states["plan"] is None:
         spec_open = evaluate(spec_cycle, record, run_jev=False).step <= len(STEP_NAMES)
     else:
         spec_open = unapproved(spec_cycle, record) is not None
     if spec_open:
         print(f"run: {STAGE_COMMAND} spec next --spec {spec_arg}")
         return 0
-    plan_rel = plan_file(cycle)
-    plan_result, defect = load_json(cycle.folder / "plan-result.json")
-    needs = plan_result.get("needs") if defect is None and isinstance(plan_result, dict) else None
-    config = isinstance(needs, dict) and needs.get("config") is True
-    for stage in STAGES:
-        state = read_state(cycle, stage)
-        status = state.get("status") if state else None
-        grant = config and stage in GRANT_STAGES
-        if status is None:
-            print("run: " + stage_command("start", stage, spec_arg, plan_rel, grant))
-        elif status == "running" and pid_alive(state.get("runner_pid")):
-            print(f"wait: {stage}")
-        elif status == "running":
-            print("run: " + stage_command("start", stage, spec_arg, plan_rel))
-        elif status == "questions":
-            print(f"relay: {cycle.folder / f'{stage}-questions.json'}")
-        elif status in ("blocked", "failed"):
-            print(f"ask: {stage} {status}: {blocked_reason(cycle, stage, state)}")
-        elif status != "done":
-            raise Refusal(f"the {stage} stage has the unknown state {status}")
-        elif stage == "final-review":
-            print(f"show: {cycle.folder / 'final-review-message.md'}")
-            print("end of cycle: deferred operations, pull request, merge")
-        else:
-            continue
-        return 0
+    for stage, state in states.items():
+        lines = stage_action(cycle, stage, state, spec_arg)
+        if lines:
+            print("\n".join(lines))
+            return 0
     return 0
+
+
+def begins_again(cycle: Cycle, stage: str, state: dict | None) -> bool:
+    """Tell whether the next command of a stage starts a new session with no question to the owner."""
+    if state is None or has_old_documents(cycle, stage, state):
+        return True
+    if state.get("status") != "done":
+        return False
+    return is_outdated(cycle) if stage == "plan" else stage == "execution" and not all_finished(cycle)
+
+
+def stage_action(cycle: Cycle, stage: str, state: dict | None, spec_arg: str) -> list[str]:
+    """Return the lines of the next action for a stage that does not run, or no line when the next stage follows."""
+    plan_rel = plan_file(cycle)
+    if begins_again(cycle, stage, state):
+        return ["run: " + new_session_command(cycle, stage, spec_arg)]
+    status = state.get("status")
+    if status == "running":
+        return ["run: " + stage_command("start", stage, spec_arg, plan_rel, needs_new_grant(cycle, stage, state),
+                                        stage == "plan" and is_outdated(cycle))]
+    if status == "questions":
+        lines = [f"relay: {cycle.folder / f'{stage}-questions.json'}"]
+        if needs_new_grant(cycle, stage, state):
+            lines.append("run: " + stage_command("resume", stage, spec_arg, plan_rel, True))
+        return lines
+    if status in ("blocked", "failed"):
+        return [f"ask: {stage} {status}: {blocked_reason(cycle, stage, state)}"]
+    if status != "done":
+        raise Refusal(f"the {stage} stage has the unknown state {status}")
+    if stage == "final-review":
+        return [f"show: {cycle.folder / 'final-review-message.md'}",
+                "end of cycle: deferred operations, pull request, merge"]
+    return []
 
 
 def build_parser() -> argparse.ArgumentParser:

@@ -14,7 +14,7 @@ Use the stage names "plan", "execution" and "final review", translated into the 
 
 ## Next step
 
-Run `python3 ~/.claude/tools/stage.py cycle next --spec <spec>` and do the line it prints.
+Run `python3 ~/.claude/tools/stage.py cycle next --spec <spec>` and do what it prints.
 
 ## Run a stage
 
@@ -23,7 +23,7 @@ Run `python3 ~/.claude/tools/stage.py cycle next --spec <spec>` and do the line 
   `until ! python3 ~/.claude/tools/stage.py show <stage> --plan <plan> | grep -qx 'state: running'; do sleep 60; done`
   For the plan stage, use `--spec <spec>` in place of `--plan <plan>`. Start the wait again when it ends by its timeout and the state is still `running`.
 - If `show` prints `state: running (interrupted)`, the stage process is gone. Run `start` again with the same arguments. It continues the same session.
-- A continuation `start` never carries --grant-config. A `resume` carries it only when the stage started without the grant and its answers need an edit of agent configuration; the native prompt is the owner's approval.
+- A continuation `start` never carries --grant-config, with one exception: the start that `cycle next` prints with --grant-config after an update of the plan. A `resume` carries it only when the stage started without the grant and its answers need an edit of agent configuration; the native prompt is the owner's approval.
 
 ## Exit codes of `start` and `resume`
 
@@ -52,6 +52,18 @@ After each exit, run `stage.py show <stage> (--spec <spec> | --plan <plan>)`. `s
 
   Start the stage without `--grant-config` for the first option.
 - Deferred operations are not in the batch. A stage session records them through the guard. The main session runs them at the end of the cycle.
+
+## After a changed spec
+
+A spec can change while a plan for its earlier version exists. A stage that runs goes on until it ends or until the owner stops it. Then:
+
+1. Get the new approval, as "Approvals" says.
+2. Run `cycle next`. It prints `stage.py start plan --update --spec <spec>`. This update writes again only the tasks that the change affects; the finished tasks and the task in work stay as they are.
+3. Run `cycle next` again after the update. The execution stage goes on from its place, also when it was done and the plan has a new task. When no task is open, the final review follows.
+
+A `run:` line below a `relay:` line is the command that sends the answers: relay the questions first, write the answers file, then run this command. It carries --grant-config, because the updated plan edits `~/.claude`.
+
+A final review from before the change starts again with a new session, because it judged the branch by the earlier spec. `cycle next` prints its `start`.
 
 ## Questions
 
