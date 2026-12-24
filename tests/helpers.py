@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -78,6 +79,18 @@ def git_repo(path: Path) -> Path:
     ):
         subprocess.run(cmd, cwd=path, env=env, check=True, capture_output=True)
     return path
+
+
+class HookCase(unittest.TestCase):
+    """A temp home with the hooks, a git repository and a folder for TMPDIR."""
+
+    def setUp(self) -> None:
+        self.home = temp_home()
+        self.repo = Path(tempfile.mkdtemp()).resolve()
+        self.tmpdir = Path(tempfile.mkdtemp()).resolve()
+        for folder in (self.home, self.repo, self.tmpdir):
+            self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        git_repo(self.repo)
 
 
 def write(repo: Path, path: str, text: str) -> None:

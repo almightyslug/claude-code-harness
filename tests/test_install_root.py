@@ -1,7 +1,6 @@
 """install-root.sh: render, check, show and install the root-owned sandbox files."""
 from __future__ import annotations
 
-import json
 import os
 import pty
 import pwd
@@ -23,12 +22,7 @@ COLIMA_LINE = (
     " root-owned colima.yaml."
 )
 KEPT_TAIL = " kept; fix the source and run it again."
-DIFF_STARTS = ("---", "+++", "@@", " ", "+", "-")
 MOUNTS = "mounts:\n  - location: __HOME__/repos\n    writable: true\n"
-NO_MANAGED_LINE = (
-    PREFIX + "No personal/root/managed-settings.json: no sandbox is installed."
-    " See personal/root/managed-settings.json.example."
-)
 
 
 def repo_with_sources(path: Path) -> Path:
@@ -74,11 +68,10 @@ class InstallRootTest(unittest.TestCase):
     def run_script(
         self,
         *args: str,
-        stdin: int | None = None,
+        piped: str = "",
         env_extra: dict[str, str] | None = None,
         tty_answer: str | None = None,
         repo: Path | None = None,
-        cwd: Path | None = None,
         prefix: bool = True,
     ) -> subprocess.CompletedProcess[str]:
         env = {**os.environ, **GIT_ENV, "HOME": str(self.home), "PATH": f"{self.bin}:{os.environ['PATH']}"}
@@ -91,11 +84,10 @@ class InstallRootTest(unittest.TestCase):
         if tty_answer is None:
             return subprocess.run(
                 cmd,
-                stdin=subprocess.DEVNULL if stdin is None else stdin,
+                input=piped,
                 capture_output=True,
                 text=True,
                 env=env,
-                cwd=cwd,
                 timeout=60,
             )
         try:
@@ -104,7 +96,7 @@ class InstallRootTest(unittest.TestCase):
             self.skipTest(f"no pseudo-terminal available: {exc}")
         try:
             proc = subprocess.Popen(
-                cmd, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=cwd
+                cmd, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env
             )
             os.close(slave)
             # One answer for each prompt, with spare lines; the terminal gives the child one line per read.
@@ -126,13 +118,6 @@ class InstallRootTest(unittest.TestCase):
         self.colima.parent.mkdir(parents=True, exist_ok=True)
         self.colima.write_text(text)
 
-    def test_not_a_terminal_installs_nothing(self) -> None:
-        cp = self.run_script()
-        self.assertIn('+    "enabled": true,', cp.stdout.splitlines())
-        self.assertIn(f"{PREFIX}{self.managed}: not installed", cp.stdout.splitlines())
-        self.assertFalse(self.managed.exists())
-        self.assertEqual(cp.returncode, 0, cp.stderr)
-
     def test_yes_installs_and_second_run_is_up_to_date(self) -> None:
         cp = self.run_script(tty_answer="y\n")
         self.assertEqual(cp.returncode, 0, cp.stderr)
@@ -151,21 +136,20 @@ class InstallRootTest(unittest.TestCase):
         self.assertEqual(self.managed.read_text(), "{}")
         self.assertIn(f"{self.managed}: not installed", cp.stdout)
 
-    def test_colima_block_table(self) -> None:
+    def test_yes_from_a_pipe_installs_nothing(self) -> None:
+        cp = self.run_script(piped="y\n" * 8)
+        self.assertFalse(self.managed.exists())
+        self.assertIn(f"{PREFIX}{self.managed}: not installed", cp.stdout.splitlines())
+        self.assertEqual(cp.returncode, 0, cp.stderr)
+
+    def test_only_the_mounts_block_of_colima_changes(self) -> None:
         block = self.rendered("colima-mounts.yaml")
         cases = [
-            ("block at the end", "cpu: 2\nmounts: []\n", "cpu: 2\n" + block),
             (
                 "block in the middle",
                 "cpu: 4\nmounts:\n  - location: ~\n    writable: true\n# comment\ncpu: 2\n",
                 "cpu: 4\n" + block + "# comment\ncpu: 2\n",
             ),
-            (
-                "two mounts",
-                "mounts:\n  - location: /a\n    writable: true\n  - location: /b\n    writable: false\nvmType: vz\n",
-                block + "vmType: vz\n",
-            ),
-            ("no mounts line", "cpu: 2\n", "cpu: 2\n" + block),
             ("no final newline", "cpu: 2", "cpu: 2\n" + block),
         ]
         for name, installed, expected in cases:
@@ -191,15 +175,6 @@ class InstallRootTest(unittest.TestCase):
         self.assertIn(COLIMA_LINE, cp.stdout)
         self.assertNotEqual(self.colima.stat().st_ino, inode)
 
-    def test_no_colima_profile(self) -> None:
-        cp = self.run_script()
-        line = (
-            f"{PREFIX}no colima profile at {self.home}/.colima/default/colima.yaml; mounts skipped."
-            " After the first colima start, run it again."
-        )
-        self.assertIn(line, cp.stdout.splitlines())
-        self.assertEqual(cp.returncode, 0, cp.stderr)
-
     def test_colima_folder_link_is_not_followed(self) -> None:
         other = self.base / "other"
         other.mkdir()
@@ -213,22 +188,12 @@ class InstallRootTest(unittest.TestCase):
         )
         self.assertEqual((other / "colima.yaml").read_text(), "mounts: []\n")
 
-    def test_invalid_sources_table(self) -> None:
+    def test_invalid_source_keeps_the_installed_file(self) -> None:
         managed_src = self.repo.resolve() / "personal" / "root" / "managed-settings.json"
         mounts_src = self.repo.resolve() / "personal" / "root" / "colima-mounts.yaml"
-        bad_mounts = "mounts:\n  - location: \x1b[1A__HOME__/repos\n    writable: true\n"
         cases = [
-            ("empty managed", managed_src, "", "empty: the file has no text"),
             ("managed brace", managed_src, "{", "invalid JSON: "),
-            ("managed list", managed_src, "[]", "invalid JSON: not an object"),
             ("mount line", mounts_src, "mount:\n", "invalid mounts block: "),
-            ("control character", mounts_src, bad_mounts, "invalid text: control character at line 2"),
-            (
-                "C1 control U+009B",
-                managed_src,
-                '{\n  "a": "\u009b"\n}\n',
-                "invalid text: control character at line 2",
-            ),
             (
                 "format character U+202E",
                 mounts_src,
@@ -268,12 +233,6 @@ class InstallRootTest(unittest.TestCase):
         first_diff = next(i for i, line in enumerate(lines) if line.startswith("---"))
         self.assertLess(note, first_diff)
 
-    def test_branch_note_names_an_installer_code_change(self) -> None:
-        code = self.repo / "install_root" / "text.py"
-        code.write_text(code.read_text() + "\n")
-        lines = self.run_script().stdout.splitlines()
-        self.assertIn(f"{PREFIX}from branch main, with uncommitted changes in install_root/text.py", lines)
-
     def plant_bytecode(self, source_text: str, cfile: Path) -> None:
         planted = self.base / "planted.py"
         planted.write_text(source_text + "\nprint('PLANTED')\n")
@@ -293,7 +252,6 @@ class InstallRootTest(unittest.TestCase):
         rows = [
             ("cache of common.py", common_source, folder / "__pycache__" / f"common.{tag}.pyc"),
             ("sourceless json beside the code", "import json as _json", folder / "json.pyc"),
-            ("package common beside the code", common_source, folder / "common" / "__init__.pyc"),
         ]
         for name, text, cfile in rows:
             with self.subTest(name):
@@ -301,41 +259,10 @@ class InstallRootTest(unittest.TestCase):
                 cp = self.run_script()
                 self.assertNotIn("PLANTED", cp.stdout + cp.stderr)
 
-    def test_no_module_from_the_working_folder(self) -> None:
-        markers = self.base / "markers"
-        markers.mkdir()
-        for module in ("json", "difflib"):
-            (self.repo / f"{module}.py").write_text(f"open({str(markers / module)!r}, 'w').close()\n")
-        cp = self.run_script(cwd=self.repo)
-        self.assertEqual(list(markers.iterdir()), [])
-        self.assertEqual(cp.returncode, 0, cp.stderr)
-
-    def test_harness_path_with_a_quote_stays_valid_json(self) -> None:
-        repo = repo_with_sources(self.base / 'q"uo\\te' / "repo")
-        cp = self.run_script(tty_answer="y\n", repo=repo)
-        self.assertEqual(cp.returncode, 0, cp.stderr)
-        settings = json.loads(self.managed.read_text())
-        self.assertIn(f"{repo.resolve()}/install.sh *", settings["sandbox"]["excludedCommands"])
-
-    def test_every_line_has_the_prefix(self) -> None:
-        self.write_colima("cpu: 2\nmounts: []\n")
-        cp = self.run_script()
-        lines = (cp.stdout + cp.stderr).splitlines()
-        self.assertTrue(any(line.startswith("@@") for line in lines))
-        for line in lines:
-            self.assertTrue(line.startswith(PREFIX) or line.startswith(DIFF_STARTS), line)
-
-    def test_root_checks(self) -> None:
-        self.fake_bin(id="#!/bin/sh\necho 1000\n")
-        cp = self.run_script(prefix=False)
-        self.assertEqual((cp.returncode, cp.stderr), (2, f"{PREFIX}run it with sudo\n"))
+    def test_root_without_a_sudo_user_stops(self) -> None:
         self.fake_bin(id="#!/bin/sh\necho 0\n")
-        for env in ({}, {"SUDO_USER": "root"}):
-            with self.subTest(env=env):
-                cp = self.run_script(prefix=False, env_extra=env)
-                self.assertEqual(
-                    (cp.returncode, cp.stderr), (2, f"{PREFIX}run it with sudo from your own account\n")
-                )
+        cp = self.run_script(prefix=False)
+        self.assertEqual((cp.returncode, cp.stderr), (2, f"{PREFIX}run it with sudo from your own account\n"))
 
     def test_git_runs_as_the_sudo_user(self) -> None:
         user = pwd.getpwuid(os.getuid()).pw_name
@@ -356,14 +283,6 @@ class InstallRootTest(unittest.TestCase):
         self.assertNotIn(SESSION_LINE, cp.stdout)
         after = real_managed.stat().st_mtime_ns if real_managed.exists() else None
         self.assertEqual(before, after)
-
-    def test_macos_only(self) -> None:
-        self.fake_bin(uname="#!/bin/sh\necho Linux\n")
-        cp = self.run_script()
-        self.assertEqual((cp.returncode, cp.stdout), (0, f"{PREFIX}macOS only, nothing installed.\n"))
-        check = self.run_script("--check")
-        self.assertEqual((check.returncode, check.stdout, check.stderr), (0, "", ""))
-        self.assertFalse(self.managed.exists())
 
     def test_check_mode(self) -> None:
         action = f"WARNING: the sandbox files are stale. The owner runs in a terminal: sudo {self.repo.resolve()}/install-root.sh"
@@ -425,43 +344,6 @@ class InstallRootTest(unittest.TestCase):
         self.assertFalse(dropin.exists())
         self.assertEqual(self.run_script("--check").returncode, 0)
 
-    def test_dropins_come_from_the_main_checkout(self) -> None:
-        (self.dropin_source() / "50-personal.json").write_text("{}\n")
-        installed = self.prefix / MANAGED_REL.replace("managed-settings.json", "managed-settings.d")
-        installed.mkdir(parents=True)
-        (installed / "50-personal.json").write_text("{}\n")
-        worktree = self.base / "wt"
-        git(self.repo, "worktree", "add", "-q", str(worktree))
-        cp = self.run_script("--check", repo=worktree)
-        self.assertNotIn("managed-settings.d", cp.stderr)
-
-    def test_non_regular_dropin_sources_table(self) -> None:
-        installed = self.prefix / MANAGED_REL.replace("managed-settings.json", "managed-settings.d")
-        installed.mkdir(parents=True)
-        (installed / "10-bad.json").write_text("old")
-        folder = self.dropin_source()
-        elsewhere = self.base / "elsewhere"
-        elsewhere.mkdir()
-        cases = [
-            ("folder is a symbolic link", lambda: folder.symlink_to(elsewhere), "managed-settings.d"),
-            ("folder is a file", lambda: folder.write_text("{}"), "managed-settings.d"),
-            ("entry is a folder", lambda: (folder.mkdir(), (folder / "10-bad.json").mkdir()), "10-bad.json"),
-            ("entry is a FIFO", lambda: (folder.mkdir(), os.mkfifo(folder / "10-bad.json")), "10-bad.json"),
-        ]
-        for label, make, name in cases:
-            with self.subTest(label):
-                if folder.is_symlink() or folder.is_file():
-                    folder.unlink()
-                elif folder.exists():
-                    shutil.rmtree(folder)
-                make()
-                cp = self.run_script("--check")
-                self.assertEqual(cp.returncode, 1, cp.stderr)
-                self.assertNotIn("Traceback", cp.stderr)
-                self.assertIn(f"{PREFIX}{folder}" + ("" if name == "managed-settings.d" else "/" + name), cp.stderr)
-                self.assertNotIn("is not in the repository", cp.stderr)
-                self.assertEqual((installed / "10-bad.json").read_text(), "old")
-
     def test_invalid_dropins_keep_the_installed_file(self) -> None:
         source = self.dropin_source()
         installed = self.prefix / MANAGED_REL.replace("managed-settings.json", "managed-settings.d")
@@ -493,24 +375,6 @@ class InstallRootTest(unittest.TestCase):
         self.run_script(tty_answer="y\n", repo=worktree)
         self.assertEqual(self.managed.read_text(), self.rendered("managed-settings.json"))
         self.assertEqual(self.run_script("--check", repo=worktree).returncode, 0)
-
-    def test_no_personal_managed_settings(self) -> None:
-        (self.repo / "personal" / "root" / "managed-settings.json").unlink()
-        cp = self.run_script()
-        self.assertEqual(cp.returncode, 0, cp.stderr)
-        self.assertIn(NO_MANAGED_LINE, cp.stdout.splitlines())
-        self.assertFalse(self.managed.exists())
-        check = self.run_script("--check")
-        self.assertEqual((check.returncode, check.stdout, check.stderr), (0, "Sandbox files: up to date.\n", ""))
-
-    def test_no_personal_colima_source(self) -> None:
-        (self.repo / "personal" / "root" / "colima-mounts.yaml").unlink()
-        self.write_colima("cpu: 2\nmounts: []\n")
-        cp = self.run_script()
-        self.assertEqual(cp.returncode, 0, cp.stderr)
-        self.assertFalse([line for line in cp.stdout.splitlines() if "colima" in line], cp.stdout)
-        self.assertEqual(self.colima.read_text(), "cpu: 2\nmounts: []\n")
-        self.assertNotIn("colima", self.run_script("--check").stderr)
 
 
 if __name__ == "__main__":

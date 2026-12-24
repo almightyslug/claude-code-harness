@@ -16,9 +16,9 @@ def models_path() -> Path:
     return Path.home() / ".claude" / "workflow" / "models.json"
 
 
-def load_models(path: Path | None = None) -> dict:
+def load_models() -> dict:
     """Return the parsed models file; raise ModelsError on a defect."""
-    path = path or models_path()
+    path = models_path()
 
     def defect(text: str) -> ModelsError:
         return ModelsError(f"{path}: {text}")

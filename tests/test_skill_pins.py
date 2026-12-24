@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import json
-import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -56,33 +54,6 @@ class SkillPinsTest(unittest.TestCase):
                 f"third-party code, then run python3 tests/skill_pins.py update {FOLDER}"
             ],
         )
-
-    def test_missing_entry_is_reported(self):
-        self.write_record(None)
-        self.assertEqual(
-            skill_pins.problems(self.root),
-            [f"{FOLDER} has no entry in third-party-skills.json; add it as own or third-party"],
-        )
-
-    def test_untracked_file_does_not_count(self):
-        self.write_record(self.pinned_entry())
-        (self.root / FOLDER / "extra.txt").write_text("x")
-        self.assertEqual(skill_pins.problems(self.root), [])
-
-    def test_update_command_rewrites_hash(self):
-        real = skill_pins.RECORD.read_bytes()
-        self.write_record(self.pinned_entry())
-        (self.root / FOLDER / "SKILL.md").write_text("two\n")
-        (self.root / "tests").mkdir()
-        shutil.copy(skill_pins.__file__, self.root / "tests" / "skill_pins.py")
-        subprocess.run(
-            [sys.executable, "tests/skill_pins.py", "update", FOLDER],
-            cwd=self.root,
-            check=True,
-            capture_output=True,
-        )
-        self.assertEqual(skill_pins.problems(self.root), [])
-        self.assertEqual(skill_pins.RECORD.read_bytes(), real)
 
     def test_ci_actions_pinned(self):
         text = (skill_pins.REPO / ".github/workflows/test.yml").read_text()

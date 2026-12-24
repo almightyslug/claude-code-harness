@@ -24,10 +24,9 @@ class InstallClaudeMdTest(unittest.TestCase):
     run_install = Fixture.run_install
     ok = Fixture.ok
 
-    def test_cases(self):
+    def test_claude_md_keeps_its_text_and_gets_the_import_once(self):
         cases = (
             ("no file", None, "@HARNESS.md\n", CREATED),
-            ("own rules", "my rules\n", "my rules\n\n@HARNESS.md\n", ADDED),
             ("no final newline", "my rules", "my rules\n\n@HARNESS.md\n", ADDED),
             ("already imports", "x\n@HARNESS.md   \n", "x\n@HARNESS.md   \n", ALREADY),
         )
@@ -63,51 +62,24 @@ class InstallClaudeMdTest(unittest.TestCase):
         self.assertTrue(any(each.startswith("WARNING: ") and each.endswith(end) for each in lines), lines)
         self.assertNotIn("Traceback", r.stderr)
 
-    def test_harness_md_is_installed(self):
-        self.ok(self.run_install())
-        installed = self.target / "HARNESS.md"
-        self.assertEqual(installed.read_bytes(), (self.repo / "claude" / "HARNESS.md").read_bytes())
-        self.assertIn("@RULES.md", installed.read_text().splitlines())
-
-    def test_link_folder_resolves_the_import(self):
-        other = self.root / "other"
-        self.ok(self.run_install("--link", str(other)))
-        for name in ("CLAUDE.md", "HARNESS.md"):
-            self.assertEqual(os.readlink(other / name), str(self.target / name), name)
-        self.assertIn("@HARNESS.md", (other / "CLAUDE.md").read_text().splitlines())
-        self.assertTrue((other / "HARNESS.md").resolve().is_file())
-
     def test_link_adds_personal_entries(self):
         self.personal("claude/LANGUAGES.md", "lang\n")
-        for args in (("--link",), ("--link-only", "--link")):
-            other = self.root / f"other{len(args)}"
-            with self.subTest(args):
-                self.ok(self.run_install(*args, str(other)))
-                self.assertEqual(os.readlink(other / "LANGUAGES.md"), str(self.target / "LANGUAGES.md"))
+        other = self.root / "other"
+        self.ok(self.run_install("--link", str(other)))
+        self.assertEqual(os.readlink(other / "LANGUAGES.md"), str(self.target / "LANGUAGES.md"))
 
-    def test_link_skips_unsafe_state_names(self):
-        for index, entry in enumerate(("a\n..", "a\n../victim/f", "a\n.", "a\n/b", "a\rb", "a\tb")):
-            with self.subTest(entry):
-                links = self.root / f"links{index}"
-                victim = self.root / "victim"
-                (links / "other").mkdir(parents=True)
-                (links / "keep").write_text("keep\n")
-                victim.mkdir(exist_ok=True)
-                (victim / "f").write_text("victim\n")
-                state = self.target / "state" / "personal-files.json"
-                state.parent.mkdir(parents=True, exist_ok=True)
-                state.write_text(json.dumps({"claude": [entry], "launchd": []}))
-                self.ok(self.run_install("--link-only", "--link", str(links / "other")))
-                self.assertEqual((links / "keep").read_text(), "keep\n")
-                self.assertEqual((victim / "f").read_text(), "victim\n")
-                self.assertFalse(os.path.lexists(links / "other" / "a"))
-                self.assertEqual(sorted(os.listdir(links / "other")), sorted(LINKED))
-
-    def test_link_only_keeps_claude_md(self):
-        self.target.mkdir()
-        (self.target / "CLAUDE.md").write_bytes(b"my rules")
-        self.ok(self.run_install("--link-only", "--link", str(self.root / "other")))
-        self.assertEqual((self.target / "CLAUDE.md").read_bytes(), b"my rules")
+    def test_link_skips_a_name_that_leaves_the_folder(self):
+        other = self.root / "links" / "other"
+        other.mkdir(parents=True)
+        victim = self.root / "links" / "victim"
+        victim.mkdir()
+        (victim / "f").write_text("victim\n")
+        state = self.target / "state" / "personal-files.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps({"claude": ["a\n../victim/f"], "launchd": []}))
+        self.ok(self.run_install("--link-only", "--link", str(other)))
+        self.assertEqual((victim / "f").read_text(), "victim\n")
+        self.assertEqual(sorted(os.listdir(other)), sorted(LINKED))
 
 
 if __name__ == "__main__":

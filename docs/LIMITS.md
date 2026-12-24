@@ -1,16 +1,5 @@
 This register lists the numbers that a change added or changed since 2026-12-13. An older number appears only after a change touches it.
 
-### LIMITS common.md (tests/test_practices.py)
-- Was: maximum 250 lines
-- Exact answer: no tool limits the length of a practice file; the read tool of an agent accepts more than 2000 lines, so it gives no answer for a useful length
-- Caused by: an agent or a person who adds rules to the file
-- Controls: the length of the file that each implementer and each reviewer reads for each task
-- Changed by: nobody
-- Value: 380 lines - the 238 lines of today, 124 lines of the section "Numbers" and free space of 18 lines, near the 12 lines that the limit of 250 left (source: measurement)
-- Shares: context of the implementer and of each reviewer with the four language files and llm.md, at most 150 lines each; all at their maximum, a task in four languages with a model call reads 1130 lines of rules
-- Where: tests/test_practices.py:10
-- Review: 2026-12-13-number-ranges - owner decision - the owner chose the larger limit, because the approved design puts the full rule into common.md
-
 ### Lines of a medium fix
 - Was: new
 - Exact answer: a count of lines does not show how hard a fix is; no exact measure was found, and other projects publish no such limit

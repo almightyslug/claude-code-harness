@@ -17,12 +17,12 @@ import { installSandboxHint } from "./_sandbox_hint.mjs";
 const ID_PATTERNS = { requirement: /^R\d+$/, decision: /^D\d+$/ };
 
 /** A bad command line or an invalid input file. The CLI exits 64. */
-export class UsageError extends Error {}
+class UsageError extends Error {}
 
 const nonEmptyString = (value) => typeof value === "string" && value.trim() !== "";
 
 /** Parse and validate a contract file. Throws UsageError on any defect. */
-export function parseContract(text) {
+function parseContract(text) {
 	let contract;
 	try {
 		contract = JSON.parse(text);
@@ -68,10 +68,10 @@ export class JevError extends Error {
 }
 
 /** Too many consecutive Jev failures: the whole check is skipped. */
-export class SkipError extends Error {}
+class SkipError extends Error {}
 
 /** Return the noul probability of the single answer "q", or null when the body is malformed. */
-export function readNoul(body) {
+function readNoul(body) {
 	const answers = body?.answers;
 	if (!answers || typeof answers !== "object" || Object.keys(answers).length !== 1) return null;
 	const p = answers.q?.noul;
@@ -138,7 +138,7 @@ export function withFailureLimit(ask, limit = 3, { countRefused = true } = {}) {
 }
 
 /** Map items through fn with at most limit calls at the same time; results keep the input order. */
-export async function mapLimit(items, limit, fn) {
+async function mapLimit(items, limit, fn) {
 	const results = new Array(items.length);
 	let next = 0;
 	async function worker() {
@@ -163,7 +163,7 @@ const FENCE = /^(```|~~~)/;
 const estimateTokens = (text) => Math.ceil(text.length / 4);
 
 /** Split Markdown at level-2 headings that are outside code fences. */
-export function splitSections(markdown) {
+function splitSections(markdown) {
 	const sections = [];
 	let heading = PREAMBLE;
 	let lines = [];
@@ -187,7 +187,7 @@ export function splitSections(markdown) {
 }
 
 /** Cut text into chunks of at most maxTokens, at paragraph boundaries where possible. */
-export function chunkText(text, maxTokens) {
+function chunkText(text, maxTokens) {
 	const maxChars = maxTokens * 4;
 	const chunks = [];
 	let current = "";
@@ -294,7 +294,7 @@ export async function checkSpec({ specText, contract, ask, maxTokens = MAX_TOKEN
 }
 
 /** The probability from which an answer about two findings or a residual is a hint. */
-export const HINT_THRESHOLD = 0.5;
+const HINT_THRESHOLD = 0.5;
 const SAME_CAUSE_INSTRUCTIONS =
 	"Statement: state.earlier and state.later are caused by the same underlying mechanism in the code, so that one general fix of this mechanism would remove both defects.";
 const RESIDUAL_INSTRUCTIONS =
@@ -317,7 +317,7 @@ function otherFindings(findings, own) {
 const causeOf = (error) => (error instanceof JevError || error instanceof SkipError ? error.message : "network error");
 
 /** Ask Jev which findings share a cause with a proposed one, and whether its residual keeps the harm. */
-export async function compareFindings({ findings, proposals, ask }) {
+async function compareFindings({ findings, proposals, ask }) {
 	const content = (index) => {
 		const { title, text, harm } = findings[index];
 		return { title, text, harm };
@@ -379,7 +379,7 @@ const cell = (text) => String(text).replace(/\|/g, "\\|").replace(/\s*\n\s*/g, "
 const formatP = (p) => (p === null ? "-" : p.toFixed(2));
 
 /** Render the flagged rows as a Markdown table, followed by the counts. */
-export function renderReport({ coverage, additions }) {
+function renderReport({ coverage, additions }) {
 	const rows = [
 		...coverage.filter((row) => row.flag !== "covered").map((row) => [row.id, row.flag, formatP(row.p), row.check]),
 		...additions.filter((row) => row.flag !== "ok").map((row) => [row.heading, row.flag, formatP(row.p), row.firstLine]),
@@ -423,7 +423,7 @@ const unquote = (value) => {
 };
 
 /** Read JEV_API_KEY from a key file at every call; resolve to { key } or { skip: reason }. */
-export async function readKeyFile(file) {
+async function readKeyFile(file) {
 	let text;
 	try {
 		text = await fs.readFile(file, "utf8");
@@ -452,7 +452,7 @@ const LOCK_STALE_MS = 30_000;
 const LOCK_GIVE_UP_MS = 5000;
 
 /** Append a line to a file under the lock file <logPath>.lock; after 5 seconds without the lock, append without it. */
-export async function appendLogLine(logPath, line) {
+async function appendLogLine(logPath, line) {
 	const lock = `${logPath}.lock`;
 	const deadline = Date.now() + LOCK_GIVE_UP_MS;
 	let held = false;

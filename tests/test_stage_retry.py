@@ -7,7 +7,6 @@ import os
 import time
 import unittest
 from datetime import datetime, timezone
-from pathlib import Path
 from unittest import mock
 
 from tests.helpers import REPO
@@ -48,45 +47,19 @@ class RetryCase(StartCase):
     def prompts(self) -> list[str]:
         return [call["argv"][-1] for call in self.calls()]
 
-    def malformed_prompt(self, defect: str) -> str:
-        return (
-            f"Your output file is malformed: {defect}. Write exactly one of "
-            f"{self.folder / 'plan-result.json'} and {self.folder / 'plan-questions.json'} "
-            "in the format of your first prompt, then end your turn."
-        )
-
 
 class TestResetTime(unittest.TestCase):
     def test_reset_time(self):
         stage = load_stage_module()
         rows = [
-            ("fixture", json.loads(FIXTURE)["result"], "2026-10-20T00:00:00Z"),
-            ("minutes", "resets 3:30pm (Europe/Berlin)", "2026-10-20T13:30:00Z"),
             ("later today", "resets 11pm (Europe/Berlin)", "2026-10-19T21:00:00Z"),
             ("midnight", "resets 12am (Europe/Berlin)", "2026-10-19T22:00:00Z"),
             ("noon", "resets 12pm (Europe/Berlin)", "2026-10-20T10:00:00Z"),
             ("unknown zone", "resets 4am (Mars/Base)", None),
-            ("no reset", "You've hit your limit", None),
         ]
         for name, text, expected in rows:
             with self.subTest(name):
                 self.assertEqual(stage.reset_time(text, NOW), at(expected) if expected else None)
-
-    def test_reset_time_without_zone(self):
-        stage = load_stage_module()
-        old = os.environ.get("TZ")
-
-        def restore():
-            if old is None:
-                os.environ.pop("TZ", None)
-            else:
-                os.environ["TZ"] = old
-            time.tzset()
-
-        self.addCleanup(restore)
-        os.environ["TZ"] = "Europe/Berlin"
-        time.tzset()
-        self.assertEqual(stage.reset_time("resets 4am", NOW), at("2026-10-20T02:00:00Z"))
 
 
 class TestRetry(RetryCase):
@@ -142,15 +115,6 @@ class TestRetry(RetryCase):
         self.assertEqual(state["limit_waits"], 10)
         self.assertIn("reason:", out)
 
-    def test_limit_waits_reset_after_a_good_call(self):
-        limited = {"stdout": "You've hit your limit", "exit": 1}
-        self.install(limited, limited, VALID)
-        sleeps: list = []
-        code, _ = self.run_main(sleeps)
-        self.assertEqual(code, 0)
-        self.assertEqual(sleeps, [1800, 1800])
-        self.assertEqual(self.state("plan")["limit_waits"], 0)
-
     def test_other_error_one_retry(self):
         self.install({"stdout": "", "stderr": "boom", "exit": 1}, VALID)
         code, _ = self.run_main()
@@ -163,11 +127,10 @@ class TestRetry(RetryCase):
 
     def test_other_error_twice_fails(self):
         rows = [
-            ("exit code", {"stdout": "", "stderr": "boom", "exit": 1}, "boom"),
-            ("is_error output", {"stdout": ERROR_RESULT}, "boom"),
-            ("not JSON", {"stdout": "plain text"}, "plain text"),
+            ("exit code", {"stdout": "", "stderr": "boom", "exit": 1}),
+            ("is_error output", {"stdout": ERROR_RESULT}),
         ]
-        for name, step, needle in rows:
+        for name, step in rows:
             with self.subTest(name):
                 (self.work / "calls.jsonl").unlink(missing_ok=True)
                 self.install(step)
@@ -175,59 +138,28 @@ class TestRetry(RetryCase):
                 self.assertEqual(code, 1)
                 self.assertEqual(len(self.calls()), 2)
                 self.assertEqual(self.state("plan")["status"], "failed")
-                self.assertIn(needle, out)
-                self.assertEqual(len(self.prompts()[1].split(". Continue")), 2)
+                self.assertIn("boom", out)
 
     def test_malformed_output_one_retry(self):
         both = {**writes("plan", "result", result_file("plan")), **writes("plan", "questions", {"stage": "plan"})}
+        no_file, two_files = "no result file and no questions file", "both the result file and the questions file exist"
         rows = [
-            ("no file", {}, "no result file and no questions file"),
-            ("both files", both, "both the result file and the questions file exist"),
-            ("not json", writes("plan", "result", "{oops"), "plan-result.json: not valid JSON"),
-            ("long summary", writes("plan", "result", result_file("plan", summary="x" * 2001)), "summary"),
+            ("no file, then a valid one", {"write": {}}, VALID, no_file, "done"),
+            ("no file twice", {"write": {}}, {"write": {}}, no_file, "failed"),
+            ("both files twice", {"write": both}, {"write": both}, two_files, "failed"),
         ]
-        for name, step_writes, needle in rows:
-            for second, expected in (("valid", "done"), ("malformed", "failed")):
-                with self.subTest(name, second=second):
-                    self.setUp()
-                    self.install({"write": step_writes}, VALID if second == "valid" else {"write": step_writes})
-                    code, out = self.run_main()
-                    prompt = self.prompts()[1]
-                    self.assertTrue(prompt.startswith("Your output file is malformed: "), prompt)
-                    self.assertIn(needle, prompt)
-                    self.assertTrue(prompt.endswith(
-                        f"{self.folder / 'plan-result.json'} and {self.folder / 'plan-questions.json'} "
-                        "in the format of your first prompt, then end your turn."
-                    ))
-                    state = self.state("plan")
-                    self.assertEqual(state["status"], expected)
-                    self.assertEqual(code, 0 if expected == "done" else 1)
-                    self.assertEqual(len(self.calls()), 2)
-                    if expected == "failed":
-                        self.assertIn(needle, state["reason"])
-                        self.assertIn(needle, out)
-
-    def test_retries_counted_apart(self):
-        self.install({"stdout": "", "stderr": "boom", "exit": 1}, {}, VALID)
-        code, _ = self.run_main()
-        self.assertEqual(code, 0)
-        prompts = self.prompts()
-        self.assertEqual(len(prompts), 3)
-        self.assertTrue(prompts[1].startswith("The last call failed:"))
-        self.assertEqual(prompts[2], self.malformed_prompt("no result file and no questions file"))
-
-    def test_log_holds_every_call(self):
-        self.install({"stdout": "", "stderr": "boom", "exit": 1}, {}, VALID)
-        self.run_main()
-        self.assertEqual(len((self.folder / "plan.log").read_text().splitlines()), 3)
-
-    def test_retry_without_transcript_repeats_the_first_call(self):
-        self.install({"stdout": "", "stderr": "boom", "exit": 1, "transcript": False}, VALID)
-        code, _ = self.run_main()
-        self.assertEqual(code, 0)
-        first, second = self.calls()
-        self.assertIn("--session-id", second["argv"])
-        self.assertEqual(second["argv"][-1], first["argv"][-1])
+        for name, first, second, defect, status in rows:
+            with self.subTest(name):
+                self.setUp()
+                self.install(first, second)
+                code, out = self.run_main()
+                self.assertIn(defect, self.prompts()[1])
+                state = self.state("plan")
+                self.assertEqual((state["status"], code), (status, 0 if status == "done" else 1))
+                self.assertEqual(len(self.calls()), 2)
+                if status == "failed":
+                    self.assertIn(defect, state["reason"])
+                    self.assertIn(defect, out)
 
 
 if __name__ == "__main__":

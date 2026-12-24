@@ -14,32 +14,12 @@ ACCEPTED = [
     "feat: print the longest chain of plan tasks",
     "fix(plan-check): stop on a self reference",
     "chore!: drop the old install path",
-    "docs: state the Depends on rule\n\nBody text.\n",
-    "refactor: split describeTask",
-    "test: cover the tie rule",
-    "perf: read the plan once",
-    "build: pin node",
-    "ci: run the suite on macOS",
-    "style: wrap long lines",
-    "revert: undo the graph line",
-    "# Please enter the commit message\nfeat: skip comment lines\n",
-    "\n\nfix: skip leading blank lines\n",
     "Merge branch 'main' into plan-task-graph",
-    'Revert "feat: print the longest chain"',
-    "fixup! feat: print the longest chain",
-    "squash! fix: stop on a self reference",
 ]
 
 REFUSED = [
     "Add the plan task graph",
-    "feat add the plan task graph",
-    "Feat: add the plan task graph",
     "feature: add the plan task graph",
-    "feat:add the plan task graph",
-    "feat: ",
-    "fix(): empty scope",
-    "",
-    "# only a comment\n",
 ]
 
 

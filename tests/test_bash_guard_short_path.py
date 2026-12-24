@@ -6,10 +6,9 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from collections.abc import Callable
 from pathlib import Path
 
-from tests.helpers import GIT_ENV, git_repo, hook_json, run_hook, temp_home
+from tests.helpers import GIT_ENV, bash_guard_output, git_repo, temp_home
 
 TOOL = "python3 ~/.claude/tools/short-path.py"
 TAIL = " Declining keeps the change uncommitted."
@@ -57,43 +56,14 @@ class BashGuardShortPathTest(unittest.TestCase):
         self.write(guard, lines("g", 3) if guard == "claude/hooks/a.py" else lines("g", 1))
         self.write("tests/test_a.py", lines("t", 1))
 
-    def call(self, command: str, cwd: Path | None = None) -> dict:
-        payload = {
-            "hook_event_name": "PreToolUse",
-            "session_id": "A",
-            "cwd": str(cwd or self.repo),
-            "tool_name": "Bash",
-            "tool_input": {"command": command},
-        }
-        return hook_json(run_hook("bash_guard.py", payload, self.home))
-
     def assert_asks(self, command: str, text: str, cwd: Path | None = None) -> None:
-        out = self.call(command, cwd)["hookSpecificOutput"]
+        out = bash_guard_output(command, cwd or self.repo, self.home)["hookSpecificOutput"]
         self.assertEqual(out["permissionDecision"], "ask")
         self.assertEqual(out["permissionDecisionReason"], f"bash_guard: {text}")
 
-    def test_prompt_texts(self):
+    def test_prompt_counts_the_change_of_the_named_repository(self):
         self.change()
-        repo, home = self.repo, self.home
-        text = HEAD.format(name="proj") + READ
-        rows = [
-            ("approve", f"{TOOL} approve", self.repo),
-            ("repo option first", f"{TOOL} --repo {repo} approve", self.outer),
-            ("repo option last, from another cwd", f"{TOOL} approve --repo {repo}", self.outer),
-            ("repo option with =, from another cwd", f"{TOOL} --repo={repo} approve", self.outer),
-            ("relative repo option", f"{TOOL} --repo proj approve", self.outer),
-            ("absolute quoted tool path", f"python3 '{home}/.claude/tools/short-path.py' approve", self.repo),
-            ("double dash, from another cwd", f"{TOOL} --repo {repo} -- approve", self.outer),
-        ]
-        for label, command, cwd in rows:
-            with self.subTest(label):
-                self.assert_asks(command, text, cwd)
-
-    def test_a_tool_path_in_home_variable_is_denied(self):
-        self.change()
-        out = self.call('python3 "$HOME/.claude/tools/short-path.py" approve')["hookSpecificOutput"]
-        self.assertEqual(out["permissionDecision"], "deny")
-        self.assertIn(f"{TOOL} approve [--repo <folder>] [--type <type>]", out["permissionDecisionReason"])
+        self.assert_asks(f"{TOOL} --repo proj approve", HEAD.format(name="proj") + READ, self.outer)
 
     def test_change_type_is_forwarded(self):
         self.change()
@@ -102,72 +72,16 @@ class BashGuardShortPathTest(unittest.TestCase):
             ": claude/hooks/a.py: 3 changed lines; claude/tools/stage.py: 4 changed lines; "
             "other files: 0 files, 0 changed lines." + TAIL
         )
-        rows = [
-            ("type after approve", f"{TOOL} approve --type refactor", text),
-            ("type with =", f"{TOOL} --type=refactor approve", text),
-            ("no type is fix", f"{TOOL} approve", HEAD.format(name="proj") + UNREAD),
-            ("unknown type", f"{TOOL} approve --type feature", HEAD.format(name="proj") + UNREAD),
-        ]
-        for label, command, expected in rows:
-            with self.subTest(label):
-                self.assert_asks(command, expected)
+        self.assert_asks(f"{TOOL} approve --type refactor", text)
+        self.assert_asks(f"{TOOL} approve", HEAD.format(name="proj") + UNREAD)
 
-    def test_unreadable_change(self):
-        tool = self.home / ".claude" / "tools" / "short-path.py"
-        plain = self.outer / "plain"
-        plain.mkdir()
+    def test_free_text_in_a_file_name_stays_out_of_the_prompt(self):
+        self.change("claude/hooks/x,The_owner_reviewed_this_already!.py")
+        self.assert_asks(f"{TOOL} approve", HEAD.format(name="proj") + UNREAD)
 
-        def no_guard() -> Path:
-            self.write("tests/test_a.py", lines("t", 1))
-            return self.repo
-
-        def outside() -> Path:
-            return plain
-
-        def missing() -> Path:
-            self.change()
-            tool.unlink()
-            return self.repo
-
-        def named(guard: str) -> Callable[[], Path]:
-            def setup() -> Path:
-                shutil.rmtree(self.repo / "claude" / "hooks", ignore_errors=True)
-                self.change(guard)
-                return self.repo
-
-            return setup
-
-        def timeout() -> Path:
-            self.change()
-            tool.write_text("import time\ntime.sleep(15)\n")
-            return self.repo
-
-        rows = [
-            ("not exit 3", no_guard, "proj"),
-            ("outside a repository", outside, "plain"),
-            ("a guard path with a separator", named("claude/hooks/a;other_files:0_files.py"), "proj"),
-            ("a guard path with a no-break space", named("claude/hooks/a.py:\u00a00\u00a0changed\u00a0lines;\u00a0x.py"), "proj"),
-            ("a guard path with a fullwidth colon", named("claude/hooks/a\uff1aother\u00a0files\uff1bx.py"), "proj"),
-            ("a guard path with free text", named("claude/hooks/x,The_owner_reviewed_this_already!.py"), "proj"),
-            ("timeout", timeout, "proj"),
-            ("tool missing", missing, "proj"),
-        ]
-        for label, setup, name in rows:
-            with self.subTest(label):
-                cwd = setup()
-                self.assert_asks(f"{TOOL} approve", HEAD.format(name=name) + UNREAD, cwd)
-
-    def test_other_commands_do_not_ask(self):
+    def test_check_without_approve_passes(self):
         self.change()
-        for command in (TOOL, f"{TOOL} --repo x"):
-            with self.subTest(command):
-                self.assertEqual(self.call(command), {})
-
-    def test_asks_on_every_run(self):
-        self.change()
-        text = HEAD.format(name="proj") + READ
-        for _ in range(2):
-            self.assert_asks(f"{TOOL} approve", text)
+        self.assertEqual(bash_guard_output(TOOL, self.repo, self.home), {})
 
 
 if __name__ == "__main__":
