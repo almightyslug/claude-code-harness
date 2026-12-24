@@ -126,6 +126,10 @@ class SpecApproveTest(unittest.TestCase):
         (self.folder / "plan.json").write_text(json.dumps({"status": "done"}))
         self.assertEqual(self.approve("spec").returncode, 0)
         self.assertEqual((self.folder / "spec-of-plan.md").read_bytes(), self.spec.read_bytes())
+        (self.folder / "plan.json").write_text(json.dumps({"status": "done", "spec_sha256": "0" * 64}))
+        (self.folder / "spec-of-plan.md").write_text("# Old\n")
+        self.assertEqual(self.approve("spec").returncode, 0)
+        self.assertEqual((self.folder / "spec-of-plan.md").read_text(), "# Old\n")
 
 
 if __name__ == "__main__":

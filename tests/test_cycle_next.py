@@ -56,6 +56,12 @@ class CycleNextTest(unittest.TestCase):
         (self.folder / "plan-result.json").write_text(json.dumps({"needs": {"config": True}}))
         self.assertOutput(f"run: {CMD} start execution --plan {PLAN_REL}{GRANT}\n")
 
+    def test_final_review_done(self):
+        for stage in ("plan", "execution", "final-review"):
+            self.state(stage)
+        self.assertOutput(f"show: {self.folder}/final-review-message.md\n"
+                          "end of cycle: deferred operations, pull request, merge\n")
+
     def test_a_plan_for_an_earlier_spec(self):
         update = f"{CMD} start plan --update --spec {SPEC_REL}"
         rows = [

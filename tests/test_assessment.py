@@ -28,6 +28,7 @@ class AssessmentTest(unittest.TestCase):
     def test_level(self):
         # damage, ease, number of controls, complete -> level
         rows = [("critical", "at-will", 0, True, "critical"), ("critical", "rare", 1, True, "medium"),
+                ("critical", "at-will", 2, True, "high"),
                 ("low", "rare", 1, True, "low"), ("critical", "rare", 1, False, "critical")]
         for damage, ease, controls, complete, expected in rows:
             with self.subTest(damage=damage, ease=ease, controls=controls, complete=complete):

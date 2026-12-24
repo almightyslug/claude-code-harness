@@ -125,7 +125,8 @@ class StageAnswerTest(AnswerCase):
 
     def test_the_stage_only_fixes_a_dangerous_path(self):
         self.write_log(logged(1, CAP, level="high"))
-        self.assert_refused(lambda: self.give("stage", "leave"), "--option fix")
+        for option in ("record", "leave", "reject"):
+            self.assert_refused(lambda: self.give("stage", option), "--option fix")
         self.assertEqual(self.give("owner", "leave"), (0, "", ""))
         self.write_log(logged(1, CAP, level="critical"))
         self.assertEqual(self.give("stage", "fix"), (0, "", ""))

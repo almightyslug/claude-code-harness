@@ -352,6 +352,13 @@ class ReportSecurityTest(SecurityCase):
         for line in ("- Where: src/a.py:3; src/a b.py:1", "- Status: security question", OUTSIDE):
             self.assertIn(line, self.entry())
         self.assertIn("- Where: src/a.py:2\n", self.fix_text())
+        addressed = security(state="addressed", outside=["src/a.py:3"], changed="The import checks the sender.")
+        del addressed["assessment"]
+        for name, item in (("addressed", addressed), ("quality", finding("Q1", outside=["src/a.py:3"]))):
+            with self.subTest(name):
+                self.log.unlink()
+                self.route(item, rnd=2)
+                self.assertIn("- Where: src/a.py:3\n", self.log.read_text())
 
     def test_runs_twice(self):
         words = {"who": "a stranger", "reaches": "the release key", "class_point": "src/a.py:3"}
