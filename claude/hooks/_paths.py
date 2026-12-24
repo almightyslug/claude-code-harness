@@ -154,7 +154,7 @@ def owner_path(root: str, path: str) -> bool:
         return True
     if any(hits(real.casefold(), guard.casefold()) for guard in guard_roots(root)):
         return True
-    return os.path.isfile(os.path.join(root, "claude", "tools", "guard_paths.py")) and _is_harness_guard(rel)
+    return os.path.isfile(os.path.join(root, "claude", "tools", "guard_paths.py")) and is_harness_guard(rel)
 
 
 def plain_word(word: str) -> bool:
@@ -357,21 +357,22 @@ def display_path(real: str, root: str) -> str:
     return real
 
 
-def _is_added(focus: dict, rel: str) -> bool:
-    return rel in [entry["path"] for entry in focus.get("widened", [])]
-
-
-def _can_request(word: str, rel: str) -> bool:
-    return _RESOLVED_WORD.fullmatch(word) is not None and _PLAIN_NAME.fullmatch(rel) is not None
-
-
-def _is_harness_guard(rel: str) -> bool:
+def is_harness_guard(rel: str) -> bool:
+    """Tell whether the path relative to a harness checkout guards the approval of the owner."""
     sys.path.insert(0, TOOLS_DIR)
     try:
         from guard_paths import is_guard
     except ImportError:
         return True
     return is_guard(rel)
+
+
+def _is_added(focus: dict, rel: str) -> bool:
+    return rel in [entry["path"] for entry in focus.get("widened", [])]
+
+
+def _can_request(word: str, rel: str) -> bool:
+    return _RESOLVED_WORD.fullmatch(word) is not None and _PLAIN_NAME.fullmatch(rel) is not None
 
 
 def _inside(path: str, folder: str) -> bool:

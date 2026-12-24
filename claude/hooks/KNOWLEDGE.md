@@ -1,7 +1,8 @@
 <!-- describes: claude/hooks/ -->
 - store of deferred irreversible commands: `claude/hooks/_deferred.py`
-- classification of a Bash command as ordinary, a rule violation or irreversible: `claude/hooks/_destructive.py`
+- decision whether a Bash command is dangerous, by cc-safety-net and by the own checks: `claude/hooks/_danger.py`
 - denial of a compound Bash command that holds a sandbox-excluded program: `claude/hooks/_excluded.py`
+- read-only git calls and the parts of a git command for the Bash guard: `claude/hooks/_git.py`
 - loader and queries for the workflow models file: `claude/hooks/_models.py`
 - shared path helpers for the focus and config-gate hooks, the protected files that only the owner opens and the denial texts of the focus: `claude/hooks/_paths.py`
 - harness paths that only the owner or the hooks write, and the denial texts: `claude/hooks/_protect.py`

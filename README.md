@@ -39,7 +39,7 @@ install, or take only the parts that you need.
 
 ## Requirements
 
-- macOS, Homebrew, `python3` 3.11 or later, `perl`, `node` and Claude Code.
+- macOS, Homebrew, `python3` 3.11 or later, `perl`, `node` 22 or later and Claude Code.
 - The `superpowers` plugin; `install.sh` installs it with the other plugins.
 - `personal/claude/LANGUAGES.md` with one line such as
   `The owner's language: English.`
@@ -91,6 +91,14 @@ Colima mounts only `~/repos` (`personal/root/colima-mounts.yaml`). Start colima
 with `colima start --save-config=false`: a plain `colima start` fails, because
 colima rewrites `colima.yaml` on every start and the file is owned by root.
 
+## Dangerous commands
+
+[`cc-safety-net`](https://github.com/kenryu42/cc-safety-net) decides which Bash command is
+dangerous. Two files of its version 2.10.0 are in `claude/hooks/cc-safety-net/package/`, and
+the rules of the harness for it are in `config/` beside them. `claude/hooks/_danger.py` calls
+it and holds the checks that its rules cannot express. Without an answer of this program, each
+Bash command asks you.
+
 ## Secret scans
 
 - The Bash guard denies a `git commit` whose added lines hold a key (private
@@ -130,5 +138,5 @@ npm ci
 ## License
 
 MIT, see `LICENSE`. The third-party skills `security-audit` and `test-audit` keep their own
-license; `third-party-skills.json` pins its files, and
+license; `third-party-skills.json` pins its files. The files of `cc-safety-net` keep theirs too, and
 `THIRD-PARTY-LICENSES/` lists every third-party license.

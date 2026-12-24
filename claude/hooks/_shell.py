@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 
 TMP_MARKER = "<TMP>"
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 
 _WORD_BREAK = set(" \t\n;&|()")
 _RESERVED = {"{", "}", "!", "if", "then", "elif", "else", "fi", "do", "done", "while", "until"}
@@ -438,6 +439,30 @@ def command_word(seg: Segment) -> list[str]:
         else:
             break
     return argv
+
+
+def shell_args(args: list[str]) -> tuple[str | None, bool]:
+    """Return the -c command of a shell and whether the shell reads commands from stdin."""
+    flags = ""
+    i = 0
+    while i < len(args):
+        word = args[i]
+        if word == "--":
+            i += 1
+            break
+        if word in ("-o", "+o"):
+            i += 2
+        elif word.startswith("--"):
+            i += 1
+        elif word[:1] in ("-", "+") and len(word) > 1:
+            flags += word[1:]
+            i += 1
+        else:
+            break
+    rest = args[i:]
+    if "c" in flags:
+        return (rest[0] if rest else None), False
+    return None, not rest or "s" in flags or rest[0] == "-"
 
 
 def substitutions(word: str, in_heredoc: bool = False) -> list[str]:
