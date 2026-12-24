@@ -14,6 +14,11 @@ DEFERRED = [
     ("gh release delete v1", "gh-release-delete"),
     ("gh api -X DELETE /repos/a", "gh-api-delete"),
     ('rm -rf "$X"', "rm-recursive"),
+    ("rm -rf /work/repo/src", "rm-recursive"),
+    ("bash <<'EOF'\nrm -rf /work/repo/src\nEOF", "rm-recursive"),
+    ("env X=1 sudo rm -rf /work/repo/src", "rm-recursive"),
+    ("echo `rm -rf /work/repo/src`", "rm-recursive"),
+    ("cd /work && { rm -rf repo; }", "rm-recursive"),
     ("find . -delete", "find-delete"),
     ("ssh prod 'rm -rf /var/app/data'", "remote-rm"),
     ("psql <<'EOF'\nDROP TABLE users;\nEOF", "sql-drop"),
@@ -35,6 +40,9 @@ REJECTED = [
     ("git add -A", "Stage explicit paths"),
     ("git commit --no-verify -m x", "Fix what the hook reports"),
     ("git reset --hard", "These commands discard the uncommitted work"),
+    ("git clean -fd", "These commands discard the uncommitted work"),
+    ("git checkout .", "These commands discard the uncommitted work"),
+    ("git stash", "These commands discard the uncommitted work"),
 ]
 
 PASSED = [
