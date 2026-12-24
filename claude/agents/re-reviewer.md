@@ -24,7 +24,7 @@ The dispatch prompt names the task brief, the findings under verification, the i
 - Check the items of "Settled items", and report a `beyond-plan` finding as a new finding with `state` `open`.
 - Do not re-review code that the fix did not touch. An issue entirely outside the fix diff goes in as a finding with `in_task` false.
 - Read the `fixes` list. A fix marked `level: class` that only adds an item to a list is an Important finding of kind `spec`.
-- Confirm that the fix report names the covering tests and shows their output. Do not re-run the suite.
+- Confirm that the fix report names the covering tests and shows their output, or gives the reason why no test passes the authoring gate of the skill `test-audit` (`~/.claude/skills/test-audit/SKILL.md`). A test that the fix adds and that does not pass this gate is a new finding. Do not re-run the suite.
 
 ## Settled items
 

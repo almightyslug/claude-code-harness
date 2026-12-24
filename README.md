@@ -29,9 +29,9 @@ install, or take only the parts that you need.
   the execution and the final review run alone in background sessions. They
   stop for the owner in three cases only: the same question comes up twice, the
   work needs a protected file that the plan does not list, or a dangerous
-  security finding needs a decision of the owner. Each task starts with a
-  failing test, and reviewers read the plan, each risky task and the whole
-  branch.
+  security finding needs a decision of the owner. A task whose
+  test passes the gate of the skill `test-audit` starts with this failing test,
+  and reviewers read the plan, each risky task and the whole branch.
 - **Short path** (`claude/tools/short-path.py`): a small change skips the
   cycle. The rules of the short path are in `claude/tools/short-path.toml`.
 - **Threat model** (`claude/tools/threat_model.py`): prints, from

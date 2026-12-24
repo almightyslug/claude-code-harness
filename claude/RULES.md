@@ -258,10 +258,10 @@ fact that the code cannot show.
   harness takes their place. Run a campaign in an own clone of the repository,
   because it breaks production code on purpose to see a test fail.
 - A check that refuses dangerous input, such as a command guard, gets one example
-  for each kind of danger. A further variant is a regression test: add it when
-  that variant passed the check in real use. A bypass that a review found takes
-  the place of the example of its kind. A test gives a dangerous command to the
-  check as text and never runs it.
+  for each kind of danger and one for each way to write a command that agents use,
+  such as a heredoc. A further variant is a regression test: add it when a command
+  that an agent plausibly writes passed the check, in real use or in a review. A
+  test gives a dangerous command to the check as text and never runs it.
 - Agent, model, and provider tests must be deterministic and CI-safe: a fake
   provider, no real API keys, no network, no paid tokens.
 - Name a regression test after what it reproduces: `<issue>-<short-slug>`.
