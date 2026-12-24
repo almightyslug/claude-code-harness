@@ -93,7 +93,6 @@ record = {{
     "stdin_devnull": os.path.samestat(os.fstat(0), os.stat(os.devnull)),
     "stage_session": os.environ.get("HARNESS_STAGE_SESSION"),
     "pgid": os.getpgid(0),
-    "parent_pgid": os.getpgid(os.getppid()),
     "files": {{p: os.path.exists(p) for p in step.get("expect_files", [])}},
 }}
 with open(calls, "a") as handle:
@@ -206,7 +205,6 @@ SPEC_TEXT = "# Spec\n\nUser-visible change: no\n\n" + SPEC_BODY
 SPEC_FOR_THE_USER = "# Spec\n\nUser-visible change: yes\n\n" + SPEC_BODY
 SPEC_WITHOUT_CHANGE_LINE = "# Spec\n\n" + SPEC_BODY
 APPROVED_ITEM = {"id": "R1", "kind": "requirement", "source": "the owner", "check": "the tool prints X"}
-
 
 
 def items_hash(items: list[dict]) -> str:

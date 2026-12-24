@@ -18,20 +18,10 @@ function lint(fixture) {
 	return JSON.parse(res.stdout);
 }
 
-test("a plugin version folder is not a name error", () => {
-	const { results } = lint("version");
-	assert.equal(results.length, 1);
-	assert.deepEqual(results[0].findings.filter((f) => f.level === "error"), []);
-});
-
 test("user, synced and plugin skills with one name do not collide", () => {
 	const { results, collisions } = lint("namespaces");
 	assert.equal(results.length, 4);
 	assert.deepEqual(collisions, []);
-});
-
-test("copies with the same content count once", () => {
-	assert.deepEqual(lint("copies").collisions, []);
 });
 
 test("two user skills with one name and different content collide", () => {

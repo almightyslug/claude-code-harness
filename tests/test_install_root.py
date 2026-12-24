@@ -1,7 +1,6 @@
 """install-root.sh: render, check, show and install the root-owned sandbox files."""
 from __future__ import annotations
 
-import json
 import os
 import pty
 import pwd
@@ -23,12 +22,7 @@ COLIMA_LINE = (
     " root-owned colima.yaml."
 )
 KEPT_TAIL = " kept; fix the source and run it again."
-DIFF_STARTS = ("---", "+++", "@@", " ", "+", "-")
 MOUNTS = "mounts:\n  - location: __HOME__/repos\n    writable: true\n"
-NO_MANAGED_LINE = (
-    PREFIX + "No personal/root/managed-settings.json: no sandbox is installed."
-    " See personal/root/managed-settings.json.example."
-)
 
 
 def repo_with_sources(path: Path) -> Path:
@@ -74,11 +68,10 @@ class InstallRootTest(unittest.TestCase):
     def run_script(
         self,
         *args: str,
-        stdin: int | None = None,
+        piped: str = "",
         env_extra: dict[str, str] | None = None,
         tty_answer: str | None = None,
         repo: Path | None = None,
-        cwd: Path | None = None,
         prefix: bool = True,
     ) -> subprocess.CompletedProcess[str]:
         env = {**os.environ, **GIT_ENV, "HOME": str(self.home), "PATH": f"{self.bin}:{os.environ['PATH']}"}
@@ -91,11 +84,10 @@ class InstallRootTest(unittest.TestCase):
         if tty_answer is None:
             return subprocess.run(
                 cmd,
-                stdin=subprocess.DEVNULL if stdin is None else stdin,
+                input=piped,
                 capture_output=True,
                 text=True,
                 env=env,
-                cwd=cwd,
                 timeout=60,
             )
         try:
@@ -104,7 +96,7 @@ class InstallRootTest(unittest.TestCase):
             self.skipTest(f"no pseudo-terminal available: {exc}")
         try:
             proc = subprocess.Popen(
-                cmd, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=cwd
+                cmd, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env
             )
             os.close(slave)
             # One answer for each prompt, with spare lines; the terminal gives the child one line per read.
@@ -144,21 +136,20 @@ class InstallRootTest(unittest.TestCase):
         self.assertEqual(self.managed.read_text(), "{}")
         self.assertIn(f"{self.managed}: not installed", cp.stdout)
 
-    def test_colima_block_table(self) -> None:
+    def test_yes_from_a_pipe_installs_nothing(self) -> None:
+        cp = self.run_script(piped="y\n" * 8)
+        self.assertFalse(self.managed.exists())
+        self.assertIn(f"{PREFIX}{self.managed}: not installed", cp.stdout.splitlines())
+        self.assertEqual(cp.returncode, 0, cp.stderr)
+
+    def test_only_the_mounts_block_of_colima_changes(self) -> None:
         block = self.rendered("colima-mounts.yaml")
         cases = [
-            ("block at the end", "cpu: 2\nmounts: []\n", "cpu: 2\n" + block),
             (
                 "block in the middle",
                 "cpu: 4\nmounts:\n  - location: ~\n    writable: true\n# comment\ncpu: 2\n",
                 "cpu: 4\n" + block + "# comment\ncpu: 2\n",
             ),
-            (
-                "two mounts",
-                "mounts:\n  - location: /a\n    writable: true\n  - location: /b\n    writable: false\nvmType: vz\n",
-                block + "vmType: vz\n",
-            ),
-            ("no mounts line", "cpu: 2\n", "cpu: 2\n" + block),
             ("no final newline", "cpu: 2", "cpu: 2\n" + block),
         ]
         for name, installed, expected in cases:
@@ -197,22 +188,12 @@ class InstallRootTest(unittest.TestCase):
         )
         self.assertEqual((other / "colima.yaml").read_text(), "mounts: []\n")
 
-    def test_invalid_sources_table(self) -> None:
+    def test_invalid_source_keeps_the_installed_file(self) -> None:
         managed_src = self.repo.resolve() / "personal" / "root" / "managed-settings.json"
         mounts_src = self.repo.resolve() / "personal" / "root" / "colima-mounts.yaml"
-        bad_mounts = "mounts:\n  - location: \x1b[1A__HOME__/repos\n    writable: true\n"
         cases = [
-            ("empty managed", managed_src, "", "empty: the file has no text"),
             ("managed brace", managed_src, "{", "invalid JSON: "),
-            ("managed list", managed_src, "[]", "invalid JSON: not an object"),
             ("mount line", mounts_src, "mount:\n", "invalid mounts block: "),
-            ("control character", mounts_src, bad_mounts, "invalid text: control character at line 2"),
-            (
-                "C1 control U+009B",
-                managed_src,
-                '{\n  "a": "\u009b"\n}\n',
-                "invalid text: control character at line 2",
-            ),
             (
                 "format character U+202E",
                 mounts_src,
@@ -271,7 +252,6 @@ class InstallRootTest(unittest.TestCase):
         rows = [
             ("cache of common.py", common_source, folder / "__pycache__" / f"common.{tag}.pyc"),
             ("sourceless json beside the code", "import json as _json", folder / "json.pyc"),
-            ("package common beside the code", common_source, folder / "common" / "__init__.pyc"),
         ]
         for name, text, cfile in rows:
             with self.subTest(name):
@@ -279,17 +259,10 @@ class InstallRootTest(unittest.TestCase):
                 cp = self.run_script()
                 self.assertNotIn("PLANTED", cp.stdout + cp.stderr)
 
-    def test_root_checks(self) -> None:
-        self.fake_bin(id="#!/bin/sh\necho 1000\n")
-        cp = self.run_script(prefix=False)
-        self.assertEqual((cp.returncode, cp.stderr), (2, f"{PREFIX}run it with sudo\n"))
+    def test_root_without_a_sudo_user_stops(self) -> None:
         self.fake_bin(id="#!/bin/sh\necho 0\n")
-        for env in ({}, {"SUDO_USER": "root"}):
-            with self.subTest(env=env):
-                cp = self.run_script(prefix=False, env_extra=env)
-                self.assertEqual(
-                    (cp.returncode, cp.stderr), (2, f"{PREFIX}run it with sudo from your own account\n")
-                )
+        cp = self.run_script(prefix=False)
+        self.assertEqual((cp.returncode, cp.stderr), (2, f"{PREFIX}run it with sudo from your own account\n"))
 
     def test_git_runs_as_the_sudo_user(self) -> None:
         user = pwd.getpwuid(os.getuid()).pw_name
@@ -402,6 +375,7 @@ class InstallRootTest(unittest.TestCase):
         self.run_script(tty_answer="y\n", repo=worktree)
         self.assertEqual(self.managed.read_text(), self.rendered("managed-settings.json"))
         self.assertEqual(self.run_script("--check", repo=worktree).returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

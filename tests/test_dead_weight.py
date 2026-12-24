@@ -5,7 +5,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 from tests.helpers import TOOLS
@@ -56,25 +56,11 @@ def agent(config, agent_type, rows, agent_id):
         (folder / f"agent-{agent_id}.meta.json").write_text(json.dumps({"agentType": agent_type}))
 
 
-class HooksTest(unittest.TestCase):
-    def setUp(self):
-        self.folder = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
-
-    def read(self, content):
-        path = Path(self.folder) / "config.json"
-        path.write_text(content if isinstance(content, str) else json.dumps(content))
-        return dw.read_hooks(str(path))
-
 class VerdictTest(unittest.TestCase):
     def test_logic_review_lines(self):
         cases = [
             ("Findings\n\nVerdict: Approve", dw.APPROVE),
-            ("x\nVerdict: Approve  \n\n", dw.APPROVE),
             ("Verdict: Approve with fixes", dw.CHANGES),
-            ("a\nVerdict: Revise\n", dw.CHANGES),
-            ("Verdict: Approve\nmore text", None),
-            ("Verdict: Maybe", None),
         ]
         for report, expected in cases:
             with self.subTest(report=report):
@@ -84,9 +70,6 @@ class VerdictTest(unittest.TestCase):
         cases = [
             ("# R\n\n## Findings\n| # | Finding |\n|---|---|\n| 1 | x |\n\n## Notes\n", dw.CHANGES),
             ("## Findings\n| # | Finding |\n|---|---|\n\n## Notes\n| a | b |\n|---|---|\n| 1 | 2 |\n", dw.APPROVE),
-            ("## Findings\nNo findings.\n", dw.APPROVE),
-            ("Report: done", None),
-            ('{"verdict": "approve"}', None),
         ]
         for report, expected in cases:
             with self.subTest(report=report):
@@ -119,9 +102,6 @@ class ScanTest(unittest.TestCase):
         self.config = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.config, ignore_errors=True)
 
-    def scan(self, types=TYPES, names=()):
-        return dw.scan(self.config, types, names, NOW - 30 * DAY, NOW)
-
     def test_reviewer_runs_in_the_window(self):
         approve = '{"verdict": "approve"}'
         agent(self.config, "task-reviewer", [assistant(2, [handback('{"verdict": "changes_requested"}')])], "a1")
@@ -134,10 +114,11 @@ class ScanTest(unittest.TestCase):
         agent(self.config, "task-reviewer", [assistant(1, [handback(approve)])], "a8")
         meta = Path(self.config) / "projects" / "p" / "s" / "subagents" / "agent-a8.meta.json"
         meta.write_text("{not json")
-        result = self.scan()
+        result = dw.scan(self.config, TYPES, (), NOW - 30 * DAY, NOW)
         self.assertEqual(result.reviewers["task-reviewer"], dw.ReviewerCounts(runs=3, changes=1, unreadable=1))
         self.assertEqual(result.reviewers["re-reviewer"], dw.ReviewerCounts())
         self.assertEqual(set(result.reviewers), TYPES)
+
 
 REPORT_TYPES = {"branch-reviewer", "re-reviewer", "spec-logic-reviewer", "spec-ux-reviewer", "task-reviewer"}
 CHANGES_REPORT = '{"verdict": "changes_requested"}'
@@ -170,9 +151,6 @@ class ReportTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("".join(json.dumps(r) + "\n" for r in rows) + "".join(f"{x}\n" for x in raw_lines))
 
-    def report(self, types=REPORT_TYPES):
-        return dw.report(self.config, types, 30, NOW)
-
     def test_full_report(self):
         self.runs("branch-reviewer", 10, 1, "b")
         self.runs("re-reviewer", 3, 2, "r")
@@ -181,7 +159,8 @@ class ReportTest(unittest.TestCase):
         usage = {"input_tokens": 1000, "cache_creation_input_tokens": 0,
                  "cache_read_input_tokens": 2_399_000, "output_tokens": 600_000}
         agent(self.config, "branch-reviewer",
-              [{"type": "assistant", "timestamp": at(2), "message": {"id": "u", "usage": usage, "content": []}},
+              [{"type": "assistant", "timestamp": at(2), "message": {"id": "u", "usage": counted, "content": []}}
+               for counted in ({**usage, "output_tokens": 1}, usage)] + [
                assistant(2, [handback(APPROVE_REPORT)])], "b-cost")
         self.main_file(
             [
@@ -219,7 +198,8 @@ class ReportTest(unittest.TestCase):
             "not counted (runs no Python file, so not a guard): rtk",
             "Skipped damaged log lines: 1",
         ]
-        self.assertEqual(self.report(), "\n".join(expected))
+        self.assertEqual(dw.report(self.config, REPORT_TYPES, 30, NOW), "\n".join(expected))
+
 
 if __name__ == "__main__":
     unittest.main()

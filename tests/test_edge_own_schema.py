@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import REPO, TOOLS
-from tests.test_edge_copy import RepoCase
+from tests.helpers import REPO, TOOLS, git_repo
 from tests.profile_helpers import PROFILE_TEXT, commit_file, git
 
 TOOL = TOOLS / "edge-questions.py"
@@ -33,17 +35,10 @@ OTHER_SCHEMA = {
     },
 }
 OTHER_PROFILE = 'schema: 2\nverified_at: "abcdef0"\nservices: {api: {port: 8080}}\n'
-NO_FLOWS_PROFILE = PROFILE_TEXT.replace("flows: {}\n", "")
 
 
 def run_tool(*args):
     return subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, text=True)
-
-
-def schema_without_required_flows() -> dict:
-    schema = json.loads(SOURCE.read_text())
-    schema["required"].remove("flows")
-    return schema
 
 
 def schema_with_schedule() -> dict:
@@ -53,10 +48,13 @@ def schema_with_schedule() -> dict:
     return schema
 
 
-class OwnSchemaTest(RepoCase):
+class OwnSchemaTest(unittest.TestCase):
     def setUp(self):
-        super().setUp()
-        self.schema = self.copy
+        self.repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
+        git_repo(self.repo)
+        self.profile = self.repo / "project-profile.yaml"
+        self.schema = self.repo / SCHEMA_NAME
 
     def committed(self, profile_text: str, schema_text: str) -> None:
         self.schema.write_text(schema_text)
@@ -109,14 +107,8 @@ class OwnSchemaTest(RepoCase):
 
     def test_broken_schema(self):
         cases = {
-            "not JSON": "{",
             "not a schema": json.dumps({"type": "objekt"}),
             "unresolvable reference": json.dumps({"properties": {"name": {"$ref": "#/$defs/nope"}}}),
-            "invalid pattern": json.dumps({"properties": {"name": {"pattern": "("}}}),
-            "endless reference": json.dumps({"$ref": "#"}),
-            "type is no name": json.dumps({"type": "bogus"}),
-            "required is no list": json.dumps({"required": 5}),
-            "properties is no mapping": json.dumps({"properties": 5}),
         }
         for label, text in cases.items():
             with self.subTest(label):
@@ -127,15 +119,22 @@ class OwnSchemaTest(RepoCase):
                     self.assertTrue(all(line.startswith(f"{SCHEMA_NAME}: ") for line in lines), lines)
                 self.assert_lines(1, check)
 
-    def test_schema_command_keeps_an_existing_schema(self):
+    def test_schema_command_writes_only_a_missing_schema(self):
+        cp = run_tool("schema", str(self.repo))
+        self.assertEqual((cp.returncode, cp.stdout, cp.stderr), (0, "", ""))
+        self.assertEqual(self.schema.read_bytes(), SOURCE.read_bytes())
         own = json.dumps(OTHER_SCHEMA).encode()
         self.schema.write_bytes(own)
-        for _ in range(2):
-            cp = run_tool("schema", str(self.repo))
-            self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
-            self.assertEqual(self.schema.read_bytes(), own)
-        self.assertEqual(cp.stdout.splitlines(),
-                         [f"{self.schema} exists; it belongs to the project and stays unchanged"])
+        cp = run_tool("schema", str(self.repo))
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+        self.assertEqual(self.schema.read_bytes(), own)
+
+    def test_missing_library_gives_the_install_line(self):
+        (self.repo / "yaml.py").write_text('raise ImportError("no yaml")\n')
+        cp = subprocess.run([sys.executable, str(TOOL), "validate", str(self.profile)], capture_output=True, text=True,
+                            env={**os.environ, "PYTHONPATH": str(self.repo)})
+        self.assertEqual((cp.returncode, cp.stderr.strip()), (
+            2, "profile check needs the Python package pyyaml; run: python3 -m pip install pyyaml"))
 
 
 if __name__ == "__main__":

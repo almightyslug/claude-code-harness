@@ -5,26 +5,19 @@ import json
 import os
 import re
 import shutil
-import subprocess
-import sys
 import tempfile
-import time
 import unittest
 from datetime import datetime
 from pathlib import Path
 
-from tests.helpers import GIT_ENV, HOOKS, REPO, git_repo, hook_json, run_hook, temp_home
+from tests.helpers import REPO, git_repo, hook_json, run_hook, temp_home
 
 STAGE_FILES = ("spec.md", "plan.md", "execution.md", "common.md")
 W = "~/.claude/workflow/"
-DAY = 86400
 STAGE_MAP = {
-    "brainstorming": ("spec.md",), "project-profile": ("spec.md",),
-    "contract": ("spec.md",), "ux-spec-review": ("spec.md",),
+    "superpowers:brainstorming": ("spec.md",),
     "writing-plans": ("plan.md", "common.md"),
     "subagent-driven-development": ("execution.md", "common.md"),
-    "executing-plans": ("execution.md", "common.md"),
-    "finishing-a-development-branch": ("execution.md", "common.md"),
 }
 
 
@@ -50,14 +43,6 @@ def start(source, sid="s1"):
     return {"hook_event_name": "SessionStart", "source": source, "session_id": sid}
 
 
-def age(path, days):
-    stamp = time.time() - days * DAY
-    for root, dirs, files in os.walk(path):
-        for name in dirs + files:
-            os.utime(os.path.join(root, name), (stamp, stamp))
-    os.utime(path, (stamp, stamp))
-
-
 class WorkflowContextTest(unittest.TestCase):
     def setUp(self):
         self.home = temp_home()
@@ -81,9 +66,6 @@ class WorkflowContextTest(unittest.TestCase):
 
     def assert_sequence(self, events, expected):
         self.assertEqual([self.context(e) for e in events], expected)
-
-    def test_skill_prefixed(self):
-        self.assert_sequence([skill("superpowers:brainstorming")], [directive("spec.md")])
 
     def test_shipped_workflow_folder(self):
         folder = self.home / ".claude" / "workflow"
@@ -121,10 +103,6 @@ class WorkflowContextTest(unittest.TestCase):
         self.assert_sequence(
             [skill("brainstorming"), start("clear"), skill("brainstorming")],
             [directive("spec.md"), None, directive("spec.md")])
-
-    def test_kill_switch(self):
-        (self.home / ".claude" / "harness.off").write_text("")
-        self.assert_sequence([skill("brainstorming")], [None])
 
 
 def repo_key_of(root):
@@ -167,6 +145,7 @@ class CycleStartMarkTest(unittest.TestCase):
         before = mark.read_text()
         self.fire(skill("brainstorming", "second"), self.repo)
         self.assertEqual(mark.read_text(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

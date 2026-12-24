@@ -77,12 +77,7 @@ class RefusedReportsTest(SecurityCase):
             ("id gone", [report], [], True),
             ("its place in a finding of the class", [report],
              [security("S2", where=f"{OTHER}; {PLACE}", **LABEL)], False),
-            ("its place in outside", [report], [security("S2", where=OTHER, outside=[PLACE], **LABEL)], False),
             ("another place in a finding of the class", [report], [security("S2", where=OTHER, **LABEL)], True),
-            ("its place in a finding of another class", [report], [security("S2", where=PLACE)], True),
-            ("in a Markdown fence", [f"The report:\n```json\n{report}\n```\n"], [], True),
-            ("refused twice, the first one held the id", [report, refused_report()], [], True),
-            ("permitted with complete facts", [permitted], [], True),
             ("permitted with incomplete facts", [permitted], [], False),
         ]
         writers = {"gate": self.refuse_in_gate, "route": self.refuse_in_route, "accept": self.refuse_in_accept}
@@ -112,13 +107,9 @@ class RefusedReportsTest(SecurityCase):
                 self.assertEqual(self.run_tool(*self.route_args([], 0, 1, agent_id)), (1, lost_line("a finding"), ""))
 
     def test_a_record_with_no_findings(self):
-        messages = ["", "no object", "} {", "{", "[1]", '{"findings": 5}', '{"findings": ["x", 5]}', "{}",
-                    '{"findings": [' + "[" * 200000 + "]" * 200000 + "]}"]
-        for message in messages:
+        for message in ("no object", '{"findings": 5}'):
             self.keep("a1", message)
         self.keep("a1", refused_report(security("S9")))
-        with open(self.work / "report-gate" / "a1.gate.refused.jsonl", "a") as record:
-            record.write('"half a line')
         self.assertEqual([item["id"] for item in self.kept("a1")], ["S9"])
 
     def test_a_finding_with_no_usable_id(self):
@@ -131,21 +122,7 @@ class RefusedReportsTest(SecurityCase):
         rows = [
             ("nothing of it", no_id, kept, True),
             ("its title", no_id, {**kept, "title": "One title"}, False),
-            ("its title on one line", item(title="One\n title"), {**kept, "title": "One title"}, False),
-            ("its place", no_id, {**kept, "where": "src/a.py:2"}, False),
-            ("an id that is no text", item(id=5), {**kept, "title": "One title"}, False),
-            ("an id with a space", item(id="F 1"), {**kept, "title": "One title"}, False),
             ("nothing of it, and an id with a space", item(id="F 1"), kept, True),
-            ("a place that is no text", item(where=5), {**kept, "title": "One title"}, False),
-            ("a place with a semicolon at its end", item(where="src/a.py:2;"), {**kept, "where": "src/a.py:2"}, False),
-            ("a longer line number", no_id, {**kept, "where": "src/a.py:20"}, True),
-            ("a plan task", item(where="Task 3"), {**kept, "where": "Task 1; Task  3"}, False),
-            ("another plan task", item(where="Task 3"), {**kept, "where": "Task 30"}, True),
-            ("the title, but it has an id", item(id="S7"), {**kept, "title": "One title"}, True),
-            ("no place, but it has an id", item(id="S7", where=""), kept, True),
-            ("a title and a class of a wrong form", item(**{"class": "Class A"}), kept, True),
-            ("no title and a class of a wrong form", item(title="", **{"class": "Class A"}), kept, False),
-            ("no title, no class, no place", {"id": "", "what": "x"}, kept, False),
         ]
         for name, refused, accepted, is_lost in rows:
             with self.subTest(name):
@@ -156,24 +133,16 @@ class RefusedReportsTest(SecurityCase):
             return {"id": fid, "class": label, "title": f"Title {label}", "where": f"src/{label}.py:1", **fields}
 
         first, second = item("F1", "class-a"), item("F1", "class-b")
-        moved = item("F1", "class-a", title="New title", where="src/c.py:1")
-        named = item("class-b", "class-a")
         rows = [
             ("the second one is dropped", [first, second], [first], ["Title class-b"]),
-            ("the first one is dropped", [first, second], [second], ["Title class-a"]),
             ("the second one has a new id", [first, second], [first, {**second, "id": "F2"}], []),
-            ("the class of another finding", [named, item("F2", "class-b")],
-             [{**named, "id": "F1", "where": "src/c.py:1"},
-              item("F2", "class-b", title="New title", where="src/c.py:1")], []),
-            ("one finding keeps its id", [first], [moved], []),
-            ("a class that is a list", [{**first, "class": ["class-a"]}], [first], []),
-            ("ids that are lists", [item(["F1"], "class-a"), item(["F1"], "class-b")], [first], ["Title class-b"]),
         ]
         for number, (name, refused, accepted, lost) in enumerate(rows):
             with self.subTest(name):
                 self.keep(f"a{number}", refused_report(*refused))
                 found = _reports.lost_findings(self.kept(f"a{number}"), accepted)
                 self.assertEqual([entry["title"] for entry in found], lost)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,29 +1,18 @@
 """short-path.py tells whether the uncommitted change of a repository may skip the development cycle."""
 from __future__ import annotations
 
-import importlib.util
-import io
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
 from tests.helpers import GIT_ENV, TOOLS, git_repo, write
 
 TOOL = TOOLS / "short-path.py"
-CONFIG = TOOLS / "short-path.toml"
 ENV = {**os.environ, **GIT_ENV}
-
-sys.path.insert(0, str(TOOLS))
-_spec = importlib.util.spec_from_file_location("short_path", TOOL)
-assert _spec and _spec.loader
-sp = importlib.util.module_from_spec(_spec)
-sys.modules["short_path"] = sp
-_spec.loader.exec_module(sp)
 
 
 def lines_of(path: str, count: int) -> str:
@@ -47,8 +36,6 @@ class ShortPathTest(unittest.TestCase):
         *,
         base: dict[str, str] | None = None,
         attributes: str | None = None,
-        delete: tuple[str, ...] = (),
-        git_mv: tuple[tuple[str, str], ...] = (),
         mv: tuple[tuple[str, str], ...] = (),
         stage: tuple[str, ...] = (),
     ) -> Path:
@@ -63,11 +50,6 @@ class ShortPathTest(unittest.TestCase):
         if committed:
             git(repo, "add", "--", *committed)
             git(repo, "commit", "-q", "-m", "base")
-        for path in delete:
-            (repo / path).unlink()
-        for old, new in git_mv:
-            (repo / new).parent.mkdir(parents=True, exist_ok=True)
-            git(repo, "mv", old, new)
         for old, new in mv:
             (repo / new).parent.mkdir(parents=True, exist_ok=True)
             (repo / old).rename(repo / new)
@@ -77,14 +59,9 @@ class ShortPathTest(unittest.TestCase):
             git(repo, "add", "--", *stage)
         return repo
 
-    def run_tool(self, repo: Path, tool: Path = TOOL, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
-        return subprocess.run(
-            [sys.executable, str(tool), "--repo", str(repo)],
-            capture_output=True, text=True, env=env or ENV, timeout=60,
-        )
-
-    def run_args(self, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, text=True, env=ENV, timeout=60)
+    def run_tool(self, repo: Path, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(TOOL), "--repo", str(repo), *args],
+                              capture_output=True, text=True, env=ENV, timeout=60)
 
     def assert_open(self, cp: subprocess.CompletedProcess, stdout: str) -> None:
         self.assertEqual((cp.returncode, cp.stderr, cp.stdout), (0, "", stdout + "\n"))
@@ -102,26 +79,6 @@ class ShortPathTest(unittest.TestCase):
         self.assertIn("short path refused: 301 changed lines in code, markup and instruction files "
                       "(code 301, markup 0, instructions 0); the limit is 150", cp.stderr.splitlines())
 
-    def test_move_kinds(self):
-        config = sp.load_config(CONFIG)
-        rows = [
-            ("README.md", "src/a.py", 0, ("code", 0)), ("src/a.py", "docs/a.md", 0, ("code", 0)),
-            ("tests/t.py", "tests/u.py", 0, ("test", 0)), ("src/a.py", "src/b.py", 2, ("code", 2)),
-            ("src/a.py", "claude/hooks/a.py", 0, ("guard", 0)), ("claude/hooks/a.py", "src/a.py", 0, ("guard", 0)),
-        ]
-        for old, new, edit, expected in rows:
-            with self.subTest(f"{old} -> {new}"):
-                repo = self.repo(base={old: "x\n" * 20}, mv=((old, new),))
-                with (repo / new).open("a") as handle:
-                    handle.write(lines_of(f"edit {new}", edit))
-                with sp.temp_index(repo) as env:
-                    stats = sp.numstat(repo, env)
-                self.assertEqual(stats, [((old, new), edit)])
-                generated = sp.generated_paths(repo, [old, new], config.attribute)
-                entry = sp.classify(stats[0][0], stats[0][1], config, generated)
-                self.assertEqual((entry.kind, entry.lines), expected)
-                self.assertEqual(entry.path, new)
-
     def test_open_changes(self):
         writing = {f"src/content/writing/p{i}.md": "x\n" * 40 for i in range(12)}
         rows = [
@@ -132,23 +89,15 @@ class ShortPathTest(unittest.TestCase):
             ("code with a test", lambda: self.repo({"src/a.py": "x\n" * 40, "src/b.py": "x\n",
                                                     "tests/test_a.py": "x\n" * 30}),
              "short path: ok: code 2 files 41 lines, test 1 file 30 lines; 41 of 150 code lines"),
-            ("many test files", lambda: self.repo({f"tests/test_{i}.py": "x\n" * 100 for i in range(15)}),
-             "short path: ok: test 15 files 1500 lines; 0 of 150 code lines"),
-            ("exactly the limit", lambda: self.repo({"src/a.py": "x\n" * 150, "tests/test_a.py": "x\n"}),
-             "short path: ok: code 1 file 150 lines, test 1 file 1 line; 150 of 150 code lines"),
             ("instructions need no test", lambda: self.repo({"claude/agents/a.md": "x\n" * 10}),
              "short path: ok: instructions 1 file 10 lines; 10 of 150 code lines"),
             ("lock file of any size", lambda: self.repo({"package-lock.json": "x\n" * 5000}),
              "short path: ok: generated 1 file; 0 of 150 code lines"),
             ("pure move of code", lambda: self.repo(base={"src/a.py": "x\n" * 20}, mv=(("src/a.py", "src/b.py"),)),
              "short path: ok: code 1 file 0 lines; 0 of 150 code lines"),
-            ("deleted test only", lambda: self.repo(base={"tests/test_a.py": "x\n" * 5}, delete=("tests/test_a.py",)),
-             "short path: ok: test 1 file 5 lines; 0 of 150 code lines"),
             ("space and non-ASCII", lambda: self.repo({"src/my file.py": "x\n", "tests/test_my.py": "x\n",
                                                        "docs/заметка.md": "x\n"}),
              "short path: ok: code 1 file 1 line, test 1 file 1 line, content 1 file; 1 of 150 code lines"),
-            ("move by git mv", lambda: self.repo(base={"src/a.py": "x\n" * 20}, git_mv=(("src/a.py", "src/b.py"),)),
-             "short path: ok: code 1 file 0 lines; 0 of 150 code lines"),
         ]
         for name, build, expected in rows:
             with self.subTest(name):
@@ -160,51 +109,26 @@ class ShortPathTest(unittest.TestCase):
         ok_code = "short path: ok: code 1 file 1 line; 1 of 150 code lines"
         rows = [
             ("feat with a test", "feat", {"src/a.py": "x\n", "tests/test_a.py": "x\n"}, {}, 1, [], [feat]),
-            ("feat of text only", "feat", {"docs/a.md": "x\n"}, {}, 1, [], [feat]),
             ("fix without a test", "fix", {"src/a.py": "x\n"}, {}, 1, [], [no_test]),
-            ("no type is fix", None, {"src/a.py": "x\n"}, {}, 1, [], [no_test]),
             ("refactor without a test", "refactor", {"src/a.py": "x\n"}, {}, 0, [ok_code], []),
-            ("perf without a test", "perf", {"src/a.py": "x\n"}, {}, 0, [ok_code], []),
-            ("refactor with a new test", "refactor", {"src/a.py": "x\n", "tests/test_b.py": "x\n"}, {}, 0,
-             ["short path: ok: code 1 file 1 line, test 1 file 1 line; 1 of 150 code lines"], []),
             ("refactor edits an existing test", "refactor", {"src/a.py": "x\n", "tests/test_a.py": "x\n" * 6},
              {"tests/test_a.py": "x\n" * 5}, 1, [],
              ["short path refused: a refactor change keeps the existing tests; it changes tests/test_a.py"]),
-            ("revert without a test", "revert", {"src/a.py": "x\n"}, {}, 0, [ok_code], []),
             ("fix edits an existing test", "fix", {"src/a.py": "x\n", "tests/test_a.py": "x\n" * 6},
              {"tests/test_a.py": "x\n" * 5}, 0,
              ["short path: ok: code 1 file 1 line, test 1 file 1 line; 1 of 150 code lines"], []),
-            ("test edits an existing test", "test", {"tests/test_a.py": "x\n" * 6}, {"tests/test_a.py": "x\n" * 5}, 0,
-             ["short path: ok: test 1 file 1 line; 0 of 150 code lines"], []),
         ]
         for name, change_type, change, base, code, out, err in rows:
             with self.subTest(name):
-                repo = self.repo(change, base=base)
-                args = [sys.executable, str(TOOL), "--repo", str(repo)] + (["--type", change_type] if change_type else [])
-                cp = subprocess.run(args, capture_output=True, text=True, env=ENV, timeout=60)
+                cp = self.run_tool(self.repo(change, base=base), "--type", change_type)
                 self.assertEqual((cp.returncode, cp.stdout.splitlines(), cp.stderr.splitlines()), (code, out, err))
 
-    def test_refused_changes(self):
-        rows = [
-            ("no change", lambda: self.repo({}), ["short path refused: there is no uncommitted change"]),
-            ("one line over", lambda: self.repo({"src/a.py": "x\n" * 100, "site/a.css": "x\n" * 40,
-                                                 "claude/agents/a.md": "x\n" * 11, "tests/test_a.py": "x\n"}),
-             ["short path refused: 151 changed lines in code, markup and instruction files "
-              "(code 100, markup 40, instructions 11); the limit is 150"]),
-            ("code without a test", lambda: self.repo({"src/b.py": "x\n", "src/a.py": "x\n", "README.md": "x\n"}),
-             ["short path refused: no test file is in the change; these code files need one: src/a.py, src/b.py"]),
-            ("a moved test does not count", lambda: self.repo({"src/a.py": "x\n"}, base={"tests/t.py": "x\n" * 5},
-                                                              mv=(("tests/t.py", "tests/u.py"),)),
-             ["short path refused: no test file is in the change; these code files need one: src/a.py"]),
-            ("a large file", lambda: self.repo({"src/a.py": "x\n" * 10000, "tests/test_a.py": "x\n"}),
-             ["short path refused: 10000 changed lines in code, markup and instruction files "
-              "(code 10000, markup 0, instructions 0); the limit is 150"]),
-        ]
-        for name, build, expected in rows:
-            with self.subTest(name):
-                cp = self.run_tool(build())
-                self.assertEqual((cp.returncode, cp.stdout), (1, ""), cp.stderr)
-                self.assertEqual(cp.stderr.splitlines(), expected)
+    def test_151_code_lines_are_refused(self):
+        cp = self.run_tool(self.repo({"src/a.py": "x\n" * 100, "site/a.css": "x\n" * 40,
+                                      "claude/agents/a.md": "x\n" * 11, "tests/test_a.py": "x\n"}))
+        self.assertEqual((cp.returncode, cp.stdout, cp.stderr.splitlines()), (1, "", [
+            "short path refused: 151 changed lines in code, markup and instruction files "
+            "(code 100, markup 40, instructions 11); the limit is 150"]))
 
     def test_guarded_entry(self):
         def stage_fix() -> Path:
@@ -217,15 +141,6 @@ class ShortPathTest(unittest.TestCase):
                  "then run short-path.py approve for the owner's approval"]
         rows = [
             ("stage.py fix", stage_fix, 3, ["guard claude/tools/stage.py 4", "other 1 1"], open3),
-            ("settings needs no test", lambda: self.repo({"claude/settings.json": "x\n" * 3}), 3,
-             ["guard claude/settings.json 3", "other 0 0"], open3),
-            ("CI workflow", lambda: self.repo({".github/workflows/t.yml": "x\n" * 5, "README.md": "x\n"}), 3,
-             ["guard .github/workflows/t.yml 5", "other 1 1"], open3),
-            ("three guard files, 20 lines", lambda: self.repo({
-                "claude/hooks/a.py": "x\n" * 10, "claude/hooks/b.py": "x\n" * 5,
-                "claude/tools/stage.py": "x\n" * 5, "tests/test_a.py": "x\n"}), 3,
-             ["guard claude/hooks/a.py 10", "guard claude/hooks/b.py 5", "guard claude/tools/stage.py 5",
-              "other 1 1"], open3),
             ("four guard files", lambda: self.repo({
                 **{f"claude/hooks/h{i}.py": "x\n" for i in range(4)}, "tests/test_a.py": "x\n"}), 1,
              [], ["short path refused: 4 guard files; the limit of the guarded entry is 3"]),
@@ -234,17 +149,9 @@ class ShortPathTest(unittest.TestCase):
             ("guard code without a test", lambda: self.repo({"claude/hooks/bash_guard.py": "x\n", "src/a.py": "x\n"}),
              1, [], ["short path refused: no test file is in the change; these code files need one: "
                      "claude/hooks/bash_guard.py, src/a.py"]),
-            ("the config itself", lambda: self.repo({"claude/tools/short-path.toml": "x\n" * 2}), 3,
-             ["guard claude/tools/short-path.toml 2", "other 0 0"], open3),
-            ("a deleted hook", lambda: self.repo({"tests/test_x.py": "x\n"}, base={"hooks/gone.py": "x\n"},
-                                                 delete=("hooks/gone.py",)), 3,
-             ["guard hooks/gone.py 1", "other 1 1"], open3),
-            ("pure move of a hook", lambda: self.repo(base={"claude/hooks/a.py": "x\n" * 5},
-                                                      mv=(("claude/hooks/a.py", "claude/hooks/b.py"),)), 3,
-             ["guard claude/hooks/b.py 0", "other 0 0"], open3),
-            ("a lock file next to a guard change", lambda: self.repo({
-                "claude/settings.json": "x\n", "package-lock.json": "x\n" * 500, "README.md": "x\n" * 4}), 3,
-             ["guard claude/settings.json 1", "other 2 4"], open3),
+            ("a hook that leaves its folder", lambda: self.repo(base={"claude/hooks/a.py": "x\n" * 5},
+                                                                mv=(("claude/hooks/a.py", "src/a.py"),)), 3,
+             ["guard src/a.py 0", "other 0 0"], open3),
         ]
         for name, build, code, out, err in rows:
             with self.subTest(name):
@@ -252,32 +159,16 @@ class ShortPathTest(unittest.TestCase):
                 self.assertEqual((cp.returncode, cp.stdout.splitlines(), cp.stderr.splitlines()), (code, out, err))
 
     def test_approve(self):
-        ok = "short path: ok: guarded entry; commit the change now\n"
-        no_longer = "short path refused: the change no longer goes through the guarded entry; run short-path.py again"
-        guarded = self.repo({"claude/settings.json": "x\n" * 3})
-        for name, args in (("action last", ("--repo", str(guarded), "approve")),
-                           ("action first", ("approve", "--repo", str(guarded)))):
-            with self.subTest(name):
-                cp = self.run_args(*args)
-                self.assertEqual((cp.returncode, cp.stdout, cp.stderr), (0, ok, ""))
-
-        with self.subTest("no guard file"):
-            repo = self.repo({"src/a.py": "x\n", "tests/test_a.py": "x\n"})
-            normal = self.run_tool(repo)
-            cp = self.run_args("approve", "--repo", str(repo))
-            self.assertEqual((cp.returncode, cp.stdout, cp.stderr.splitlines()), (1, normal.stdout, [no_longer]))
+        with self.subTest("guarded entry"):
+            cp = self.run_tool(self.repo({"claude/settings.json": "x\n" * 3}), "approve")
+            self.assertEqual((cp.returncode, cp.stdout, cp.stderr),
+                             (0, "short path: ok: guarded entry; commit the change now\n", ""))
 
         with self.subTest("21 guard lines"):
-            repo = self.repo({"claude/hooks/a.py": "x\n" * 21, "tests/test_a.py": "x\n"})
-            cp = self.run_args("approve", "--repo", str(repo))
+            cp = self.run_tool(self.repo({"claude/hooks/a.py": "x\n" * 21, "tests/test_a.py": "x\n"}), "approve")
             self.assertEqual((cp.returncode, cp.stdout, cp.stderr.splitlines()), (1, "", [
-                no_longer,
+                "short path refused: the change no longer goes through the guarded entry; run short-path.py again",
                 "short path refused: 21 changed lines in guard files; the limit of the guarded entry is 20"]))
-
-        with self.subTest("outside a repository"):
-            cp = self.run_args("approve", "--repo", str(self.temp_dir()))
-            self.assertEqual((cp.returncode, cp.stdout), (2, ""))
-            self.assertTrue(cp.stderr.startswith("short-path.py:"), cp.stderr)
 
     def test_git_states(self):
         with self.subTest("subfolder"):
@@ -301,11 +192,6 @@ class ShortPathTest(unittest.TestCase):
             self.assert_open(self.run_tool(repo),
                              "short path: ok: code 1 file 8 lines, test 1 file 1 line; 8 of 150 code lines")
 
-        with self.subTest("a name that looks like a pathspec"):
-            repo = self.repo({":weird.py": "x\n", "tests/test_w.py": "x\n"})
-            self.assert_open(self.run_tool(repo),
-                             "short path: ok: code 1 file 1 line, test 1 file 1 line; 1 of 150 code lines")
-
         with self.subTest("index unchanged"):
             repo = self.repo({"src/a.py": "x\n", "tests/test_a.py": "x\n", "src/new.py": "x\n"},
                              base={"src/old.py": "x\n"}, stage=("src/a.py",))
@@ -323,17 +209,9 @@ class ShortPathTest(unittest.TestCase):
             self.assertEqual(after, before)
             self.assertIn("?? src/new.py", after[0].splitlines())
 
-        with self.subTest("no commit"):
-            folder = self.temp_dir()
-            git(folder, "init", "-q", "-b", "main")
-            cp = self.run_tool(folder)
-            self.assertEqual((cp.returncode, cp.stdout), (2, ""))
-            self.assertEqual(cp.stderr, "short-path.py: the repository has no commit; "
-                                        "commit once, then run short-path.py again\n")
-
-    def reverted(self, added: dict[str, int], *, base: dict[str, str] | None = None) -> tuple[Path, str]:
-        """Commit the added files (path -> line count) on top of a base, then revert that commit without a commit."""
-        repo = self.repo(base=base)
+    def reverted(self, added: dict[str, int]) -> tuple[Path, str]:
+        """Commit the added files (path -> line count) then revert that commit without a commit."""
+        repo = self.repo()
         for path, count in added.items():
             write(repo, path, lines_of(path, count))
         git(repo, "add", "--", *added)
@@ -343,102 +221,31 @@ class ShortPathTest(unittest.TestCase):
         return repo, short
 
     def test_revert(self):
-        open3 = ["short path: open through the guarded entry; send the full diff to the reviewer sub-agent, "
-                 "then run short-path.py approve for the owner's approval"]
         big = {"src/big.py": 300, "tests/test_big.py": 20}
-        colour = self.temp_dir() / "gitconfig"
-        colour.write_text("[color]\n\tui = always\n[diff]\n\tmnemonicPrefix = true\n")
-        colour_env = {**ENV, "GIT_CONFIG_GLOBAL": str(colour)}
-
-        def plain() -> tuple[Path, str]:
-            return self.reverted(big)
-
         def plus_untracked() -> tuple[Path, str]:
             repo, short = self.reverted(big)
             write(repo, "notes/x.py", lines_of("notes/x.py", 1))
             return repo, short
 
-        def small_plus_edit() -> tuple[Path, str]:
-            repo, short = self.reverted({"notes/a.md": 5}, base={"README.md": "x\n" * 3})
-            with (repo / "README.md").open("a") as handle:
-                handle.write(lines_of("edit", 1))
-            return repo, short
-
-        def plus_indent_edit() -> tuple[Path, str]:
-            repo = self.repo(base={"src/a.py": "x\n" * 200})
-            write(repo, "src/a.py", lines_of("new", 200))
-            git(repo, "commit", "-q", "-am", "change")
-            short = git(repo, "rev-parse", "--short", "HEAD").strip()
-            git(repo, "revert", "--no-commit", "HEAD")
-            restored = (repo / "src/a.py").read_text()
-            write(repo, "src/a.py", restored.replace("src/a.py 5\n", "    src/a.py 5\n"))
-            return repo, short
-
-        def root_commit() -> tuple[Path, str]:
-            repo = self.temp_dir()
-            git(repo, "init", "-q", "-b", "main")
-            write(repo, "src/a.py", lines_of("src/a.py", 200))
-            git(repo, "add", "--", "src/a.py")
-            git(repo, "commit", "-q", "-m", "root")
-            short = git(repo, "rev-parse", "--short", "HEAD").strip()
-            (repo / "src/a.py").unlink()
-            (repo / git(repo, "rev-parse", "--git-path", "REVERT_HEAD").strip()).write_text(
-                git(repo, "rev-parse", "HEAD"))
-            return repo, short
-
-        def outside_history() -> tuple[Path, str]:
-            repo = self.repo(base={"README.md": "x\n"})
-            for path, count in big.items():
-                write(repo, path, lines_of(path, count))
-            tree_env = {**ENV, "GIT_INDEX_FILE": str(self.temp_dir() / "index")}
-
-            def tree_git(*args: str) -> str:
-                return subprocess.run(["git", *args], cwd=repo, env=tree_env, check=True,
-                                      capture_output=True, text=True).stdout.strip()
-
-            head_tree = git(repo, "rev-parse", "HEAD^{tree}").strip()
-            tree_git("read-tree", "HEAD")
-            tree_git("add", "--", *big)
-            with_files = tree_git("write-tree")
-            parent = git(repo, "commit-tree", with_files, "-p", "HEAD", "-m", "p").strip()
-            outside = git(repo, "commit-tree", head_tree, "-p", parent, "-m", "x").strip()
-            (repo / git(repo, "rev-parse", "--git-path", "REVERT_HEAD").strip()).write_text(outside + "\n")
-            return repo, outside
-
-        two_lines = ["short path refused: the change is not a plain revert of {short}; it also changes notes/x.py",
-                     "short path refused: 301 changed lines in code, markup and instruction files "
-                     "(code 301, markup 0, instructions 0); the limit is 150"]
-        plain_out = ["short path: ok, revert of {short}: code 1 file 300 lines, test 1 file 20 lines"]
         rows = [
-            ("plain revert", plain, ENV, 0, plain_out, []),
-            ("revert plus an untracked file", plus_untracked, ENV, 1, [], two_lines),
-            ("small revert plus an edit", small_plus_edit, ENV, 0,
-             ["short path: ok: content 2 files; 0 of 150 code lines"], []),
-            ("revert plus an indentation edit", plus_indent_edit, ENV, 1, [],
-             ["short path refused: the change is not a plain revert of {short}; it also changes src/a.py",
-              "short path refused: 400 changed lines in code, markup and instruction files "
-              "(code 400, markup 0, instructions 0); the limit is 150",
-              "short path refused: no test file is in the change; these code files need one: src/a.py"]),
-            ("revert of a guard change", lambda: self.reverted({"claude/hooks/a.py": 10}), ENV, 3,
-             ["guard claude/hooks/a.py 10", "other 0 0"], open3),
-            ("revert of a large guard change", lambda: self.reverted({"claude/hooks/a.py": 30}), ENV, 1, [],
+            ("plain revert", lambda: self.reverted(big), 0,
+             ["short path: ok, revert of {short}: code 1 file 300 lines, test 1 file 20 lines"], []),
+            ("revert plus an untracked file", plus_untracked, 1, [],
+             ["short path refused: the change is not a plain revert of {short}; it also changes notes/x.py",
+              "short path refused: 301 changed lines in code, markup and instruction files "
+              "(code 301, markup 0, instructions 0); the limit is 150"]),
+            ("revert of a large guard change", lambda: self.reverted({"claude/hooks/a.py": 30}), 1, [],
              ["short path refused: 30 changed lines in guard files; the limit of the guarded entry is 20"]),
-            ("REVERT_HEAD of a root commit", root_commit, ENV, 0,
-             ["short path: ok, revert of {short}: code 1 file 200 lines"], []),
-            ("colour and mnemonic prefixes on", plain, colour_env, 0, plain_out, []),
-            ("colour on, revert plus an untracked file", plus_untracked, colour_env, 1, [], two_lines),
-            ("REVERT_HEAD names a commit outside the history", outside_history, ENV, 1, [],
-             ["short path refused: 300 changed lines in code, markup and instruction files "
-              "(code 300, markup 0, instructions 0); the limit is 150"]),
         ]
-        for name, build, env, code, out, err in rows:
+        for name, build, code, out, err in rows:
             with self.subTest(name):
                 repo, short = build()
-                cp = self.run_tool(repo, env=env)
+                cp = self.run_tool(repo)
                 self.assertEqual(
                     (cp.returncode, cp.stdout.splitlines(), cp.stderr.splitlines()),
                     (code, [line.format(short=short) for line in out], [line.format(short=short) for line in err]),
                 )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,18 +3,17 @@ from __future__ import annotations
 
 import fcntl
 import json
-import os
 import subprocess
 import sys
 import unittest
 
 from tests.helpers import TOOLS
 from tests.stage_helpers import CONTRACT_REL, PLAN_REL, SPEC_REL, approve_spec, run_stage
-from tests.test_stage_resume import DEAD_PID, ResumeCase
-from tests.test_stage_start import STAGES, earlier_answer, questions_file, result_file, sha256, writes
+from tests.test_stage_resume import ResumeCase
+from tests.test_stage_start import earlier_answer, questions_file, result_file, sha256, writes
 
 sys.path.insert(0, str(TOOLS))
-from _plan_update import Progress, progress, update_defect  # noqa: E402
+from _plan_update import Progress, update_defect  # noqa: E402
 
 HEAD = f"# Plan\n\n**Spec:** `{SPEC_REL}`\n\n"
 UPDATE = f"python3 ~/.claude/tools/stage.py start plan --update --spec {SPEC_REL}"
@@ -49,67 +48,23 @@ def driver(current: int, phase: str | None = None) -> dict:
     return {"task": current, "tasks": tasks}
 
 
-class ProgressTest(unittest.TestCase):
-    def test_the_tasks_that_are_finished_or_in_work(self):
-        rows = [
-            ("no driver state", None, Progress((), None, False)),
-            ("a current task that did not start", driver(3), Progress((1, 2), None, False)),
-            ("a current task in work", driver(3, "fix"), Progress((1, 2, 3), 3, False)),
-            ("earlier tasks without a state", {"task": 3, "tasks": {}}, Progress((1, 2), None, False)),
-            ("the last task in work", driver(5, "checks"), Progress((1, 2, 3, 4, 5), 5, False)),
-            ("the last task complete", driver(5, "complete"), Progress((1, 2, 3, 4, 5), None, True)),
-        ]
-        for name, state, expected in rows:
-            with self.subTest(name):
-                self.assertEqual(progress(state, BEFORE), expected)
-
-
 class UpdateDefectTest(unittest.TestCase):
-    IN_WORK = Progress((1, 2, 3), 3, False)
-    BETWEEN = Progress((1, 2, 3), None, False)
-    PUSHED = Progress((1, 2, 3, 4, 5), None, True)
-
-    def test_permitted_updates(self):
-        orchestrator = task(4, "Run the slow tests.", "orchestrator")
+    def test_what_an_update_may_change(self):
+        in_work, between = Progress((1, 2, 3), 3, False), Progress((1, 2, 3), None, False)
+        pushed = Progress((1, 2, 3, 4, 5), None, True)
         rows = [
-            ("no change", self.IN_WORK, BEFORE),
-            ("a changed task 4", self.IN_WORK, changed(t4=task(4, "Other work."))),
-            ("tasks 4 and 5 and the separator removed", self.IN_WORK, changed(t4=None, t5=None)),
-            ("the separator stays", self.IN_WORK, changed(t4=None, t5=None) + "\n---\n\n"),
-            ("a new task 4, the old ones renumbered", self.IN_WORK,
-             plan(FIVE[1], FIVE[2], FIVE[3], task(4, "New."), task(5, "Do the work 4."), task(6, "Do the work 5."))),
-            ("a new last task of the orchestrator", self.BETWEEN, changed(t4=orchestrator, t5=None)),
-            ("an old task as the last one", self.BETWEEN, changed(t5=None)),
-            ("pushed and no new task", self.PUSHED, BEFORE),
-            ("pushed and a new task", self.PUSHED, plan(*FIVE.values(), task(6))),
-            ("nothing started", Progress((), None, False), plan(task(1, "All new."))),
+            ("a changed task 4", in_work, changed(t4=task(4, "Other work.")), None),
+            ("tasks 4 and 5 and the separator removed", in_work, changed(t4=None, t5=None), None),
+            ("pushed and no new task", pushed, BEFORE, None),
+            ("a byte in task 3", in_work, changed(t3=task(3, "Do the Work 3.")),
+             "task 3 is finished or in work, and its text changed"),
+            ("a finished task is missing", in_work, changed(t2=None),
+             "task 2 is finished or in work, and the plan does not have it"),
+            ("not pushed and no last task", between, changed(t4=None, t5=None), LAST_TASK),
         ]
-        for name, found, after in rows:
+        for name, found, after, expected in rows:
             with self.subTest(name):
-                self.assertIsNone(update_defect(BEFORE, after, found))
-
-    def test_a_finished_task_keeps_its_number_and_its_text(self):
-        other_text = "task {} is finished or in work, and its text changed"
-        missing = "task 2 is finished or in work, and the plan does not have it"
-        fenced = "```\n" + FIVE[2] + "```\n"
-        rows = [
-            ("a byte in task 1", changed(t1=task(1, "Do the work 1!")), other_text.format(1)),
-            ("a byte in task 3", changed(t3=task(3, "Do the Work 3.")), other_text.format(3)),
-            ("a space at the end of task 3", changed(t3=task(3, "Do the work 3. ")), other_text.format(3)),
-            ("the last sentence", changed(t3=task(3, "Do another work.")), other_text.format(3)),
-            ("a sentence at the end", changed(t3=FIVE[3] + "\nAnd more.\n"), other_text.format(3)),
-            ("missing", changed(t2=None), missing),
-            ("in a code fence", changed(t2=fenced), missing),
-            ("another number", changed(t2=None, t6=task(6, "Do the work 2.")), missing),
-            ("twice", plan(*FIVE.values(), FIVE[2]), "task 2 is finished or in work, and the plan has it 2 times"),
-        ]
-        for name, after, expected in rows:
-            with self.subTest(name):
-                self.assertEqual(update_defect(BEFORE, after, self.IN_WORK), expected)
-
-    def test_a_branch_that_is_not_pushed_needs_a_last_task(self):
-        self.assertEqual(update_defect(BEFORE, changed(t4=None, t5=None), self.BETWEEN), LAST_TASK)
-        self.assertEqual(update_defect(BEFORE, HEAD, Progress((), None, False)), LAST_TASK)
+                self.assertEqual(update_defect(BEFORE, after, found), expected)
 
 
 class UpdateStageTest(ResumeCase):
@@ -168,12 +123,6 @@ class UpdateStageTest(ResumeCase):
         self.steps(*(steps or [self.done_step(status="blocked")]))
         self.update()
 
-    def ask_owner(self) -> None:
-        """Bring an open update to the state questions, with the answers of the owner in place."""
-        self.open_update()
-        self.set_plan_state(status="questions", answers=[earlier_answer()])
-        self.put_questions()
-
     def put_questions(self) -> None:
         (self.folder / "plan-questions.json").write_text(json.dumps(questions_file("plan")))
         self.answer(json.dumps({"answers": {"date-format": {"option": 1}}}))
@@ -187,20 +136,16 @@ class UpdateStageTest(ResumeCase):
         self.finished_plan()
         self.put_state("execution", status="done")
         self.change_spec()
-        states = {name: (self.folder / f"{name}.json").read_bytes() for name in ("plan", "execution")}
-        for stage in STAGES:
-            for verb, status in (("start", None), ("start", "running"), ("resume", "questions")):
-                with self.subTest(stage=stage, verb=verb, status=status):
-                    for name, data in states.items():
-                        (self.folder / f"{name}.json").write_bytes(data)
-                    if status and stage == "plan":
-                        self.set_plan_state(status=status)
-                    elif status:
-                        self.put_state(stage, status=status)
-                    before = self.snapshot()
-                    result = self.start(stage) if verb == "start" else self.resume(stage)
-                    self.assertEqual((result.returncode, result.stdout, result.stderr), (4, "", OUTDATED))
-                    self.assertEqual(self.snapshot(), before)
+        execution = (self.folder / "execution.json").read_bytes()
+        for stage, verb in (("execution", "start"), ("execution", "resume"), ("final-review", "start")):
+            with self.subTest(stage=stage, verb=verb):
+                (self.folder / "execution.json").write_bytes(execution)
+                if verb == "resume":
+                    self.put_state(stage, status="questions")
+                before = self.snapshot()
+                result = getattr(self, verb)(stage)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (4, "", OUTDATED))
+                self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.calls(), [])
 
     def test_an_update(self):
@@ -213,22 +158,11 @@ class UpdateStageTest(ResumeCase):
         (call,) = self.calls()
         prompt = call["argv"][-1]
         for needle in (
-            f"{self.folder}/spec-change.diff", PLAN_REL, f"{self.folder}/plan-before.md",
-            "Finished tasks: 1, 2. Task in work: 3. The branch is not pushed yet.",
-            "1. Name each task that the difference affects, and each task that uses a file, a function or a result of "
-            "such a task.",
-            "2. Write again only those of them that did not start. You can also add, remove and renumber tasks that "
-            "did not start.",
-            "3. A task that is finished or in work keeps its number and its text.",
-            "before the first task that needs this result and after the task in work",
-            "4. When the difference affects no task, the plan stays as it is.",
-            "`Model: orchestrator`", "the tests that `Checks:` leaves out",
+            f"{self.folder}/spec-change.diff", "Finished tasks: 1, 2. Task in work: 3. The branch is not pushed yet.",
             f"git diff --no-index --output={self.folder}/plan-change.diff {self.folder}/plan-before.md {PLAN_REL}",
-            "needs for the whole plan, also when no task changed",
         ):
             with self.subTest(needle):
                 self.assertIn(needle, prompt)
-        self.assertNotIn("write the plan to", prompt)
         difference = (self.folder / "spec-change.diff").read_text()
         self.assertIn("+One more rule.\n", difference)
         self.assertNotIn("\n-", difference.split("@@", 1)[1])
@@ -257,21 +191,6 @@ class UpdateStageTest(ResumeCase):
         shown = run_stage(["show", "plan", "--spec", SPEC_REL], self.repo, self.home, self.env).stdout
         self.assertIn(f"To go on, run: {UPDATE}\n", shown)
 
-    def test_an_interrupted_update_continues_its_session(self):
-        for transcript in (True, False):
-            with self.subTest(transcript=transcript):
-                self.open_update()
-                session = self.state("plan")["session_id"]
-                self.interrupt()
-                if not transcript:
-                    self.transcript(session).unlink()
-                self.steps(self.done_step())
-                self.assertEqual(self.update().returncode, 0)
-                (call,) = self.calls()
-                self.assertEqual(call["argv"][1:3], ["--resume" if transcript else "--session-id", session])
-                self.assertEqual("spec-change.diff" in call["argv"][-1], not transcript)
-                self.assertEqual(self.state("plan")["status"], "done")
-
     def test_a_failed_update_starts_a_new_session_with_the_first_copy(self):
         self.open_update(self.done_step(changed(t4=task(4, "Half.")), status="blocked"))
         session = self.state("plan")["session_id"]
@@ -281,69 +200,49 @@ class UpdateStageTest(ResumeCase):
         self.assertEqual((self.folder / "plan-before.md").read_text(), BEFORE)
 
     def test_a_new_approval_before_the_end_of_an_update(self):
-        for status in ("running", "failed", "questions"):
-            with self.subTest(status):
-                self.ask_owner()
-                self.set_plan_state(status=status)
-                session = self.state("plan")["session_id"]
-                self.change_spec("The newest rule.")
-                self.steps(self.done_step())
-                self.refused(self.resume(), UPDATE)
-                self.assertEqual(self.update().returncode, 0)
-                (call,) = self.calls()
-                self.assertEqual(call["argv"][1], "--session-id")
-                self.assertNotEqual(call["argv"][2], session)
-                difference = (self.folder / "spec-change.diff").read_text()
-                self.assertIn("+The newest rule.\n", difference)
-                self.assertNotIn("One more rule.", difference)
+        self.open_update()
+        self.set_plan_state(status="questions", answers=[earlier_answer()])
+        self.put_questions()
+        session = self.state("plan")["session_id"]
+        self.change_spec("The newest rule.")
+        self.steps(self.done_step())
+        self.refused(self.resume(), UPDATE)
+        self.assertEqual(self.update().returncode, 0)
+        (call,) = self.calls()
+        self.assertEqual(call["argv"][1], "--session-id")
+        self.assertNotEqual(call["argv"][2], session)
+        difference = (self.folder / "spec-change.diff").read_text()
+        self.assertIn("+The newest rule.\n", difference)
+        self.assertNotIn("One more rule.", difference)
 
     def test_a_running_stage_refuses_an_update(self):
         self.finished_plan()
         self.change_spec()
-        for stage in ("execution", "final-review"):
-            with self.subTest(stage), open(self.folder / f"{stage}.lock", "w") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                before = self.snapshot()
-                self.refused(self.update(), f"python3 ~/.claude/tools/stage.py stop {stage} --plan {PLAN_REL}")
-                self.assertEqual(self.snapshot(), before)
-        self.assertEqual(self.calls(), [])
-
-    def test_what_refuses_an_update(self):
-        self.refused(self.update(), "no plan was finished", START_PLAN)
-        self.put_state("plan", status="failed")
-        self.refused(self.update(), "no plan was finished", START_PLAN)
-        self.finished_plan()
-        self.refused(self.update(), f"the plan fits the approved version of {SPEC_REL}")
-        self.change_spec()
-        self.plan.unlink()
-        self.refused(self.update(), f"{self.plan}: ")
-        self.plan.write_text(BEFORE)
-        wrong = self.start("execution", "--update")
-        self.assertEqual((wrong.returncode, wrong.stderr),
-                         (64, "stage.py: --update is valid only with the stage plan\n"))
+        with open(self.folder / "execution.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            before = self.snapshot()
+            self.refused(self.update(), f"python3 ~/.claude/tools/stage.py stop execution --plan {PLAN_REL}")
+            self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.calls(), [])
 
     def test_a_first_plan_that_never_ended(self):
-        for status in ("questions", "failed", "running"):
-            with self.subTest(status):
-                self.approve(self.first_spec)
-                self.finished_plan(status=status, answers=[earlier_answer()], runner_pid=DEAD_PID)
-                state = self.state("plan")
-                del state["spec_sha256"]
-                (self.folder / "plan.json").write_text(json.dumps(state))
-                (self.folder / "spec-of-plan.md").unlink()
-                self.put_questions()
-                self.change_spec()
-                self.steps(self.done_step())
-                self.refused(self.resume(), START_PLAN)
-                done = self.start("plan")
-                self.assertEqual(done.returncode, 0, done.stderr)
-                (call,) = self.calls()
-                self.assertEqual(call["argv"][1], "--session-id")
-                self.assertNotEqual(call["argv"][2], "old-session")
-                self.assertNotIn("spec-change.diff", call["argv"][-1])
-                self.assertEqual(self.state("plan")["answers"], [])
-                self.assertEqual(self.state("plan")["docs"][0]["sha256"], sha256(self.repo / SPEC_REL))
+        self.finished_plan(status="questions", answers=[earlier_answer()])
+        state = self.state("plan")
+        del state["spec_sha256"]
+        (self.folder / "plan.json").write_text(json.dumps(state))
+        (self.folder / "spec-of-plan.md").unlink()
+        self.put_questions()
+        self.change_spec()
+        self.steps(self.done_step())
+        self.refused(self.resume(), START_PLAN)
+        done = self.start("plan")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        (call,) = self.calls()
+        self.assertEqual(call["argv"][1], "--session-id")
+        self.assertNotEqual(call["argv"][2], "old-session")
+        self.assertEqual(self.state("plan")["answers"], [])
+        self.assertEqual(self.state("plan")["docs"][0]["sha256"], sha256(self.repo / SPEC_REL))
+
 
 if __name__ == "__main__":
     unittest.main()

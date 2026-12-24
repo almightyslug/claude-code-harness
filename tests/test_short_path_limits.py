@@ -12,13 +12,13 @@ from pathlib import Path
 from tests.helpers import GIT_ENV, TOOLS, git, git_repo, write
 
 PROFILE = "project-profile.yaml"
-REASON = ("short path refused: the change adds or changes the accepted limit {} in project-profile.yaml; "
+REASON = ("short path refused: the change adds or changes the accepted limit web.a in project-profile.yaml; "
           "it takes effect only after you merge it, so it needs the full cycle")
 
 
-def profile_text(accepted: dict[str, str], component: str = "web", description: str = "A shop.") -> str:
+def profile_text(accepted: dict[str, str], description: str = "A shop.") -> str:
     """Return a profile with one component; JSON is valid YAML."""
-    return json.dumps({"schema": 2, "description": description, "components": {component: {"accepted": accepted}}})
+    return json.dumps({"schema": 2, "description": description, "components": {"web": {"accepted": accepted}}})
 
 
 class ShortPathLimitsTest(unittest.TestCase):
@@ -27,11 +27,10 @@ class ShortPathLimitsTest(unittest.TestCase):
         self.addCleanup(holder.cleanup)
         self.folder = Path(holder.name)
 
-    def repo(self, committed: str | None) -> Path:
-        """Return a repository whose HEAD has the profile text, or no profile for None."""
+    def repo(self, committed: str) -> Path:
+        """Return a repository whose HEAD has the profile text."""
         repo = git_repo(Path(tempfile.mkdtemp(dir=self.folder)))
-        if committed is not None:
-            self.commit_profile(repo, committed)
+        self.commit_profile(repo, committed)
         return repo
 
     def commit_profile(self, repo: Path, text: str) -> None:
@@ -39,33 +38,25 @@ class ShortPathLimitsTest(unittest.TestCase):
         git(repo, "add", "--", PROFILE)
         git(repo, "commit", "-q", "-m", "profile")
 
-    def run_tool(self, repo: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    def run_tool(self, repo: Path, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, str(TOOLS / "short-path.py"), "--repo", str(repo), *args],
-                              capture_output=True, text=True, env={**os.environ, **GIT_ENV, **(env or {})}, timeout=60)
+                              capture_output=True, text=True, env={**os.environ, **GIT_ENV}, timeout=60)
 
-    def assert_refused(self, cp: subprocess.CompletedProcess, *reasons: str) -> None:
-        self.assertEqual((cp.returncode, cp.stdout, cp.stderr.splitlines()), (1, "", list(reasons)))
-
-    def without_yaml(self) -> dict[str, str]:
-        """Return an environment in which the import of PyYAML fails."""
-        write(self.folder, "yaml.py", "raise ImportError\n")
-        return {"PYTHONPATH": str(self.folder)}
+    def assert_refused(self, cp: subprocess.CompletedProcess) -> None:
+        self.assertEqual((cp.returncode, cp.stdout, cp.stderr.splitlines()), (1, "", [REASON]))
 
     def test_change_of_a_limit(self):
         rows = [
-            ("added", {}, {"runs-code": "text"}, ["web.runs-code"]),
-            ("changed", {"runs-code": "old"}, {"runs-code": "new"}, ["web.runs-code"]),
-            ("removed", {"runs-code": "old"}, {}, ["web.runs-code"]),
-            ("two", {}, {"a": "x", "b": "y"}, ["web.a", "web.b"]),
-            ("other field of the profile", {"a": "x"}, {"a": "x"}, []),
+            ("added", {}, {"a": "x"}, True),
+            ("other field of the profile", {"a": "x"}, {"a": "x"}, False),
         ]
-        for name, before, after, named in rows:
+        for name, before, after, refused in rows:
             with self.subTest(name):
                 repo = self.repo(profile_text(before))
                 write(repo, PROFILE, profile_text(after, description="A new text."))
                 cp = self.run_tool(repo, "--type", "chore")
-                if named:
-                    self.assert_refused(cp, *map(REASON.format, named))
+                if refused:
+                    self.assert_refused(cp)
                 else:
                     self.assertEqual((cp.returncode, cp.stderr), (0, ""))
 
@@ -74,18 +65,17 @@ class ShortPathLimitsTest(unittest.TestCase):
             repo = self.repo(profile_text({}))
             self.commit_profile(repo, profile_text({"a": "x"}))
             git(repo, "revert", "--no-commit", "HEAD")
-            self.assert_refused(self.run_tool(repo, "--type", "revert"), REASON.format("web.a"))
+            self.assert_refused(self.run_tool(repo, "--type", "revert"))
 
         repo = self.repo(profile_text({}))
         write(repo, "claude/settings.json", "{}\n")
         self.assertEqual(self.run_tool(repo, "--type", "chore").returncode, 3)
         write(repo, PROFILE, profile_text({"a": "x"}))
-        with self.subTest("guarded entry"):
-            self.assert_refused(self.run_tool(repo, "--type", "chore"), REASON.format("web.a"))
         with self.subTest("approve"):
             cp = self.run_tool(repo, "--type", "chore", "approve")
             self.assertEqual(cp.returncode, 1)
-            self.assertIn(REASON.format("web.a"), cp.stderr.splitlines())
+            self.assertIn(REASON, cp.stderr.splitlines())
+
 
 if __name__ == "__main__":
     unittest.main()

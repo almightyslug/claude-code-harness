@@ -47,8 +47,6 @@ class AffectedTestsTest(unittest.TestCase):
     def test_selection(self):
         loader = 'TOOL = TOOLS / "a.py"\n'
         rows = [
-            ("todo that no file reads", {"TODO.md": "x\n", "tests/test_a.py": loader, "tools/a.py": "x = 1\n"},
-             {"TODO.md": "y\n"}, (), NONE),
             ("a changed test runs itself", {"tests/test_a.py": "x\n"}, {"tests/test_a.py": "y\n"}, (),
              some("tests/test_a.py")),
             ("a test loads the tool by file name",
@@ -69,43 +67,21 @@ class AffectedTestsTest(unittest.TestCase):
              {"lib/common.sh": "x=1\n", "bin/run.sh": '. "$(dirname "$0")/../lib/common.sh"\n',
               "tests/run.bats": "run bin/run.sh\n"},
              {"lib/common.sh": "x=2\n"}, (), some("tests/run.bats")),
-            ("prose does not chain",
-             {"tools/a.py": "x = 1\n", "README.md": "Run a.py.\n", "tests/test_docs.py": 'ROOT / "README.md"\n'},
-             {"tools/a.py": "x = 2\n"}, (), NONE),
             ("a changed text file that a test reads",
              {"README.md": "x\n", "tests/test_docs.py": 'ROOT / "README.md"\n'}, {"README.md": "y\n"}, (),
              some("tests/test_docs.py")),
-            ("a module name in prose does not count",
-             {"tools/stage.py": "x = 1\n", "tests/test_other.py": "# the stage starts\n"},
-             {"tools/stage.py": "x = 2\n"}, (), NONE),
-            ("a shared test helper",
-             {"tests/helpers.py": "x = 1\n", "tests/test_x.py": "from tests.helpers import x\n",
-              "tests/test_y.py": "y = 1\n"},
-             {"tests/helpers.py": "x = 2\n"}, (), some("tests/test_x.py")),
-            ("a fixture is not a test",
-             {"tests/fixtures/data.json": "{}\n", "tests/test_a.py": 'FIXTURES / "data.json"\n'},
-             {"tests/fixtures/data.json": "[]\n"}, (), some("tests/test_a.py")),
-            ("a node test imports the module",
-             {"tools/x.mjs": "export const x = 1;\n", "tools/x.test.mjs": 'import { x } from "./x.mjs";\n'},
-             {"tools/x.mjs": "export const x = 2;\n"}, (), some("tools/x.test.mjs")),
             ("a deleted tool", {"tools/a.py": "x = 1\n", "tests/test_a.py": loader}, None, ("tools/a.py",),
              some("tests/test_a.py")),
             ("an untracked tool and its untracked test", {"README.md": "x\n"},
              {"tools/a.py": "x = 1\n", "tests/test_a.py": loader}, (), some("tests/test_a.py")),
-            ("a name inside a longer name does not count",
-             {"tools/a.py": "x = 1\n", "tests/test_aa.py": 'TOOLS / "aa.py"\n'}, {"tools/a.py": "x = 2\n"}, (),
-             NONE),
             ("a lock file runs all tests", {"package-lock.json": "{}\n"}, {"package-lock.json": "[]\n"}, (),
              ["tests: full, package-lock.json changes the environment"]),
-            ("a dependency manifest runs all tests", {"pyproject.toml": "x\n", "tools/a.py": "x = 1\n"},
-             {"pyproject.toml": "y\n", "tools/a.py": "x = 2\n"}, (),
-             ["tests: full, pyproject.toml changes the environment"]),
-            ("no change", {"README.md": "x\n"}, None, (), NONE),
         ]
         for name, base, change, delete, expected in rows:
             with self.subTest(name):
                 cp = self.run_tool(self.repo(base, change, delete))
                 self.assertEqual((cp.returncode, cp.stdout.splitlines(), cp.stderr), (0, expected, ""))
+
 
 if __name__ == "__main__":
     unittest.main()

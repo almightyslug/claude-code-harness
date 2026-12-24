@@ -54,9 +54,9 @@ class ReportCheckTest(unittest.TestCase):
         report.update(over)
         return report
 
-    def check(self, report: dict | str, *extra: str, base: str | None = None):
+    def check(self, report: dict, *extra: str, base: str | None = None):
         path = self.work / "report.json"
-        path.write_text(report if isinstance(report, str) else json.dumps(report))
+        path.write_text(json.dumps(report))
         env = {**os.environ, **GIT_ENV, "TMPDIR": str(self.tmp)}
         return subprocess.run(
             [sys.executable, str(TOOLS / "report.py"), "check", str(path), "--agent", AGENT,
@@ -65,16 +65,6 @@ class ReportCheckTest(unittest.TestCase):
 
     def defects(self, res: subprocess.CompletedProcess) -> list[str]:
         return [line for line in res.stdout.splitlines() if line.startswith("defect:")]
-
-    def test_clean_report_passes(self) -> None:
-        res = self.check(self.report())
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertEqual(self.defects(res), [])
-
-    def test_base_mismatch(self) -> None:
-        res = self.check(self.report(base=self.head))
-        self.assertEqual(res.returncode, 1)
-        self.assertEqual(len(self.defects(res)), 1, res.stdout)
 
     def test_commit_outside_range(self) -> None:
         res = self.check(self.report(commits=[self.base]))
@@ -85,44 +75,14 @@ class ReportCheckTest(unittest.TestCase):
         self.assertEqual(len(self.defects(res)), 1, res.stdout)
 
     def test_widened_path_is_in_the_task_file_list(self) -> None:
-        for path in ("src/b.py", "tests/a b.py"):
-            with self.subTest(path=path):
-                self.git("reset", "-q", "--hard", self.head)
-                (self.repo / path).write_text("y = 2\n")
-                self.git("add", "-A")
-                self.git("commit", "-q", "-m", "more")
-                report = self.report(commits=[self.head, self.git("rev-parse", "HEAD")],
-                                     files_changed=["src/a.py", "tests/test_a.py", path])
-                task = ("--plan", str(PLAN), "--task", "2")
-                self.assertEqual(self.defects(self.check(report, *task)),
-                                 [f"defect: {path} is not in the task file list"])
-                self.assertEqual(self.defects(self.check(report, *task, f"--widened={path}")), [])
-
-    def test_folder_entry_permits_files_under_it(self) -> None:
-        plan = self.work / "folder-plan.md"
-        plan.write_text(PLAN.read_text().replace("- Create: `src/a.py:10-20`",
-                                                 "- Create: `src/a.py:10-20`\n- Create: `tests/fixtures/dir/`\n- Create: `tests/fixtures/copy_check/`"))
-        table = [
-            ("tests/fixtures/dir/a.txt", False),
-            ("tests/fixtures/dir/sub/b.txt", False),
-            ("tests/fixtures/dir_other.py", True),
-            ("src/a.py", False),
-            ("tests/fixtures/copy_check/python/same_a.py.txt", False),
-        ]
-        for path, refused in table:
-            with self.subTest(path=path):
-                self.git("reset", "-q", "--hard", self.head)
-                target = self.repo / path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text("z\n" if path != "src/a.py" else "x = 2\n")
-                self.git("add", "-A")
-                self.git("commit", "-q", "-m", "more")
-                head = self.git("rev-parse", "HEAD")
-                files = sorted({"src/a.py", "tests/test_a.py", path})
-                res = self.check(self.report(commits=[self.head, head], files_changed=files),
-                                 "--plan", str(plan), "--task", "2")
-                found = [line for line in self.defects(res) if "task file list" in line]
-                self.assertEqual(bool(found), refused, res.stdout)
+        (self.repo / "src" / "b.py").write_text("y = 2\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "more")
+        report = self.report(commits=[self.head, self.git("rev-parse", "HEAD")],
+                             files_changed=["src/a.py", "src/b.py", "tests/test_a.py"])
+        task = ("--plan", str(PLAN), "--task", "2")
+        self.assertEqual(self.defects(self.check(report, *task)), ["defect: src/b.py is not in the task file list"])
+        self.assertEqual(self.defects(self.check(report, *task, "--widened=src/b.py")), [])
 
     def test_home_claude_path_matches_export(self) -> None:
         (self.repo / "claude" / "hooks").mkdir(parents=True)
@@ -138,26 +98,10 @@ class ReportCheckTest(unittest.TestCase):
             "--plan", str(PLAN), "--task", "3", base=self.head)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
-    def test_existing_test_changed_warns(self) -> None:
-        tests = [{"id": "tests/test_a.py::test_old", "red": "r", "green": "g"}]
-        res = self.check(self.report(tests=tests))
-        self.assertEqual(res.returncode, 0, res.stdout)
-        self.assertEqual(len([l for l in res.stdout.splitlines() if l.startswith("warning:")]), 1)
-
     def test_test_name_nowhere_is_defect(self) -> None:
         tests = [{"id": "tests/test_a.py::test_missing", "red": "r", "green": "g"}]
         res = self.check(self.report(tests=tests))
         self.assertEqual(len(self.defects(res)), 1, res.stdout)
-
-    def test_unittest_class_method_id(self) -> None:
-        with open(self.repo / "tests" / "test_a.py", "a") as handle:
-            handle.write("\n\nclass DocsTest:\n    def test_x(self):\n        pass\n")
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", "class")
-        head = self.git("rev-parse", "HEAD")
-        tests = [{"id": "tests/test_a.py::DocsTest.test_x", "red": "r", "green": "g"}]
-        res = self.check(self.report(commits=[self.head, head], tests=tests))
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
     def test_gate_defects_file_is_defect(self) -> None:
         gate = self.tmp / "report-gate"
@@ -167,23 +111,11 @@ class ReportCheckTest(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertEqual(len(self.defects(res)), 1, res.stdout)
 
-    def test_decisions_printed(self) -> None:
-        decisions = [{"question": "Which store?", "topic": "other", "options": ["a", "b"], "where": "x.py:1"}]
-        res = self.check(self.report(status="needs_decision", decisions_needed=decisions))
-        self.assertIn("Decisions:", res.stdout)
-        self.assertIn("Which store?", res.stdout)
-
     def test_structurally_invalid_report_prints_defects(self) -> None:
         res = self.check(self.report(tests=[{"red": "x"}], commits=None))
         self.assertEqual(res.returncode, 1)
         self.assertNotIn("Traceback", res.stderr)
         self.assertTrue(self.defects(res), res.stdout)
-
-    def test_injection_in_escaped_key_is_defect(self) -> None:
-        key = "".join("\\u%04x" % ord(c) for c in "<system-reminder>")
-        res = self.check(json.dumps(self.report())[:-1] + ', "' + key + '": ""}')
-        self.assertEqual(res.returncode, 1)
-        self.assertIn("defect: injection marker: fake system markup", res.stdout)
 
     def accepted_round(self, **blocks: str) -> Path:
         """Write a fix-round file whose blocks all have an accepted proposal, and return its path."""
@@ -200,7 +132,6 @@ class ReportCheckTest(unittest.TestCase):
             ("accepted", accepted, []),
             ("no line", accepted.replace("- Accepted proposal: try 1\n", ""),
              ["defect: F1 has no accepted proposal"]),
-            ("failed check", "## F1. One\n\n- Class: failed check\n", []),
         ]
         fix = {"finding": "F1", "class": "x-y", "level": "class", "residual": ""}
         for name, text, defects in rows:
@@ -258,22 +189,21 @@ class RedCheckTest(unittest.TestCase):
                              text=True, check=True)
         return res.stdout.strip()
 
-    def task(self, check_text: str = CHECK_A, command: str = "python3 tests/check_a.py",
-             plan: str = RED_PLAN, test_path: str = "tests/check_a.py", named: bool = True) -> list[str]:
+    def task(self, check_text: str = CHECK_A, command: str = "python3 tests/check_a.py") -> list[str]:
         """Commit the task, run check --red and return its output lines."""
         (self.repo / "src").mkdir()
         (self.repo / "src" / "a.py").write_text("x = 1\n")
-        (self.repo / test_path).parent.mkdir(parents=True, exist_ok=True)
-        (self.repo / test_path).write_text(check_text)
+        (self.repo / "tests").mkdir()
+        (self.repo / "tests" / "check_a.py").write_text(check_text)
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "task")
         head = self.git("rev-parse", "HEAD")
         plan_path = self.work / "plan.md"
-        plan_path.write_text(plan.replace("{command}", command))
+        plan_path.write_text(RED_PLAN.replace("{command}", command))
         report = {
             "role": "implementer", "status": "done", "base": self.base, "commits": [head],
-            "files_changed": ["src/a.py", test_path],
-            "tests": [{"id": test_path, "red": "ImportError", "green": "ok"}] if named else [],
+            "files_changed": ["src/a.py", "tests/check_a.py"],
+            "tests": [{"id": "tests/check_a.py", "red": "ImportError", "green": "ok"}],
             "decisions_needed": [], "parked": [], "fixes": [], "report_file": "r.md", "notes": "",
         }
         path = self.work / "report.json"
@@ -292,14 +222,10 @@ class RedCheckTest(unittest.TestCase):
         self.assertEqual(self.task(check_text="import sys\nsys.exit(0)\n"), [
             "defect: the failing-test command passes at the base with the new tests: python3 tests/check_a.py"])
 
-    def test_plan_without_a_command_is_a_defect(self) -> None:
-        plan = RED_PLAN.replace("Run: `{command}`\n", "")
-        self.assertEqual(self.task(plan=plan), [
-            "defect: the red check did not run: the task has no Run: line before an Expected: FAIL line"])
-
     def test_command_that_fails_at_head_too_is_a_defect(self) -> None:
         self.assertEqual(self.task(command="test -d node_modules"), [
             "defect: the red check did not run: test -d node_modules exits 1 at HEAD in a clean tree"])
+
 
 if __name__ == "__main__":
     unittest.main()

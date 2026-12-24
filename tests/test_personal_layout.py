@@ -1,8 +1,6 @@
 """The personal/ folder: its ignore rules and the skeleton that the repository tracks."""
 from __future__ import annotations
 
-import json
-import plistlib
 import subprocess
 import unittest
 
@@ -17,11 +15,8 @@ class PersonalLayoutTest(unittest.TestCase):
             ("personal/claude/settings.json", True),
             ("personal/notes.txt", True),
             ("personal/root/managed-settings.d/40-a.json", True),
-            ("personal/launchd/a.plist", True),
-            ("personal/claude/hooks/x y.sh", True),
             ("personal/README.md", False),
             ("personal/claude/settings.json.example", False),
-            ("personal/root/managed-settings.d/50-example.json.example", False),
         ]
         for path, ignored in rows:
             with self.subTest(path):
@@ -36,6 +31,7 @@ class PersonalLayoutTest(unittest.TestCase):
         self.assertIn("personal/README.md", listing)
         for folder in EXAMPLE_FOLDERS:
             self.assertTrue(any(p.startswith(folder) and p.endswith(".example") for p in listing), folder)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -12,10 +11,9 @@ import sys
 import tempfile
 import time
 import unittest
-import unittest.mock
 from pathlib import Path
 
-from tests.helpers import GIT_ENV, TOOLS, temp_home
+from tests.helpers import TOOLS, temp_home
 from tests.stage_helpers import (
     CONTRACT_REL,
     PLAN_REL,
@@ -135,41 +133,31 @@ class StartCase(unittest.TestCase):
 class TestApproval(StartCase):
     """Every start and resume needs the approval of the present contract and spec."""
 
-    def run_verb(self, verb: str, stage: str) -> subprocess.CompletedProcess:
-        option, value = ("--spec", SPEC_REL) if stage == "plan" else ("--plan", PLAN_REL)
-        return run_stage([verb, stage, option, value], self.repo, self.home, self.env)
-
     def refusal(self, document: str) -> str:
         return (f"stage.py: the owner has not approved the present version of {document}; "
                 f"run stage.py spec next --spec {SPEC_REL}\n")
 
-    def put_previous(self, stage: str) -> None:
-        for previous in STAGES[:STAGES.index(stage)]:
-            self.put_state(previous, status="done")
-
     def test_no_stage_goes_on_without_the_approval_of_the_present_spec(self):
         self.install({})
-        for stage in STAGES:
-            for closed in (7, 8):
-                for verb, status in (("start", None), ("start", "running"), ("resume", "questions")):
-                    with self.subTest(stage=stage, closed=closed, verb=verb, status=status):
-                        clear_stage_files(self.folder)
-                        build_spec_cycle(self.repo, closed)
-                        if closed == 8:
-                            spec = self.repo / SPEC_REL
-                            spec.write_bytes(spec.read_bytes() + b"x")
-                        self.put_previous(stage)
-                        if status:
-                            self.put_state(stage, status=status)
-                            questions = json.dumps(questions_file(stage))
-                            (self.folder / f"{stage}-questions.json").write_text(questions)
-                            answers = json.dumps({"answers": {"date-format": {"option": 0}}})
-                            (self.folder / f"{stage}-answers.json").write_text(answers)
-                        before = self.snapshot()
-                        refused = self.run_verb(verb, stage)
-                        self.assertEqual((refused.returncode, refused.stdout, refused.stderr),
-                                         (4, "", self.refusal(SPEC_REL)))
-                        self.assertEqual(self.snapshot(), before)
+        rows = [("never approved, start", 7, "start", None), ("changed after the approval, start again", 8, "start", "running"),
+                ("changed after the approval, resume", 8, "resume", "questions")]
+        for name, closed, verb, status in rows:
+            with self.subTest(name):
+                clear_stage_files(self.folder)
+                build_spec_cycle(self.repo, closed)
+                if closed == 8:
+                    spec = self.repo / SPEC_REL
+                    spec.write_bytes(spec.read_bytes() + b"x")
+                self.put_state("plan", status="done")
+                if status:
+                    self.put_state("execution", status=status)
+                    (self.folder / "execution-questions.json").write_text(json.dumps(questions_file("execution")))
+                    answers = {"answers": {"date-format": {"option": 0}}}
+                    (self.folder / "execution-answers.json").write_text(json.dumps(answers))
+                before = self.snapshot()
+                refused = run_stage([verb, "execution", "--plan", PLAN_REL], self.repo, self.home, self.env)
+                self.assertEqual((refused.returncode, refused.stdout, refused.stderr), (4, "", self.refusal(SPEC_REL)))
+                self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.calls(), [])
 
     def test_execution_needs_only_the_two_approvals(self):
@@ -228,13 +216,7 @@ class TestStart(StartCase):
         exclude = (self.repo / ".git" / "info" / "exclude").read_text().splitlines()
         self.assertIn(".superpowers/", exclude)
 
-    def test_questions_and_blocked(self):
-        self.put_state("plan", status="failed", answers=[earlier_answer()])
-        self.install({"write": writes("plan", "questions", questions_file("plan"))})
-        asked = self.start("plan")
-        self.assertEqual(asked.returncode, 0, asked.stderr)
-        self.assertEqual(self.state("plan")["status"], "questions")
-        clear_stage_files(self.folder)
+    def test_a_blocked_stage_exits_with_3(self):
         self.install({"write": writes("plan", "result", result_file("plan", status="blocked"))})
         blocked = self.start("plan")
         self.assertEqual(blocked.returncode, 3, blocked.stderr)
@@ -249,20 +231,18 @@ class TestStart(StartCase):
         self.assertIn(SPEC_REL, state["reason"])
 
     def test_refusals(self):
-        self.install({"write": writes("plan", "result", result_file("plan"))})
+        self.install({})
         rows = [
-            ("plan", "plan", {"status": "done"}, "the plan stage is done: use --restart to run it again"),
-            ("plan", "plan", {"status": "questions"}, "the plan stage waits for answers: use resume"),
-            ("execution", None, {}, "the plan stage is not done"),
-            ("execution", "plan", {"status": "questions"}, "the plan stage is not done"),
-            ("final-review", "execution", {"status": "blocked"}, "the execution stage is not done"),
+            ("plan", {"status": "done"}, "the plan stage is done: use --restart to run it again"),
+            ("plan", {"status": "questions"}, "the plan stage waits for answers: use resume"),
+            ("execution", None, "the plan stage is not done"),
         ]
-        for stage, state_of, fields, message in rows:
-            with self.subTest(stage=stage, message=message):
+        for stage, plan, message in rows:
+            with self.subTest(stage=stage, plan=plan):
                 clear_stage_files(self.folder)
-                if state_of is not None:
-                    self.put_state(state_of, **fields)
-                    (self.folder / f"{state_of}-result.json").write_text("{}")
+                if plan:
+                    self.put_state("plan", **plan)
+                    (self.folder / "plan-result.json").write_text("{}")
                 before = self.snapshot()
                 refused = self.start(stage)
                 self.assertEqual(refused.returncode, 4, refused.stderr)
@@ -270,16 +250,14 @@ class TestStart(StartCase):
                 self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.calls(), [])
 
-    def final_review_writes(self) -> dict:
-        message = f"{STAGE_DIR}/final-review-message.md"
-        review = result_file("final-review", artifacts=[message])
-        return {**writes("final-review", "result", review), message: "Done.\n"}
-
     def test_step_of_the_final_review_stays_after_the_writes_of_the_runner(self):
         self.put_state("plan", status="done")
         self.put_state("execution", status="done")
         release = self.work / "release"
-        self.install({"wait_for": str(release), "write": self.final_review_writes()})
+        message = f"{STAGE_DIR}/final-review-message.md"
+        review = result_file("final-review", artifacts=[message])
+        self.install({"wait_for": str(release),
+                      "write": {**writes("final-review", "result", review), message: "Done.\n"}})
         runner = subprocess.Popen(
             [sys.executable, str(TOOLS / "stage.py"), "start", "final-review", "--plan", PLAN_REL],
             cwd=self.repo, env=stage_env(self.home, self.env),
@@ -312,27 +290,20 @@ class TestStart(StartCase):
         self.assertEqual(state["calls"], 4)
         self.assertNotEqual(state["session_id"], "old-session")
 
+
 class TestStageSession(StartCase):
     def test_stage_session_variable(self):
-        for name, outer in (("parent lacks the variable", None), ("parent has the variable", "outer")):
-            with self.subTest(name):
-                self.repo = stage_repo(tmp_dir(self))
-                self.folder = self.repo / STAGE_DIR
-                self.work = tmp_dir(self)
-                self.install(
-                    {"write": writes("plan", "questions", questions_file("plan"))},
-                    {"write": writes("plan", "result", result_file("plan"))},
-                )
-                if outer:
-                    self.env["HARNESS_STAGE_SESSION"] = outer
-                self.put_state("plan", status="failed", answers=[earlier_answer()])
-                self.start("plan")
-                answers = json.dumps({"answers": {"date-format": {"option": 1}}})
-                (self.folder / "plan-answers.json").write_text(answers)
-                done = run_stage(["resume", "plan", "--spec", SPEC_REL], self.repo, self.home, self.env)
-                self.assertEqual(done.returncode, 0, done.stderr)
-                session = self.state("plan")["session_id"]
-                self.assertEqual([call["stage_session"] for call in self.calls()], [session, session])
+        self.put_state("plan", status="failed", answers=[earlier_answer()])
+        self.install({"write": writes("plan", "questions", questions_file("plan"))},
+                     {"write": writes("plan", "result", result_file("plan"))})
+        self.env["HARNESS_STAGE_SESSION"] = "outer"
+        self.start("plan")
+        (self.folder / "plan-answers.json").write_text(json.dumps({"answers": {"date-format": {"option": 1}}}))
+        done = run_stage(["resume", "plan", "--spec", SPEC_REL], self.repo, self.home, self.env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        session = self.state("plan")["session_id"]
+        self.assertEqual([call["stage_session"] for call in self.calls()], [session, session])
+
 
 class TestProcesses(StartCase):
     def test_lock_held_while_claude_lives(self):

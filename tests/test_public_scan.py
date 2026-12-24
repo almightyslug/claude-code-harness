@@ -1,7 +1,6 @@
-"""The personal text scan: the commit gate of bash_guard.py, public-scan.py tree and range, and install.sh."""
+"""The personal text scan: the commit gate of bash_guard.py, public-scan.py range, and the pre-push hook."""
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import subprocess
@@ -10,12 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import (
-    GIT_ENV, HOOKS, REPO, TOOLS, git_repo, hook_json, install_repo, matching_root_prefix, run_hook, temp_home,
-)
-
-sys.path.insert(0, str(HOOKS))
-import _secrets  # noqa: E402
+from tests.helpers import GIT_ENV, REPO, TOOLS, bash_guard_output, git_repo, temp_home
 
 WORD = "zorblatt"
 
@@ -54,9 +48,7 @@ class CommitGateTest(PublicScanCase):
         (self.repo / ".public-scan").write_text("This repository is public.\n")
 
     def call(self, command: str) -> dict:
-        payload = {"hook_event_name": "PreToolUse", "session_id": "A", "cwd": str(self.repo),
-                   "tool_name": "Bash", "tool_input": {"command": command}}
-        return hook_json(run_hook("bash_guard.py", payload, self.home))
+        return bash_guard_output(command, self.repo, self.home)
 
     def reason(self, out: dict) -> str | None:
         spec = out.get("hookSpecificOutput") or {}
@@ -83,65 +75,33 @@ class CommitGateTest(PublicScanCase):
         self.git("add", "a.txt")
         self.assertIsNone(self.reason(self.call(f"git commit -m 'Add {WORD}'")))
 
+
 class PublicScanToolTest(PublicScanCase):
-    def test_range_scans_each_commit(self):
+    def test_range_scans_the_lines_and_the_message_of_each_commit(self):
         self.write("a.txt", "plain\n")
         self.git("add", "a.txt")
         self.git("commit", "-q", "-m", "base")
         base = self.git("rev-parse", "HEAD")
         self.write("a.txt", f"{WORD}\n")
-        self.git("commit", "-q", "-am", "add")
+        self.git("commit", "-q", "-am", f"Mention {WORD}")
+        mention = self.git("rev-parse", "--short", "HEAD")
         self.write("a.txt", "plain\n")
         self.git("commit", "-q", "-am", "remove")
         cp = self.scan("range", f"{base}..HEAD")
-        self.assertEqual((cp.returncode, cp.stdout.splitlines()), (1, ["a.txt:1: personal text"]))
-
-    def test_range_scans_the_added_lines_and_the_messages(self):
-        self.write("a.txt", "plain\n")
-        self.git("add", "a.txt")
-        self.git("commit", "-q", "-m", "base")
-        base = self.git("rev-parse", "HEAD")
-        self.write("a.txt", f"plain\n{WORD}\n")
-        self.git("add", "a.txt")
-        self.git("commit", "-q", "-m", f"Mention {WORD}")
-        cp = self.scan("range", f"{base}..HEAD")
-        self.assertEqual(cp.returncode, 1)
-        self.assertEqual(sorted(cp.stdout.splitlines()),
-                         sorted(["a.txt:2: personal text", f"commit {self.git('rev-parse', '--short', 'HEAD')}: "
-                                 "personal text"]))
-        self.assertEqual(self.scan("range", f"{base}..{base}").returncode, 0)
+        self.assertEqual((cp.returncode, cp.stdout.splitlines()), (
+            1, ["a.txt:1: personal text", f"commit {mention}: personal text"]))
 
 
 class PersonalPathRuleTest(PublicScanCase):
-    def commit_all(self, message: str) -> None:
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", message)
-
-    def test_added_personal_file_is_refused(self):
-        self.write("personal/claude/a.json.example", "{}\n")
-        self.commit_all("tracked example")
-        rows = [
-            ("added", "personal/claude/settings.json", lambda: self.write("personal/claude/settings.json", "{}\n")),
-            ("renamed", "personal/claude/a.json",
-             lambda: self.git("mv", "personal/claude/a.json.example", "personal/claude/a.json")),
-            ("root drop-in", "personal/root/managed-settings.d/40-a.json",
-             lambda: self.write("personal/root/managed-settings.d/40-a.json", '{"k": "v"}\n')),
-        ]
-        for name, path, change in rows:
-            with self.subTest(name):
-                base = self.git("rev-parse", "HEAD")
-                change()
-                self.commit_all(name)
-                cp = self.scan("range", f"{base}..HEAD")
-                self.assertEqual((cp.returncode, cp.stdout.splitlines()), (1, [f"{path}: personal file"]))
-
-    def test_skeleton_files_pass(self):
+    def test_personal_file_is_refused_and_a_skeleton_file_passes(self):
         base = self.git("rev-parse", "HEAD")
         self.write("personal/README.md", "text\n")
         self.write("personal/claude/x.json.example", "{}\n")
-        self.commit_all("skeleton")
+        self.write("personal/claude/settings.json", "{}\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "add")
         cp = self.scan("range", f"{base}..HEAD")
-        self.assertEqual((cp.returncode, cp.stdout), (0, ""))
+        self.assertEqual((cp.returncode, cp.stdout.splitlines()), (1, ["personal/claude/settings.json: personal file"]))
 
 
 class PrePushHookTest(PublicScanCase):

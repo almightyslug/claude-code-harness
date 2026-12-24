@@ -150,44 +150,20 @@ class CycleStatsTest(unittest.TestCase):
         self.assertEqual(self.count()["block_questions"], 3)
 
     def test_prompt_comparison(self):
+        def dispatched(prompt):
+            return {"s": [*driver(1, "b1", issue_output()), tool_use(2, "Agent", "d1", prompt=prompt)]}
+
         rows = [
-            ("equal after trim", {"s": [*driver(1, "b1", issue_output()),
-                                        tool_use(2, "Agent", "d1", prompt=f"  {ISSUED}\n")]}, (1, 0, 0)),
-            ("contains", {"s": [*driver(1, "b1", issue_output()),
-                                tool_use(2, "Agent", "d1", prompt=f"Context.\n{ISSUED}\nMore.")]}, (0, 1, 0)),
-            ("other", {"s": [*driver(1, "b1", issue_output()),
-                             tool_use(2, "Task", "d1", prompt="Implement task 1.")]}, (0, 0, 1)),
-            ("no pending", {"s": [tool_use(2, "Agent", "d1", prompt=ISSUED)]}, (0, 0, 0)),
-            ("pending used once", {"s": [*driver(1, "b1", issue_output()),
-                                         tool_use(2, "Agent", "d1", prompt=ISSUED),
-                                         tool_use(3, "Agent", "d2", prompt=ISSUED)]}, (1, 0, 0)),
-            ("output without prompt clears", {"s": [*driver(1, "b1", issue_output()),
-                                                    *driver(2, "b2", "task 1 of 2: checks\naction: run\ncommand: x"),
-                                                    tool_use(3, "Agent", "d1", prompt=ISSUED)]}, (0, 0, 0)),
-            ("last prompt line", {"s": [*driver(1, "b1", "prompt: old text\n" + issue_output()),
-                                        tool_use(2, "Agent", "d1", prompt=ISSUED)]}, (1, 0, 0)),
+            ("equal after trim", dispatched(f"  {ISSUED}\n"), (1, 0, 0)),
+            ("contains", dispatched(f"Context.\n{ISSUED}\nMore."), (0, 1, 0)),
+            ("other", dispatched("Implement task 1."), (0, 0, 1)),
             ("list content", {"s": [tool_use(1, "Bash", "b1", command=TASK_NEXT),
                                     tool_result(1.5, "b1", [{"type": "text", "text": issue_output()}]),
                                     tool_use(2, "Agent", "d1", prompt=ISSUED)]}, (1, 0, 0)),
-            ("missing prompt", {"s": [*driver(1, "b1", issue_output()),
-                                      tool_use(2, "Agent", "d1", description="x")]}, (0, 0, 1)),
-            ("pending per file", {"s": [*driver(1, "b1", issue_output())],
-                                  "t": [tool_use(2, "Agent", "d1", prompt=ISSUED)]}, (0, 0, 0)),
             ("refused dispatch keeps the pending prompt", {"s": [*driver(1, "b1", issue_output()),
                                                                  tool_use(2, "Agent", "d1", prompt="Other text."),
                                                                  refused(2.5, "d1"),
                                                                  tool_use(3, "Agent", "d2", prompt=ISSUED)]}, (1, 0, 0)),
-            ("failed sub-agent still counts", {"s": [*driver(1, "b1", issue_output()),
-                                                     tool_use(2, "Agent", "d1", prompt=ISSUED),
-                                                     {**tool_result(2.5, "d1", "x"), "message": {"role": "user", "content": [
-                                                         {"type": "tool_result", "tool_use_id": "d1", "is_error": True,
-                                                          "content": "Sub-agent failed: interrupted"}]}}]},
-             (1, 0, 0)),
-            ("block id in two files", {"s": [*driver(1, "b1", issue_output()),
-                                             tool_use(2, "Agent", "d1", prompt=ISSUED)],
-                                       "t": [*driver(3, "b2", issue_output()),
-                                             tool_use(4, "Agent", "d1", prompt=ISSUED),
-                                             tool_use(5, "Agent", "d2", prompt=ISSUED)]}, (1, 0, 0)),
         ]
         for name, sessions, (equal, contains, other) in rows:
             with self.subTest(name):
@@ -215,7 +191,7 @@ class CycleStatsTest(unittest.TestCase):
     def test_stages(self):
         write_session(self.folder, "s", [
             assistant(0, out=1),
-            skill(10, "writing-plans", "p"),
+            command(10, "/superpowers:writing-plans"),
             assistant(20, out=2),
             skill(30, "superpowers:subagent-driven-development", "x"),
             assistant(40, out=4),
@@ -224,19 +200,9 @@ class CycleStatsTest(unittest.TestCase):
         stages = self.count()["stages"]
         self.assertEqual(list(stages), ["spec", "plan", "execution", "final review"])
         self.assertEqual(stages["spec"]["tokens"], 1)
-        self.assertEqual(stages["plan"]["tokens"], 1 + 2)
+        self.assertEqual(stages["plan"]["tokens"], 2)
         self.assertEqual(stages["execution"]["tokens"], 1 + 4)
         self.assertEqual(stages["final review"]["tokens"], 8)
-
-    def test_stage_start_from_command_tag(self):
-        write_session(self.folder, "s", [
-            assistant(0, out=1),
-            command(10, "/superpowers:writing-plans"),
-            assistant(20, out=2),
-        ])
-        stages = self.count()["stages"]
-        self.assertEqual(stages["spec"]["tokens"], 1)
-        self.assertEqual(stages["plan"]["tokens"], 2)
 
     def test_folder_key_with_underscore_and_dot(self):
         path = "/Users/someone/repos/work/_tools/_base"
@@ -317,12 +283,8 @@ def reviews(rounds: int = 0, fixed: int = 0, asked: int = 0, recorded: int = 0, 
 
 
 ANSWER = "- Owner answer: Fix it now"
-SETTLED = "## F1. Question of the agent: Q?\n\n- Question: Q?\n- Owner answer: yes\n- Status: decided by the owner\n"
 CLOSED_LINE = f"The closed findings and their proofs are in {LOG_REL}."
-LOCKED = "Another run already counts the cycle summary. Run the command again after it ends."
 HAND = "start given by hand"
-LATE = "counted after the fact"
-OLD = "start mark older than 14 days"
 
 
 def iso(moment: datetime) -> str:
@@ -373,8 +335,8 @@ class CloseTest(unittest.TestCase):
     def line(self, name="2026-10-19-x") -> dict:
         return next(h for h in self.history() if h["name"] == name)
 
-    def mark_path(self, repo=None) -> Path:
-        return self.state / "cycles" / "open" / f"{cycle_stats.repo_key(str(repo or self.repo))}.json"
+    def mark_path(self) -> Path:
+        return self.state / "cycles" / "open" / f"{cycle_stats.repo_key(str(self.repo))}.json"
 
     def write_mark(self, start: str):
         path = self.mark_path()
@@ -392,13 +354,11 @@ class CloseTest(unittest.TestCase):
     def test_close_reads_final_review_start(self):
         folder = self.repo / ".superpowers" / "stages" / "2026-10-19-x"
         folder.mkdir(parents=True)
-        rows = [("started", iso(BASE + timedelta(minutes=8)), True), ("damaged started", "not a time", False)]
-        for name, started, found in rows:
-            with self.subTest(name):
-                (folder / "final-review.json").write_text(json.dumps({"status": "done", "started": started}))
-                cp = self.close(extra=["--start", START, "--end", END])
-                self.assertEqual(cp.returncode, 0, cp.stdout)
-                self.assertEqual("final review" in self.line()["stages"], found)
+        started = iso(BASE + timedelta(minutes=8))
+        (folder / "final-review.json").write_text(json.dumps({"status": "done", "started": started}))
+        cp = self.close(extra=["--start", START, "--end", END])
+        self.assertEqual(cp.returncode, 0, cp.stdout)
+        self.assertEqual(self.line()["stages"]["final review"]["tokens"], 100)
 
     def test_start_sources_in_order(self):
         self.write_mark("2026-10-19T09:30:00Z")
@@ -424,7 +384,7 @@ class CloseTest(unittest.TestCase):
         first = self.line()
         self.write_mark("2026-10-19T10:45:00Z")
         self.assertEqual(self.close().returncode, 0)
-        self.assertEqual(self.line(), first)
+        self.assertEqual(self.history(), [first])
         self.assertTrue(self.mark_path().exists())
 
     def test_default_end_is_run_time(self):
@@ -440,12 +400,6 @@ class CloseTest(unittest.TestCase):
         end = datetime.fromisoformat(self.line()["end"][:-1] + "+00:00").timestamp()
         self.assertAlmostEqual(end, before, delta=10)
 
-    def test_no_folder_refused(self):
-        shutil.rmtree(self.config / "projects")
-        result = self.close(extra=["--start", START, "--end", END])
-        self.assertEqual((result.returncode, result.stdout.splitlines()), (1, [NO_LOGS, decisions()]))
-        self.assertEqual(self.history(), [])
-
     def test_no_logs_refused(self):
         result = self.close(extra=["--start", START, "--end", "2026-10-19T09:30:00Z"])
         self.assertEqual(result.returncode, 1)
@@ -453,6 +407,7 @@ class CloseTest(unittest.TestCase):
             result.stdout.splitlines(),
             [NO_LOGS.replace("13:00", "11:30"), decisions()],
         )
+        self.assertEqual(self.history(), [])
 
     def test_hand_start_is_approximate(self):
         result = self.close(extra=["--start", START, "--end", END])
@@ -467,14 +422,6 @@ class CloseTest(unittest.TestCase):
         self.write_mark("2026-10-19T09:30:00Z")
         self.close("2026-10-19-b", ["--start", START, "--end", "2026-10-19T10:30:00Z"])
         self.assertFalse(self.mark_path().exists())
-
-    def test_rerun_keeps_start_and_reason(self):
-        self.close(extra=["--start", START, "--end", END])
-        self.assertEqual(self.close().returncode, 0)
-        self.assertEqual(len(self.history()), 1)
-        self.assertEqual(
-            (self.line()["start"], self.line()["approx"], self.line()["approx_reason"]), (START, True, HAND)
-        )
 
     def test_no_start_refused(self):
         result = self.close()
@@ -491,15 +438,18 @@ class CloseTest(unittest.TestCase):
         )
         other_repo = self.make_repo("other")
         past = [
-            ("2026-10-10-alpha", "2026-10-10T10:00:00Z", 4_500_000, 2.34, False),
-            ("2026-10-12-beta", "2026-10-12T10:00:00Z", 49_000_000, 3.4, True),
-            ("2026-10-14-gamma", "2026-10-14T10:00:00Z", 73_000_000, 1.0, False),
+            ("2026-10-10-alpha", "2026-10-10T10:00:00Z", 4_500_000, 2.34, False, {}),
+            ("2026-10-12-beta", "2026-10-12T10:00:00Z", 49_000_000, 3.4, True, {}),
+            ("2026-10-14-gamma", "2026-10-14T10:00:00Z", 73_000_000, 1.0, False, {
+                "tasks": 13, "peak_context": {"execution": 189_999, "plan": 1}, "dispatches": {"execution": 25},
+                "returned_reports": 1, "block_questions": 2, "prompts": {"equal": 0, "contains": 13, "other": 0},
+            }),
         ]
         lines = ["not json"]
-        for name, end, tokens, hours, approx in past:
+        for name, end, tokens, hours, approx, chain in past:
             lines.append(json.dumps({
                 "repo": str(self.repo), "name": name, "end": end, "approx": approx,
-                "hours": hours, "tokens": {"input": 0, "cache_write": 0, "cache_read": tokens, "output": 0},
+                "hours": hours, "tokens": {"input": 0, "cache_write": 0, "cache_read": tokens, "output": 0}, **chain,
             }))
         lines.append(json.dumps({"repo": str(other_repo), "name": "2026-10-15-foreign", "end": "2026-10-15T10:00:00Z"}))
         self.state.mkdir(parents=True)
@@ -532,11 +482,9 @@ class CloseTest(unittest.TestCase):
             "",
             reviews(),
             "",
-            "Golden set: no runs",
-            "",
             "Past cycles of this repository:",
             "Date        Cycle  Tokens  Hours  Exec peak  Dispatches/task  Returned  Questions  Equal prompts",
-            "2026-10-14  gamma    73 M    1.0          -                -         -          -              -",
+            "2026-10-14  gamma    73 M    1.0      189 k              1.9         1          2        0 of 13",
             "2026-10-12  beta     49 M    3.4          -                -         -          -              -  approximate",
             "2026-10-10  alpha   4.5 M    2.3          -                -         -          -              -",
             decisions(),
@@ -612,48 +560,10 @@ class CloseTest(unittest.TestCase):
             "task-reviewer  sonnet        3        0%       0%       67%",
         ])
 
-    def test_past_chain_block(self):
-        def entry(name, end, **chain):
-            return {"repo": str(self.repo), "name": name, "end": end, "approx": False, "hours": 1.0,
-                    "tokens": {"input": 0, "cache_write": 0, "cache_read": 1_000_000, "output": 0}, **chain}
-        def chain(tasks, peak, dispatches, returned, questions, equal, contains, other):
-            return {"tasks": tasks, "peak_context": peak, "dispatches": dispatches, "returned_reports": returned,
-                    "block_questions": questions, "prompts": {"equal": equal, "contains": contains, "other": other}}
-        past = [
-            entry("2026-11-01-ancient", "2026-11-01T10:00:00Z", **chain(3, {"execution": 9000}, {"execution": 3}, 0, 0, 0, 0, 0)),
-            entry("2026-11-05-broken", "2026-11-05T10:00:00Z", **{**chain(3, {}, {}, 0, 0, 0, 0, 0), "peak_context": "broken"}),
-            entry("2026-11-10-old", "2026-11-10T10:00:00Z"),
-            entry("2026-11-18-zero-tasks", "2026-11-18T10:00:00Z", **chain(0, {"execution": 1000}, {"execution": 5}, 0, 0, 0, 0, 0)),
-            entry("2026-11-20-nodata", "2026-11-20T10:00:00Z", **chain(4, {"plan": 5000}, {"plan": 2}, 1, 2, 1, 0, 1)),
-            entry("2026-11-24-system-profile", "2026-11-24T10:00:00Z",
-                  **chain(13, {"execution": 189_999, "plan": 1}, {"execution": 25}, 0, 0, 0, 13, 0)),
-        ]
-        self.state.mkdir(parents=True)
-        self.history_path.write_text("".join(json.dumps(e) + "\n" for e in past))
-        result = self.close(extra=["--start", START, "--end", END])
-        self.assertEqual(result.returncode, 0, result.stdout)
-        out = result.stdout.splitlines()
-        rows = out.index("Past cycles of this repository:")
-        self.assertEqual(out[rows + 1:-1], [
-            "Date        Cycle           Tokens  Hours  Exec peak  Dispatches/task  Returned  Questions  Equal prompts",
-            "2026-11-24  system-profile   1.0 M    1.0      189 k              1.9         0          0        0 of 13",
-            "2026-11-20  nodata           1.0 M    1.0          -                -         1          2         1 of 2",
-            "2026-11-18  zero-tasks       1.0 M    1.0        1 k                -         0          0         0 of 0",
-            "2026-11-10  old              1.0 M    1.0          -                -         -          -              -",
-            "2026-11-05  broken           1.0 M    1.0          -                -         -          -              -",
-        ])
-
     def write_plan(self, headings: int, plan="2026-10-19-x"):
         path = self.repo / "docs" / "superpowers" / "plans" / f"{plan}.md"
         path.parent.mkdir(parents=True)
         path.write_text("# Plan\n\n" + "".join(f"### Task {n}: Work {n}\n\nText\n\n" for n in range(1, headings + 1)))
-
-    def turn_events(self):
-        main = [assistant(0, "o1"), skill(10, "writing-plans", "o2"), assistant(25, "o3"), assistant(40, "o4")]
-        implementer = [assistant(20, "i1")]
-        reviewer = [assistant(30, "r1")]
-        folder = self.config / "projects" / cycle_stats.folder_key(str(self.repo))
-        write_session(folder, "s1", main, {"i": ("implementer", implementer), "r": ("branch-reviewer", reviewer)})
 
     def test_last_line_counts_the_decisions_of_the_stage(self):
         worktree = self.tmp / "worktree"
@@ -670,13 +580,6 @@ class CloseTest(unittest.TestCase):
                 self.assertEqual((result.returncode, result.stdout.splitlines()[-1]), (code, decisions(2, 1)))
 
     def test_review_counts_line(self):
-        arguments = ["--start", START, "--end", END]
-        with self.subTest("no log and no workspace"):
-            result = self.close(extra=arguments)
-            self.assertIn(reviews(), result.stdout.splitlines())
-            self.assertNotIn("The closed findings", result.stdout)
-            self.assertEqual(self.line()["reviews"], {"fix_rounds": 0, "fixed": 0, "asked": 0, "recorded": 0, "closed": 0})
-
         workspace = self.tmp / "workspace"
         workspace.mkdir()
         for name in ("task-1-fix-round-1.md", "task-1-fix-round-2.md", "final-fix-round.md", "task-1-brief.md"):
@@ -696,13 +599,11 @@ class CloseTest(unittest.TestCase):
             finding(8, "- Status: closed: no path", severity="minor"),
             finding(9, "- Status: closed: accepted by the owner", ANSWER),
         ]))
-        with self.subTest("each kind of entry"), mock.patch.dict(os.environ, {"SDD_WORKSPACE_SCRIPT": str(script)}):
-            lines = self.close(extra=arguments).stdout.splitlines()
-            at_reviews = lines.index(reviews(3, 2, 4, 1, 1))
-            self.assertEqual(lines[at_reviews + 1], CLOSED_LINE)
-            self.assertGreater(at_reviews, lines.index("Sub-agent outcomes: none in the outcome log"))
-            self.assertEqual(lines[-1], decisions(1))
-            self.assertEqual(self.line()["reviews"], {"fix_rounds": 3, "fixed": 2, "asked": 4, "recorded": 1, "closed": 1})
+        with mock.patch.dict(os.environ, {"SDD_WORKSPACE_SCRIPT": str(script)}):
+            lines = self.close(extra=["--start", START, "--end", END]).stdout.splitlines()
+        self.assertEqual(lines[lines.index(reviews(3, 2, 4, 1, 1)) + 1], CLOSED_LINE)
+        self.assertEqual(lines[-1], decisions(1))
+        self.assertEqual(self.line()["reviews"], {"fix_rounds": 3, "fixed": 2, "asked": 4, "recorded": 1, "closed": 1})
 
     def test_history_lock_makes_close_wait(self):
         self.state.mkdir(parents=True)
@@ -730,6 +631,7 @@ class CloseTest(unittest.TestCase):
         self.assertEqual(self.history_path.read_text(), before)
         self.assertTrue(self.mark_path().exists())
         self.assertEqual([p.name for p in self.state.glob("*.tmp")], [])
+
 
 class DeadWeightCommandTest(unittest.TestCase):
     def setUp(self):

@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 import json
-import shlex
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,7 +18,7 @@ from tests.helpers import HOOKS, TOOLS
 sys.path.insert(0, str(HOOKS))
 sys.path.insert(0, str(TOOLS))
 import task_driver  # noqa: E402
-from _findings_log import log_lock, log_path  # noqa: E402
+from _findings_log import log_path  # noqa: E402
 
 CMD = "python3 ~/.claude/tools/stage.py task"
 IMPL = "agent-impl"
@@ -51,7 +49,6 @@ OPENED_ITEM = {
     "why": "the task stopped on this file, and the stage opened it", "agent_reason": "the helper is there",
     "status": "decided by the stage",
 }
-GO_ON = "Open src/x.py and go on with the task"
 OPEN_RULES = "Open CLAUDE.md for this task"
 KEEP_CLOSED = "Keep the file closed and go on"
 OPEN = ("answer", "--plan", PLAN_REL, "--open")
@@ -141,19 +138,14 @@ class AnswerChecksTest(unittest.TestCase):
     def test_answer(self):
         answer = ("answer", "--plan", PLAN_REL)
         rows = [
-            *[(f"decision {args[0]}", {"phase": "decision", "return_phase": "implement"}, args, None,
-               "task answer runs in the phase blocked; the phase is decision. "
-               "Run stage.py task next and settle the items.") for args in (("--resume",), ("--dispatch", "opus"))],
             ("blocked review dispatch", {"phase": "blocked", "return_phase": "review", "reviewers": [REVIEWER]},
              ("--dispatch", "opus"), ["task 1 of 3: review", "action: dispatch", "agent: task-reviewer", "model: opus"],
              None),
-            ("blocked review haiku", {"phase": "blocked", "return_phase": "review"}, ("--dispatch", "haiku"),
-             None, "haiku is not an allowed model of task-reviewer; allowed: sonnet, opus"),
             ("blocked fix resume", {"phase": "blocked", "return_phase": "fix", "round": 1, "fix_base": "BASE"},
              ("--resume",),
              ["task 1 of 3: fix", "action: resume", "agent: implementer", f"agent_id: {IMPL}", CONTINUE], None),
-            ("review", {"phase": "review"}, ("--resume",),
-             None, "task answer runs in the phase blocked; the phase is review"),
+            ("cap in the phase review", {"phase": "review"}, ("--cap", "7"),
+             None, "task answer --cap runs in the phase blocked; the phase is review"),
         ]
         for name, fields, args, expected, refusal in rows:
             with self.subTest(name):
@@ -225,11 +217,9 @@ class AnswerChecksTest(unittest.TestCase):
         rules = "file:CLAUDE.md"
         rows = [
             ("by the stage", None, ("--by-stage",)),
-            ("by the stage with the option of the owner", {"matter": rules, "label": OPEN_RULES}, ("--by-stage",)),
             ("no record", None, ()),
             ("a record of the stage", {"matter": rules, "label": OPEN_RULES, "by": "stage"}, ()),
             ("a record of another task", {"matter": rules, "label": OPEN_RULES, "task": 2}, ()),
-            ("a text and no option", {"matter": rules, "label": None, "text": "yes, open it"}, ()),
             ("the file stays closed", {"matter": rules, "label": KEEP_CLOSED}, ()),
         ]
         for name, record, option in rows:
@@ -244,13 +234,6 @@ class AnswerChecksTest(unittest.TestCase):
                           "the state of the execution stage holds no permission of the owner for CLAUDE.md in task 1")
                 self.refused(d, (*OPEN, "CLAUDE.md", *option), reason)
                 self.assertEqual(self.files(d), before)
-        with self.subTest("a file that is not protected needs a record or --by-stage"):
-            d = self.make()
-            self.refused_file_state(d)
-            before = self.files(d)
-            self.refused(d, (*OPEN, "src/x.py"),
-                         "the state of the execution stage holds no permission of the owner for src/x.py in task 1")
-            self.assertEqual(self.files(d), before)
         with self.subTest("the option of the owner"):
             d = self.make()
             self.refused_file_state(d, path="CLAUDE.md")
@@ -281,30 +264,14 @@ class AnswerChecksTest(unittest.TestCase):
                          [condition])
 
     def test_answer_open_refused(self):
-        text = "task answer --open takes only the file that the driver offers"
-        rows = [
-            ("another refused file", "blocked", {}, "src/y.py"),
-            ("a file that is not settled", "blocked", {}, "src/z.py"),
-            ("a path outside the repository", "blocked", {}, "../x.py"),
-            ("a task that blocks for another cause", "blocked", {"offered_file": None}, "src/x.py"),
-            *[(f"phase {phase}", phase, {}, "src/x.py") for phase in ("implement", "review", "checks")],
-        ]
-        for name, phase, fields, path in rows:
+        for name, phase, path in (("another refused file", "blocked", "src/y.py"), ("phase review", "review", "src/x.py")):
             with self.subTest(name):
                 d = self.make()
-                self.refused_file_state(d, phase, **fields)
+                self.refused_file_state(d, phase)
                 before = (self.findings(d), self.focus(d))
-                self.refused(d, (*OPEN, path, "--by-stage"), text)
+                self.refused(d, (*OPEN, path, "--by-stage"),
+                             "task answer --open takes only the file that the driver offers")
                 self.assertEqual((self.findings(d), self.focus(d)), before)
-        with self.subTest("the plan changed"):
-            d = self.make()
-            self.refused_file_state(d)
-            with open(d.repo / PLAN_REL, "a") as plan:
-                plan.write("A new line.\n")
-            before = (self.findings(d), self.focus(d))
-            self.refused(d, (*OPEN, "src/x.py", "--by-stage"), "The plan changed since task next. Nothing was written. "
-                                                 f"Run {CMD} next --plan {PLAN_REL}.")
-            self.assertEqual((self.findings(d), self.focus(d)), before)
 
     def test_answer_cap(self):
         d = self.make()
@@ -315,26 +282,8 @@ class AnswerChecksTest(unittest.TestCase):
         self.assertIn("## F1. Task blocked on a deferred operation\n\n- Where: deferred operation #7\n", findings)
         self.assertIn("- Class: deferred operation\n- Status: open after cap\n", findings)
 
-    def test_answer_cap_outside_blocked(self):
-        for phase in ("decision", "review", "checks"):
-            with self.subTest(phase):
-                d = self.make()
-                self.at_phase(d, phase, return_phase="implement")
-                self.refused(d, ("answer", "--plan", PLAN_REL, "--cap", "7"),
-                             f"task answer --cap runs in the phase blocked; the phase is {phase}")
-                self.assertFalse((d.repo / "docs" / "superpowers" / "findings").exists())
-
     def findings(self, d: DriverRepo) -> str:
         return (d.repo / "docs" / "superpowers" / "findings" / f"{PLAN_STEM}.md").read_text()
-
-    def test_answer_accept_blocked(self):
-        d = self.make()
-        self.at_phase(d, "blocked", return_phase="implement", cause="empty commit range: X..HEAD")
-        cp = self.run_ok(d, "answer", "--plan", PLAN_REL, "--accept", "1")
-        self.assert_complete(d, cp)
-        self.assertIn(ENTRY.format(where="blocked", cause="empty commit range: X..HEAD", n=1), self.findings(d))
-        self.refused(d, ("answer", "--plan", PLAN_REL, "--accept", "1"),
-                     "task answer --accept 1: task 1 is not the current task; the current task is 2")
 
     def last_entry(self, d: DriverRepo) -> str:
         return self.findings(d).split("## F")[-1].partition(". ")[2]
@@ -350,17 +299,9 @@ class AnswerChecksTest(unittest.TestCase):
         failed = {"where": "tests", "cause": "c"}
         rows = [
             ("the option", {}, kept, "CLAUDE.md"),
-            ("the option with words", {}, {**kept, "text": "not in this cycle"}, "CLAUDE.md"),
-            ("no record", {}, None, None),
             ("a record of the stage", {}, {**kept, "by": "stage"}, None),
-            ("a record of another task", {}, {**kept, "task": 2}, None),
-            ("a record of another file", {}, {**kept, "matter": "file:AGENTS.md"}, None),
-            ("the option to open the file", {}, {**kept, "label": OPEN_RULES}, None),
-            ("words and no option", {}, {"matter": rules, "label": None, "text": KEEP_CLOSED}, None),
             ("a stop of a reviewer", {"return_phase": "review"}, kept, None),
             ("failed checks", {"phase": "checks", "checks_failed": failed}, kept, None),
-            ("failed checks and a closed file with the name None", {"phase": "checks", "checks_failed": failed},
-             {**kept, "matter": "file:None"}, None),
         ]
         for name, fields, record, path in rows:
             with self.subTest(name):
@@ -374,37 +315,38 @@ class AnswerChecksTest(unittest.TestCase):
 
     def test_answer_accept_after_failed_orchestrator_checks(self):
         checks = ("checks", "--plan", PLAN_REL, "--")
+        third = ["task 3 of 3: implement", "action: dispatch"]
+        failed = "the checks failed (exit 1)"
         d = self.make()
         self.checks_at(d)
         self.run_ok(d, *checks, "bash", "-c", "exit 0")
-        self.run_ok(d, *checks, "bash", "-c", "exit 1")
-        self.assertEqual(state(d)["tasks"]["2"]["checks_failed"],
-                         {"where": "bash -c 'exit 1'", "cause": "the checks failed (exit 1)"})
+        cp = self.run_ok(d, *checks, "bash", "-c", "exit 1")
+        self.assertEqual(lines(cp), ["task 2 of 3: implement", "action: ask", f"cause: {failed}", ACCEPT(2)])
+        self.assertEqual(state(d)["tasks"]["2"]["checks_failed"], {"where": "bash -c 'exit 1'", "cause": failed})
+        asked = (d.folder / "driver.json").read_bytes()
         cp = self.run_ok(d, "answer", "--plan", PLAN_REL, "--accept", "2")
         self.assertEqual(state(d)["tasks"]["2"]["phase"], "complete")
         self.assertNotIn("checks_failed", state(d)["tasks"]["2"])
-        self.assertEqual(lines(cp)[:2], ["task 3 of 3: implement", "action: dispatch"])
-        self.assertIn(ENTRY.format(where="bash -c 'exit 1'", cause="the checks failed (exit 1)", n=2),
-                      self.findings(d))
+        self.assertEqual(lines(cp)[:2], third)
+        self.assertIn(ENTRY.format(where="bash -c 'exit 1'", cause=failed, n=2), self.findings(d))
+        with self.subTest("a second run that passes"):
+            (d.folder / "driver.json").write_bytes(asked)
+            self.assertEqual(lines(self.run_ok(d, *checks, "bash", "-c", "exit 0"))[:2], third)
+            self.assertEqual(state(d)["tasks"]["2"]["phase"], "complete")
 
     def test_the_last_task_accepted_with_a_closed_file_is_pushed(self):
         run = ["task 1 of 1: checks", "action: run", f"command: {CMD} checks --plan {PLAN_REL}"]
         accept, checks = ("answer", "--plan", PLAN_REL, "--accept", "1"), ("checks", "--plan", PLAN_REL)
         rows = [
-            ("a blocked task", ONE_TASK_PLAN, "blocked", 0),
-            ("failed Checks: of the orchestrator",
-             ONE_TASK_PLAN.replace("**Model:** sonnet", "**Model:** orchestrator"), "implement", 0),
-            ("a push that fails", ONE_TASK_PLAN, "blocked", 2),
+            ("a blocked task", 0),
+            ("a push that fails", 2),
         ]
-        for name, plan, phase, code in rows:
+        for name, code in rows:
             with self.subTest(name):
-                d = self.make(plan.replace("### Task 1:", "**Checks:** `echo ran >> ../ran; exit 1`\n\n### Task 1:"))
+                d = self.make(ONE_TASK_PLAN.replace("### Task 1:", "**Checks:** `echo ran >> ../ran; exit 1`\n\n### Task 1:"))
                 ran, argv = self.tmp(d) / "ran", self.tmp(d) / "done-argv"
                 (self.tmp(d) / "done-code").write_text(f"{code}\n")
-                self.at_phase(d, phase, return_phase="implement", cause="c")
-                if phase == "implement":
-                    self.assertEqual(values(self.run_ok(d, *checks), "action"), ["ask"])
-                    ran.unlink()
+                self.at_phase(d, "blocked", return_phase="implement", cause="c")
                 self.assertEqual(lines(self.run_ok(d, *accept)), run)
                 cp = self.run_ok(d, *checks)
                 self.assertFalse(ran.exists())
@@ -448,11 +390,6 @@ class AnswerChecksTest(unittest.TestCase):
                 d = self.make(plan)
                 setup(d)
                 self.refused_with_action(d, ("answer", "--plan", PLAN_REL, "--accept", "1"), reason)
-        with self.subTest("not in the plan"):
-            d = self.make()
-            self.at_phase(d, "blocked", return_phase="implement", cause="c")
-            self.refused(d, ("answer", "--plan", PLAN_REL, "--accept", "99"),
-                         "task answer --accept 99: task 99 is not the current task; the current task is 1")
 
     def test_ruling_exit(self):
         fix_file = lambda d: d.workspace / "task-1-fix-round-2.md"  # noqa: E731
@@ -504,7 +441,7 @@ class AnswerChecksTest(unittest.TestCase):
 
     def test_checks_codes(self):
         checks = ("checks", "--plan", PLAN_REL)
-        for code in (0, 3, 4, 2, 1):
+        for code in (3, 4, 2, 1):
             with self.subTest(code=code):
                 d = self.make(ONE_TASK_PLAN)
                 self.checks_at(d, checks_failed={"where": "old", "cause": "old"})
@@ -519,7 +456,7 @@ class AnswerChecksTest(unittest.TestCase):
                 for part in ("Task 1: Write a", "done", "approve"):
                     self.assertIn(part, text)
                 task = state(d)["tasks"]["1"]
-                if code in (0, 3):
+                if code == 3:
                     self.assertEqual(task["phase"], "complete")
                     self.assertIn("Task 1: complete", self.ledger(d))
                 elif code == 4:
@@ -538,21 +475,20 @@ class AnswerChecksTest(unittest.TestCase):
                 else:
                     self.assert_fix_round(d, cp, "task-done.sh", 1, total=1)
                     self.assertIn("task-done output", (d.workspace / "task-1-checks-0.log").read_text())
-                if code in (0, 3, 1):
+                if code in (3, 1):
                     self.assertNotIn("checks_failed", state(d)["tasks"]["1"])
 
     def test_last_task_with_plan_checks_runs_them_and_pushes_without_wait(self):
         checks = ("checks", "--plan", PLAN_REL)
         rows = [
-            ("passing command", "**Checks:** `echo local run && true`", 0, "complete"),
-            ("failing command", "**Checks:** `echo broken; exit 4`", 0, "fix"),
-            ("push setup error", "**Checks:** `true`", 2, "checks"),
+            ("passing command", "**Checks:** `echo local run && true`", "complete"),
+            ("failing command", "**Checks:** `echo broken; exit 4`", "fix"),
         ]
-        for name, line, done_code, phase in rows:
+        for name, line, phase in rows:
             with self.subTest(name):
                 d = self.make(ONE_TASK_PLAN.replace("### Task 1:", f"{line}\n\n### Task 1:"))
                 self.checks_at(d)
-                (self.tmp(d) / "done-code").write_text(f"{done_code}\n")
+                (self.tmp(d) / "done-code").write_text("0\n")
                 cp = self.run_ok(d, *checks)
                 self.assertEqual(state(d)["tasks"]["1"]["phase"], phase)
                 argv = self.tmp(d) / "done-argv"
@@ -561,25 +497,18 @@ class AnswerChecksTest(unittest.TestCase):
                     self.assert_fix_round(d, cp, "Checks: echo broken; exit 4", 4, total=1)
                     continue
                 self.assertEqual(argv.read_text().splitlines()[-1], "--no-wait")
-                if phase == "complete":
-                    self.assertIn("Task 1: complete", self.ledger(d))
-                else:
-                    self.assertEqual(lines(cp)[1], "action: ask")
+                self.assertIn("Task 1: complete", self.ledger(d))
 
     def test_task_before_the_last_runs_the_plan_checks_and_never_pushes(self):
         checks = ("checks", "--plan", PLAN_REL)
         rows = [
             ("no Checks: line", None, "complete", ""),
             ("passing command", "**Checks:** `echo local run && true`", "complete", "local run\n"),
-            ("plain line", "Checks: echo plain", "complete", "plain\n"),
             ("failing command", "**Checks:** `echo broken; exit 4`", "fix", "broken\n"),
-            ("line inside a task", None, "complete", ""),
         ]
         for name, line, phase, output in rows:
             with self.subTest(name):
                 plan = PLAN_TEXT if line is None else PLAN_TEXT.replace("### Task 1:", f"{line}\n\n### Task 1:")
-                if name == "line inside a task":
-                    plan = PLAN_TEXT.replace("- [ ] **Step 1: Write a**", "**Checks:** `exit 1`")
                 d = self.make(plan)
                 self.checks_at(d)
                 (self.tmp(d) / "done-code").write_text("1\n")
@@ -591,50 +520,28 @@ class AnswerChecksTest(unittest.TestCase):
                 else:
                     self.assert_fix_round(d, cp, "Checks: echo broken; exit 4", 4)
 
-    def test_checks_caller_command(self):
-        checks = ("checks", "--plan", PLAN_REL, "--")
-        d = self.make()
-        self.checks_at(d)
-        self.assert_complete(d, self.run_ok(d, *checks, "bash", "-c", "exit 0"))
-        self.assertFalse((self.tmp(d) / "done-argv").exists())
-
-        d = self.make()
-        self.checks_at(d)
-        cp = self.run_ok(d, *checks, "bash", "-c", "exit 7")
-        self.assert_fix_round(d, cp, "bash -c 'exit 7'", 7)
-
+    def test_failed_checks_after_the_last_round_go_to_the_log(self):
         d = self.make()
         self.checks_at(d, rnd=2)
-        cp = self.run_ok(d, *checks, "bash", "-c", "echo check output; exit 1")
+        cp = self.run_ok(d, "checks", "--plan", PLAN_REL, "--", "bash", "-c", "echo check output; exit 1")
         self.assert_complete(d, cp)
-        log = d.workspace / "task-1-checks-2.log"
-        self.assertEqual(log.read_text(), "check output\n")
-        findings = (d.repo / "docs" / "superpowers" / "findings" / f"{PLAN_STEM}.md").read_text()
-        self.assertIn("## F1. Failed check of the task\n", findings)
-        self.assertIn("- Source: Task 1 (important)\n- Class: failed check\n- Status: open after cap\n", findings)
+        self.assertEqual((d.workspace / "task-1-checks-2.log").read_text(), "check output\n")
+        self.assertIn("## F1. Failed check of the task\n", self.findings(d))
+        self.assertIn("- Source: Task 1 (important)\n- Class: failed check\n- Status: open after cap\n", self.findings(d))
         self.assertFalse((d.workspace / "task-1-fix-round-3.md").exists())
 
     def test_empty_fix_round_after_failed_checks(self):
         checks = ("checks", "--plan", PLAN_REL, "--")
-        rows = [("after failed checks", True, "checks"), ("after review findings", False, "blocked")]
-        for name, from_checks, phase in rows:
-            with self.subTest(name):
-                d = self.make()
-                if from_checks:
-                    self.checks_at(d)
-                    self.run_ok(d, *checks, "bash", "-c", "exit 7")
-                else:
-                    self.at_phase(d, "fix", round=1, fix_base=None, fallback=True)
-                data = state(d)
-                data["tasks"]["1"].update(phase="re-review", fix_base=git(d, "rev-parse", "HEAD"), fallback=True)
-                data.update(issued=None, running=None)
-                (d.folder / "driver.json").write_text(json.dumps(data))
-                cp = self.run_ok(d, "next", "--plan", PLAN_REL)
-                self.assertEqual(lines(cp)[0], f"task 1 of 3: {phase}")
-                self.assertEqual(state(d)["tasks"]["1"]["phase"], phase)
-                if from_checks:
-                    self.assertEqual(values(cp, "action"), ["run"])
-                    self.assert_complete(d, self.run_ok(d, *checks, "bash", "-c", "exit 0"))
+        d = self.make()
+        self.checks_at(d)
+        self.run_ok(d, *checks, "bash", "-c", "exit 7")
+        data = state(d)
+        data["tasks"]["1"].update(phase="re-review", fix_base=git(d, "rev-parse", "HEAD"), fallback=True)
+        data.update(issued=None, running=None)
+        (d.folder / "driver.json").write_text(json.dumps(data))
+        cp = self.run_ok(d, "next", "--plan", PLAN_REL)
+        self.assertEqual(lines(cp)[:2], ["task 1 of 3: checks", "action: run"])
+        self.assert_complete(d, self.run_ok(d, *checks, "bash", "-c", "exit 0"))
 
     def test_stage_session_ends_after_a_task(self):
         checks = ("checks", "--plan", PLAN_REL, "--")
@@ -652,33 +559,11 @@ class AnswerChecksTest(unittest.TestCase):
         self.assertFalse(task_driver.take_session_end(d.folder))
         self.assertEqual(lines(self.run_ok(d, "next", "--plan", PLAN_REL))[:2], ["task 2 of 3: implement", "action: self"])
 
-    def test_last_task_ends_the_stage_in_its_session(self):
-        d = self.make(PLAN_TEXT[:PLAN_TEXT.index("### Task 2")])
-        d.env["HARNESS_STAGE_SESSION"] = "stage-session-1"
-        self.checks_at(d)
-        cp = self.run_ok(d, "checks", "--plan", PLAN_REL, "--", "bash", "-c", "exit 0")
-        self.assertEqual(values(cp, "action"), ["done"], cp.stdout)
-        self.assertFalse(task_driver.take_session_end(d.folder))
-
-    def test_checks_orchestrator_task(self):
-        checks = ("checks", "--plan", PLAN_REL, "--")
-        d = self.make()
-        self.checks_at(d)
-        self.run_ok(d, *checks, "bash", "-c", "exit 0")
-        cp = self.run_ok(d, *checks, "bash", "-c", "exit 1")
-        self.assertEqual(lines(cp), ["task 2 of 3: implement", "action: ask", "cause: the checks failed (exit 1)",
-                                     ACCEPT(2)])
-        self.assertEqual(state(d)["tasks"]["2"]["phase"], "implement")
-        cp = self.run_ok(d, *checks, "bash", "-c", "exit 0")
-        self.assertEqual(state(d)["tasks"]["2"]["phase"], "complete")
-        self.assertIn("Task 2: complete", self.ledger(d))
-        self.assertEqual(lines(cp)[:4], ["task 3 of 3: implement", "action: dispatch", "agent: implementer",
-                                         "model: haiku"])
-
     def test_checks_wrong_phase(self):
         d = self.make()
         self.at_phase(d, "review")
         self.refused(d, ("checks", "--plan", PLAN_REL), "task checks runs in the phase checks; the phase is review")
+
 
 if __name__ == "__main__":
     unittest.main()

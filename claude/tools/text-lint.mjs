@@ -11,7 +11,6 @@ import path from "node:path";
 
 const CODE_EXTENSIONS = new Set([".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".cs", ".go", ".rs", ".sh"]);
 const HASH_EXTENSIONS = new Set([".py", ".sh"]);
-const LOCK_FILE = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|go\.sum)$|\.lock$/;
 
 const COMMENT_ERRORS = [
 	["task-reference", /\btasks? \d+|\breview rounds?\b/i],
@@ -221,7 +220,7 @@ function main() {
 	const skipped = skippedFiles(top, [...new Set(added.map((a) => a.file))]);
 	const results = [];
 	lintAdded(
-		added.filter((a) => !skipped.has(a.file) && !LOCK_FILE.test(a.file)),
+		added.filter((a) => !skipped.has(a.file)),
 		opts.warnings,
 		results,
 	);

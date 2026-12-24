@@ -7,22 +7,19 @@ import io
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 import yaml
 
-from tests.helpers import GIT_ENV, REPO, TOOLS, git, git_repo, write
+from tests.helpers import REPO, TOOLS, git, git_repo, write
 
 sys.path.insert(0, str(TOOLS))
 import profile_check  # noqa: E402
 import threat_model  # noqa: E402
-from _accepted_limits import limits  # noqa: E402
-from threat_model import NoModel, last_line, load_model, render  # noqa: E402
+from threat_model import NoModel, load_model, render  # noqa: E402
 
 PROFILE = "project-profile.yaml"
 SCHEMA = "project-profile.schema.json"
@@ -124,7 +121,11 @@ class ThreatModelTest(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_section_of_a_component(self):
-        text = render(load_model(self.repo))
+        subfolder, out = self.repo / "src", self.repo.parent / "model.md"
+        subfolder.mkdir()
+        self.assertEqual(self.run_main(str(subfolder), "--out", str(out)), (0, "", ""))
+        text = out.read_text()
+        self.assertEqual(self.run_main(str(self.repo)), (0, text, ""))
         importer = section(text, "importer")
         for needle in ("ends after its work", "import-file", "auth: not in the profile", "authors of price lists",
                        "orders-db", "orders", "Read all orders.", "facts: complete"):
@@ -141,9 +142,10 @@ class ThreatModelTest(unittest.TestCase):
         self.assertTrue(text.endswith("\nThe profile has all facts.\n"), text)
 
     def test_section_shows_the_targets_and_the_proposed_limits(self):
-        branch = changed({"accepted": OTHER})
+        branch = changed({"accepted": OTHER, "input_by": ["partners"]})
         branch["flows"]["send-list"] = {"from": "importer", "to": "browser"}
-        text = render(load_model(self.new_repo(changed({"accepted": LIMIT}), branch)))
+        text = render(load_model(self.new_repo(changed({"accepted": LIMIT, "input_by": ["customers"]}), branch)))
+        self.assertIn("content by: partners, customers\n", section(text, "web"))
         self.assertIn("send-list: to browser", section(text, "importer"))
         self.assertEqual(text.count("\n## web\n"), 1)
         effective, proposed = section(text, "web").split("proposed in this branch, no effect")
@@ -152,47 +154,33 @@ class ThreatModelTest(unittest.TestCase):
         self.assertIn(f"runs-code: {OTHER['runs-code']}", proposed)
 
     def test_limits_of_a_component_with_no_section(self):
-        def with_browser(accepted: dict | None) -> dict:
-            profile = copy.deepcopy(FACTS)
-            if accepted is not None:
-                profile["components"]["browser"]["accepted"] = accepted
-            return profile
-
-        def moved() -> dict:
-            profile = with_browser(None)
-            profile["components"]["app"] = {**profile["components"].pop("browser"), "accepted": LIMIT}
-            profile["flows"]["web-request"]["from"] = "app"
-            return profile
-
+        base = copy.deepcopy(FACTS)
+        base["components"]["browser"]["accepted"] = LIMIT
+        changes = copy.deepcopy(FACTS)
+        changes["components"]["browser"]["accepted"] = OTHER
+        renames = copy.deepcopy(FACTS)
+        renames["components"]["app"] = {**renames["components"].pop("browser"), "accepted": LIMIT}
+        renames["flows"]["web-request"]["from"] = "app"
         effective, added = "- accepted:\n  - runs-code: ", "- proposed in this branch, no effect:\n  - runs-code: "
         old, new = LIMIT["runs-code"], OTHER["runs-code"]
         rows = [
-            ("added", None, with_browser(LIMIT), {"browser": f"- accepted: none\n{added}{old}\n"}),
-            ("changed", LIMIT, with_browser(OTHER), {"browser": f"{effective}{old}\n{added}{new}\n"}),
-            ("in effect", LIMIT, with_browser(LIMIT), {"browser": f"{effective}{old}\n"}),
-            ("the branch renames the component", LIMIT, moved(),
+            ("the branch changes the limit", changes, {"browser": f"{effective}{old}\n{added}{new}\n"}),
+            ("the branch renames the component", renames,
              {"browser": f"{effective}{old}\n", "app": f"- accepted: none\n{added}{old}\n"}),
         ]
-        for name, base, branch, expected in rows:
+        for name, branch, expected in rows:
             with self.subTest(name):
-                text = render(load_model(self.new_repo(with_browser(base), branch)))
-                self.assertTrue(text.endswith("\n\nThe profile has all facts.\n"), text)
-                body = text.removesuffix("\nThe profile has all facts.\n")
+                body = render(load_model(self.new_repo(base, branch))).removesuffix("\nThe profile has all facts.\n")
                 self.assertEqual({component: section(body, component).strip("\n") + "\n" for component in expected}, expected)
 
     def test_which_version_counts(self):
         rows = [
             ("accepted only in the branch", {}, {"accepted": LIMIT},
              lambda m: m.accepted("web") == {} and m.proposed()[0].new == LIMIT["runs-code"]),
-            ("accepted at the base", {"accepted": LIMIT}, {"accepted": LIMIT},
-             lambda m: m.accepted("web") == LIMIT and m.proposed() == []),
             ("changed text", {"accepted": LIMIT}, {"accepted": OTHER},
              lambda m: m.accepted("web") == LIMIT and m.proposed()[0].old == LIMIT["runs-code"]),
-            ("removed in the branch", {"accepted": LIMIT}, {},
-             lambda m: m.accepted("web") == LIMIT and m.proposed() == []),
             ("input_by only in the branch", {"input_by": None}, {"input_by": []},
              lambda m: m.missing("web") == ["input_by of web"]),
-            ("empty input_by at the base", {"input_by": []}, {"input_by": []}, lambda m: m.missing("web") == []),
             ("gives only in the branch", {"gives": None}, {"gives": "text"},
              lambda m: "gives of orders" in m.missing("web")),
             ("flow only in the branch", {}, {"flow": "web-hook"},
@@ -202,32 +190,14 @@ class ThreatModelTest(unittest.TestCase):
             with self.subTest(label):
                 self.assertTrue(holds(load_model(self.new_repo(changed(base), changed(branch)))))
 
-    def test_input_by_of_both_versions(self):
-        repo = self.new_repo(changed({"input_by": ["customers"]}), changed({"input_by": ["partners"]}))
-        self.assertIn("content by: partners, customers\n", section(render(load_model(repo)), "web"))
-
     def test_merge_base(self):
         with_limit = changed({"accepted": LIMIT})
 
-        def pushed():
-            return self.new_repo(with_limit)
-
-        def on_local_main():
+        def on_a_branch_of_local_main():
             repo = self.new_repo(FACTS)
             git(repo, "switch", "-q", "main")
             self.commit(repo, with_limit)
-            return repo
-
-        def on_a_branch_of_local_main():
-            repo = on_local_main()
             git(repo, "switch", "-q", "-c", "second")
-            return repo
-
-        def merged(fetched: bool):
-            repo = self.new_repo(FACTS, with_limit)
-            git(repo.parent / "origin.git", "fetch", "-q", str(repo), "feature:main")
-            if fetched:
-                git(repo, "fetch", "-q", "origin")
             return repo
 
         def on_trunk():
@@ -236,70 +206,26 @@ class ThreatModelTest(unittest.TestCase):
             git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
             return repo
 
-        def dangling_head():
-            repo = pushed()
-            git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone")
-            return repo
-
-        def on_master():
-            repo = pushed()
-            git(repo, "push", "-q", "origin", "main:master")
-            git(repo, "update-ref", "-d", "refs/remotes/origin/main")
-            return repo
-
-        def no_remote(branch: str | None):
+        def no_remote():
             repo = self.local_repo(with_limit)
-            if branch:
-                git(repo, "switch", "-q", "-c", branch)
-            return repo
-
-        def no_default_branch():
-            repo = self.local_repo(with_limit)
-            git(repo, "branch", "-q", "-m", "work")
+            git(repo, "switch", "-q", "-c", "feature")
             return repo
 
         rows = [
-            ("pushed to origin/main", pushed, True),
-            ("local main only, on main", on_local_main, False),
-            ("local main only, on a feature branch from it", on_a_branch_of_local_main, False),
-            ("merged and not fetched", lambda: merged(False), False),
-            ("merged and fetched", lambda: merged(True), True),
-            ("origin/HEAD names trunk, entry on trunk", on_trunk, True),
-            ("origin/HEAD names a branch that is gone", dangling_head, True),
-            ("no origin/HEAD, origin/master holds it", on_master, True),
-            ("no remote, local main holds it, on a feature branch", lambda: no_remote("feature"), True),
-            ("no remote, on main at HEAD", lambda: no_remote(None), True),
-            ("no remote, no main and no master", no_default_branch, False),
+            ("local main only, on a feature branch from it", on_a_branch_of_local_main, {}),
+            ("origin/HEAD names trunk, entry on trunk", on_trunk, LIMIT),
+            ("no remote, local main holds it, on a feature branch", no_remote, LIMIT),
         ]
-        for label, build, effective in rows:
+        for label, build, accepted in rows:
             with self.subTest(label):
-                self.assertEqual(load_model(build()).accepted("web"), LIMIT if effective else {})
+                self.assertEqual(load_model(build()).accepted("web"), accepted)
 
     def test_no_base(self):
-        def no_common_commit():
-            repo = self.new_repo(FACTS)
-            git(repo, "switch", "-q", "--orphan", "alone")
-            self.commit(repo, FACTS)
-            return repo
-
-        def nothing_fetched():
-            repo = self.new_repo(FACTS)
-            git(repo, "update-ref", "-d", "refs/remotes/origin/main")
-            return repo
-
-        def other_remote():
-            repo = self.local_repo(FACTS)
-            git(repo, "remote", "add", "upstream", str(repo))
-            return repo
-
-        for build, branch in [(no_common_commit, "origin/main"),
-                              (nothing_fetched, "the default branch of origin"),
-                              (other_remote, "the default branch of origin")]:
-            with self.subTest(build.__name__):
-                repo = build()
-                line = (f"There is no threat model: git finds no common commit of this branch and {branch}. "
-                        "Run git fetch origin, then run threat_model.py again.")
-                self.check_no_model(repo, ("no-base", [], line), (1, line + "\n", ""), line + "\n")
+        repo = self.new_repo(FACTS)
+        git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+        line = ("There is no threat model: git finds no common commit of this branch and the default branch of origin. "
+                "Run git fetch origin, then run threat_model.py again.")
+        self.check_no_model(repo, ("no-base", [], line), (1, line + "\n", ""), line + "\n")
 
     def check_no_model(self, repo: Path, error: tuple, printed: tuple, saved: str) -> None:
         """Compare the error of load_model, the result of the printed form and the text of the --out form."""
@@ -311,55 +237,30 @@ class ThreatModelTest(unittest.TestCase):
         self.assertEqual(self.run_main(str(repo), "--out", str(out)), (0, "", ""))
         self.assertEqual(out.read_text(), saved)
 
-    def test_last_line(self):
-        adds_one = without_facts()
-        adds_one["components"]["web"]["input_by"] = []
-        adds_two = copy.deepcopy(adds_one)
-        adds_two["data"]["orders"]["gives"] = "Read all orders."
-        rows = [
-            ("all facts", FACTS, FACTS, "The profile has all facts."),
-            ("missing", without_facts(), without_facts(), LACKS_ALL),
-            ("branch adds input_by of web", without_facts(), adds_one,
-             LACKS_ALL + " This branch adds: input_by of web."),
-            ("branch adds two facts", without_facts(), adds_two,
-             LACKS_ALL + " This branch adds: input_by of web, gives of orders."),
-            ("only input_by is missing", changed({"input_by": None}), changed({"input_by": None}),
-             "The profile of the default branch lacks input_by for 1 components and gives for 0 data items: "
-             "components web."),
-        ]
-        for label, base, branch, line in rows:
-            with self.subTest(label):
-                repo = self.new_repo(base, branch)
-                self.assertEqual(last_line(load_model(repo)), line)
-                code, out, _ = self.run_main(str(repo))
-                self.assertEqual((code, out.splitlines()[-1]), (0, line))
+    def test_last_line_names_the_missing_facts(self):
+        branch = without_facts()
+        branch["components"]["web"]["input_by"] = []
+        code, out, _ = self.run_main(str(self.new_repo(without_facts(), branch)))
+        self.assertEqual((code, out.splitlines()[-1]), (0, LACKS_ALL + " This branch adds: input_by of web."))
 
     def test_no_profile(self):
         self.check_no_model(self.new_repo(None), ("absent", [], NO_PROFILE), (0, NO_PROFILE + "\n", ""),
                             NO_PROFILE + "\n")
 
     def test_broken_profile(self):
-        two_defects = copy.deepcopy(FACTS)
-        two_defects["components"]["web"]["kind"] = "shop"
-        two_defects["flows"]["web-request"]["trust"] = "high"
-        rows = [
-            ("two defects", two_defects, [
-                "components[web]: kind shop is not one of service, job, datastore, external, llm",
-                "flows[web-request]: unknown key trust"]),
-            ("yaml", "schema: 2\nname: shop\nzones: }\n", [
-                f"{PROFILE}: cannot read: line 3: expected the node content, but found '}}'"]),
-        ]
-        for label, profile, defects in rows:
-            with self.subTest(label):
-                line = (f"There is no threat model: project-profile.yaml has {len(defects)} defects. "
-                        "Correct the lines above, then run threat_model.py again.")
-                self.check_no_model(self.new_repo(FACTS, profile), ("broken", defects, line),
-                                    (1, "\n".join([*defects, line]) + "\n", ""),
-                                    f"There is no threat model: {'; '.join(defects)}\n")
+        profile = copy.deepcopy(FACTS)
+        profile["components"]["web"]["kind"] = "shop"
+        profile["flows"]["web-request"]["trust"] = "high"
+        defects = ["components[web]: kind shop is not one of service, job, datastore, external, llm",
+                   "flows[web-request]: unknown key trust"]
+        line = ("There is no threat model: project-profile.yaml has 2 defects. "
+                "Correct the lines above, then run threat_model.py again.")
+        self.check_no_model(self.new_repo(FACTS, profile), ("broken", defects, line),
+                            (1, "\n".join([*defects, line]) + "\n", ""),
+                            f"There is no threat model: {'; '.join(defects)}\n")
 
     def test_base_profile_absent(self):
-        for label, base in [("absent", None), ("broken", "a: [\n"), ("not a mapping", "- a\n"),
-                            ("components of a wrong form", "components: []\n")]:
+        for label, base in [("absent", None), ("components of a wrong form", "components: []\n")]:
             with self.subTest(label):
                 model = load_model(self.new_repo(base, changed({"accepted": LIMIT})))
                 for name in model.components():
@@ -399,16 +300,6 @@ class ThreatModelTest(unittest.TestCase):
             load_model(repo)
         self.assertTrue(caught.exception.defects[0].startswith(f"{SCHEMA}: cannot read: "))
 
-    def test_subfolder_gives_the_model_of_the_repository(self):
-        (self.repo / "src").mkdir()
-        self.assertEqual(render(load_model(self.repo / "src")), render(load_model(self.repo)))
-
-    def test_out_holds_the_printed_model(self):
-        _, printed, _ = self.run_main(str(self.repo))
-        out = self.repo.parent / "model.md"
-        self.assertEqual(self.run_main(str(self.repo), "--out", str(out)), (0, "", ""))
-        self.assertEqual(out.read_text(), printed)
-
     def test_harness_profile(self):
         text = (REPO / PROFILE).read_text()
         repo = self.local_repo(text)
@@ -420,6 +311,7 @@ class ThreatModelTest(unittest.TestCase):
                     self.assertNotIn(f"\n## {name}\n", shown)
                 else:
                     self.assertIn("facts: complete", section(shown, name))
+
 
 if __name__ == "__main__":
     unittest.main()

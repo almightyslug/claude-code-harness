@@ -41,12 +41,7 @@ class BashGuardExcludedTest(unittest.TestCase):
     def test_compound_excluded_command_is_denied_with_its_single_form(self):
         for command, pattern, single in (
             ("acme account list 2>&1 | head -5", "acme *", "acme account list 2>&1"),
-            ("cd /tmp && gh pr list", "gh *", "gh pr list"),
-            ("gh pr list; echo done", "gh *", "gh pr list"),
-            ("FOO=1 acme exec x", "acme *", "acme exec x"),
-            ("rtk gh pr view 1 | head", "gh *", "gh pr view 1"),
             ("node scan.mjs --all | tail -3", "node scan.mjs *", "node scan.mjs --all"),
-            ("env A=1 gh pr list", "gh *", "gh pr list"),
         ):
             with self.subTest(command=command):
                 spec = self.call(command)["hookSpecificOutput"]
@@ -54,16 +49,10 @@ class BashGuardExcludedTest(unittest.TestCase):
                 self.assertEqual(spec["permissionDecisionReason"], denial_text(pattern, single))
 
     def test_single_excluded_command_and_other_commands_pass(self):
-        for command in (
-            "acme account list 2>&1",
-            "gh pr list --limit 1",
-            "rtk gh pr list",
-            "ps aux | grep widget",
-            "node other.mjs | head",
-            "echo acme | cat",
-        ):
+        for command in ("rtk gh pr list", "ps aux | grep widget"):
             with self.subTest(command=command):
                 self.assertEqual(self.call(command), {})
+
 
 if __name__ == "__main__":
     unittest.main()

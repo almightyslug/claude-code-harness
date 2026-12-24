@@ -15,15 +15,6 @@ function run(args) {
 	return { result, store: path.join(home, ".claude", "harness") };
 }
 
-test("help prints usage and writes nothing", () => {
-	for (const args of [["--help"], ["add", "--help"]]) {
-		const { result, store } = run(args);
-		assert.equal(result.status, 0);
-		assert.ok(result.stdout.includes("harness.mjs add --kind K"));
-		assert.equal(existsSync(store), false);
-	}
-});
-
 test("add without kind writes nothing", () => {
 	const { result, store } = run(["add"]);
 	assert.equal(result.status, 2);

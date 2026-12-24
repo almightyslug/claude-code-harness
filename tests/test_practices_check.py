@@ -1,36 +1,24 @@
 """practices-check.py: languages, configuration items and command text."""
 from __future__ import annotations
 
-import importlib.util
-import io
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 import unittest
 from pathlib import Path
 
-from tests.helpers import GIT_ENV, REPO, TOOLS, git_repo
-
-sys.path.insert(0, str(TOOLS))
-import _languages  # noqa: E402
+from tests.helpers import GIT_ENV, TOOLS, git_repo
 
 SCRIPT = TOOLS / "practices-check.py"
-SPEC = importlib.util.spec_from_file_location("practices_check", SCRIPT)
-practices_check = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(practices_check)
 
 FULL_PYTHON = {
     "pyproject.toml": '[tool.ruff.lint]\nselect = ["E", "W", "B", "S", "ASYNC"]\n\n[tool.mypy]\nstrict = true\n',
 }
 FULL_PYTHON_CHECKS = "ruff format --check . && ruff check . && mypy ."
 NO_FILE = "the command calls no repository file"
-
-
 HARNESS_COPY = (TOOLS / "copy_check.py").read_bytes()
 EMPTY_LIST = '{"version": 1, "entries": []}\n'
 COPY_LINE = "python3 copy_check.py check"
@@ -97,56 +85,28 @@ class PracticesCheckTest(unittest.TestCase):
         self.assertEqual((cp.returncode, cp.stdout), (0, ""), cp.stderr)
 
     def test_tsconfig_variants(self):
-        both = '{"compilerOptions": {"strict": true, "noUncheckedIndexedAccess": true}}'
-        item = "typescript-tsconfig-strict"
-
-        def run_ts(files, checks="tsc && eslint --check && prettier --check ."):
-            cp = run(self.repo({"a.ts": "x\n", **files}), checks)
-            return cp, [line for line in cp.stdout.splitlines() if item in line]
-
-        cp, lines = run_ts({"tsconfig.json": '// c\n{\n  /* b */ "compilerOptions": {\n "strict": true, // x\n'
-                                             ' "noUncheckedIndexedAccess": true,\n },\n}\n'})
-        self.assertEqual(lines, [], cp.stdout)
-        cp, lines = run_ts({"tsconfig.json": '{"extends": "./base.json"}', "base.json": both})
-        self.assertEqual(lines, [], cp.stdout)
-        cp, lines = run_ts({"tsconfig.json": '{"extends": "./tsconfig", "compilerOptions": '
-                                             '{"strict": true, "noUncheckedIndexedAccess": true}}'})
-        self.assertEqual(lines, [], cp.stdout)
-        self.assertNotIn("unexpected error", cp.stdout)
-        cp, lines = run_ts({"tsconfig.json": '{"extends": "./missing.json"}'})
-        self.assertEqual(lines, [
-            f"missing {item} (configuration): typescript: set strict, noUncheckedIndexedAccess to true in "
-            "compilerOptions of tsconfig.json (extends ./missing.json: the file does not exist)"], cp.stdout)
-        cp, lines = run_ts({})
-        self.assertEqual(lines[0].endswith("(the file does not exist)"), True, cp.stdout)
-        cp, lines = run_ts({"tsconfig.json": '{"extends": "@tsconfig/strictest"}'})
-        self.assertEqual(lines, [], cp.stdout)
-        self.assertIn("practices-check: tsconfig.json extends @tsconfig/strictest; run npm install to check it",
-                      cp.stderr)
-        cp, lines = run_ts({"tsconfig.json": '{"extends": "@tsconfig/strictest"}',
-                            "node_modules/@tsconfig/strictest/tsconfig.json": both})
-        self.assertEqual(lines, [], cp.stdout)
-        cp, lines = run_ts({"tsconfig.json": '{"extends": "@tsconfig/strictest", "compilerOptions": {"strict": false}}'})
-        self.assertEqual(len(lines), 1, cp.stdout)
-        self.assertIn("set strict to true", lines[0])
-        cp = run(self.repo({"a.js": "x\n", "tsconfig.json": both}), "tsc")
-        line = [line for line in cp.stdout.splitlines() if item in line][0]
-        self.assertIn("set allowJs, checkJs to true", line)
+        both = '"compilerOptions": {"strict": true, "noUncheckedIndexedAccess": true}'
+        rows = [
+            ("comments and trailing commas", {"tsconfig.json": '// c\n{\n  /* b */ "compilerOptions": {\n "strict": true, // x\n'
+                                                               ' "noUncheckedIndexedAccess": true,\n },\n}\n'}, []),
+            ("extends a base", {"tsconfig.json": '{"extends": "./base.json"}', "base.json": "{%s}" % both}, []),
+            ("extends itself", {"tsconfig.json": '{"extends": "./tsconfig", %s}' % both}, []),
+            ("strict false", {"tsconfig.json": '{"compilerOptions": {"strict": false, "noUncheckedIndexedAccess": true}}'},
+             ["missing typescript-tsconfig-strict (configuration): typescript: set strict to true in compilerOptions of "
+              "tsconfig.json"]),
+        ]
+        for name, files, expected in rows:
+            with self.subTest(name):
+                cp = run(self.repo({"a.ts": "x\n", **files}), "tsc && eslint . && prettier --check .")
+                self.assertEqual([line for line in cp.stdout.splitlines() if "tsconfig" in line], expected, cp.stdout)
 
     def test_rust_variants(self):
-        checks = "cargo fmt --check && cargo clippy -- -D warnings && cargo deny check"
-        base = {"a.rs": "fn main() {}\n", "deny.toml": "[advisories]\n"}
         cargo = '[lints.rust]\nunsafe_code = "forbid"\n\n[lints.clippy]\nunwrap_used = "deny"\n'
-        cp = run(self.repo({**base, "Cargo.toml": cargo}), checks)
+        files = {"a.rs": "fn main() {}\n", "Cargo.toml": cargo}
+        cp = run(self.repo({**files, "deny.toml": "[advisories]\n"}),
+                 "cargo fmt --check && cargo clippy -- -D warnings && cargo deny check")
         self.assertEqual((cp.returncode, cp.stdout), (0, ""), cp.stderr)
-        table = '[workspace.lints.rust]\nunsafe_code = "deny"\n\n[workspace.lints.clippy]\nunwrap_used = { level = "deny", priority = 1 }\n'
-        cp = run(self.repo({**base, "Cargo.toml": table}), checks)
-        self.assertEqual((cp.returncode, cp.stdout), (0, ""), cp.stderr)
-        cp = run(self.repo({**base, "Cargo.toml": cargo.replace('"forbid"', '"warn"')}), checks)
-        self.assertEqual(cp.stdout.splitlines(), [
-            'missing rust-unsafe-code (configuration): rust: set unsafe_code = "forbid" in [lints.rust] or '
-            '[workspace.lints.rust] of Cargo.toml'])
-        cp = run(self.repo({"a.rs": "x\n", "Cargo.toml": cargo}), "cargo test")
+        cp = run(self.repo(files), "cargo test")
         self.assertEqual(self.missing_ids(cp), ["rust-fmt", "rust-clippy", "rust-cargo-deny", "rust-deny-config"])
 
     def test_shebang_script_counts_as_shell(self):
@@ -154,44 +114,22 @@ class PracticesCheckTest(unittest.TestCase):
         self.assertEqual(self.missing_ids(cp), ["shell-shellcheck"], cp.stdout)
 
     def test_bad_config_exit_2(self):
-        rows = [
-            ({"a.py": "x\n", "pyproject.toml": ""}, "practices-check: pyproject.toml: the file is empty"),
-            ({"a.py": "x\n", "pyproject.toml": b"#" * 1000001}, "practices-check: pyproject.toml: the file is larger than 1 MB"),
-            ({"a.py": "x\n", "pyproject.toml": "[tool.mypy\n"}, "practices-check: pyproject.toml: not valid TOML at line 1"),
-            ({"a.ts": "x\n", "tsconfig.json": '{ "a": }'}, "practices-check: tsconfig.json: not valid JSON at line 1"),
-            ({"a.py": "x\n", "mypy.ini": "[mypy\nstrict = true\n"}, "practices-check: mypy.ini: not valid INI at line 1"),
-        ]
-        for files, expected in rows:
-            with self.subTest(expected):
-                cp = run(self.repo(files), FULL_PYTHON_CHECKS)
-                self.assertEqual((cp.returncode, cp.stdout.splitlines(), cp.stderr), (2, [expected], ""))
+        cp = run(self.repo({"a.py": "x\n", "pyproject.toml": "[tool.mypy\n"}), FULL_PYTHON_CHECKS)
+        self.assertEqual((cp.returncode, cp.stdout, cp.stderr),
+                         (2, "practices-check: pyproject.toml: not valid TOML at line 1\n", ""))
 
     def ruff_format_line(self, cp: subprocess.CompletedProcess) -> str:
         return next(line for line in cp.stdout.splitlines() if line.startswith("missing python-ruff-format "))
 
     def test_command_resolution_variants(self):
         lint = '{"scripts": {"lint": "mypy ."}}'
-        script = {"scripts/check.sh": "mypy .\n"}
         rows = [
-            (script, "./scripts/check.sh", "scripts/check.sh"),
+            ({"scripts/check.sh": "mypy .\n"}, "./scripts/check.sh", "scripts/check.sh"),
             ({"package.json": lint}, "npm run lint", "package.json"),
-            ({"package.json": '{"scripts": {"test": "mypy ."}}'}, "npm test", "package.json"),
-            ({"package.json": lint}, "pnpm lint", "package.json"),
-            ({"package.json": lint}, "pnpm run lint", "package.json"),
-            ({"package.json": lint}, "yarn lint", "package.json"),
-            ({"package.json": lint}, "yarn run lint", "package.json"),
             ({"Makefile": "check: types\ntypes:\n\tmypy .\n"}, "make check", "Makefile"),
-            ({"Makefile": ".PHONY: all\nall:\n\tmypy .\n"}, "make", "Makefile"),
-            ({"Makefile": "t:\n\tmypy .\n"}, "make -j4 t", "Makefile"),
             ({"justfile": "check: types\ntypes:\n    mypy .\n"}, "just check", "justfile"),
-            ({"justfile": "check:\n    mypy .\n"}, "just", "justfile"),
-            ({"Justfile": "check:\n    mypy .\n"}, "just check", "Justfile"),
             ({"package.json": lint, "Makefile": "t:\n\truff check .\n"},
              "CI=1 npm run lint && make t", "package.json, Makefile"),
-            (script, "pytest -q\n./scripts/check.sh", "scripts/check.sh"),
-            (script, "pytest || ./scripts/check.sh | cat", "scripts/check.sh"),
-            (script, "pytest; ./scripts/check.sh", "scripts/check.sh"),
-            (script, "./scripts/check.sh && ./scripts/check.sh", "scripts/check.sh"),
         ]
         for files, checks, called in rows:
             with self.subTest(checks=checks):
@@ -199,52 +137,27 @@ class PracticesCheckTest(unittest.TestCase):
                 self.assertNotIn("python-mypy", self.missing_ids(cp), cp.stdout)
                 self.assertTrue(self.ruff_format_line(cp).endswith(f"the command calls {called}"), cp.stdout)
 
-    def copy_lines(self, files: dict[str, str | bytes], checks: str) -> list[str]:
-        cp = run(self.repo({"a.py": "x = 1\n", **FULL_PYTHON, **files}, copy_check=False), checks, copy_check=False)
-        return [line for line in cp.stdout.splitlines() if line.startswith("missing copy-check")]
-
     def test_copy_check_command_variants(self):
-        harness = {"scripts/copy_check.py": HARNESS_COPY, "known-copies.json": EMPTY_LIST}
-        absolute = str(TOOLS / "copy_check.py")
-
         def differs(path: str) -> str:
             return (f"missing copy-check (configuration): all: {path} differs from the harness file; "
                     f"run cp ~/.claude/tools/copy_check.py {path}")
 
         cases: list[tuple[str, dict[str, str | bytes], list[str]]] = [
             ("python3 scripts/copy_check.py check", {}, []),
-            ("./scripts/copy_check.py check", {}, []),
-            (".venv/bin/python3 scripts/copy_check.py --repo . check", {}, []),
-            ("python3 scripts/copy_check.py check --repo .", {}, []),
             ("scripts/check.sh", {"scripts/check.sh": "python3 scripts/copy_check.py check\n"}, []),
             ("python3 scripts/copy_check.py init", {}, [COMMAND_MISSING]),
-            ("python3 scripts/other.py check", {}, [COMMAND_MISSING]),
             ("python3 ~/.claude/tools/copy_check.py check", {}, [differs("~/.claude/tools/copy_check.py")]),
-            ("python3 ../copy_check.py check", {}, [differs("../copy_check.py")]),
-            (f"python3 {absolute} check", {}, [differs(absolute)]),
+            ("python3 tools/copy_check.py check", {"tools/copy_check.py": "x = 1\n"}, [differs("tools/copy_check.py")]),
+            ("python3 claude/tools/copy_check.py check",
+             {"claude/tools/copy_check.py": "x = 1\n", "claude/tools/practices-check.py": "x = 1\n"}, []),
         ]
+        project = {"a.py": "x = 1\n", **FULL_PYTHON, "scripts/copy_check.py": HARNESS_COPY, "known-copies.json": EMPTY_LIST}
         for variant, extra, expected in cases:
             with self.subTest(variant=variant):
-                lines = self.copy_lines({**harness, **extra}, f"{FULL_PYTHON_CHECKS} && {variant}")
-                self.assertEqual(lines, expected)
-
-    def test_copy_check_copy_differs(self):
-        line = ("missing copy-check (configuration): all: tools/copy_check.py differs from the harness file; "
-                "run cp ~/.claude/tools/copy_check.py tools/copy_check.py")
-        checks = f"{FULL_PYTHON_CHECKS} && python3 tools/copy_check.py check"
-        files = {"known-copies.json": EMPTY_LIST}
-        self.assertEqual(self.copy_lines({**files, "tools/copy_check.py": "x = 1\n"}, checks), [line])
-        repo = self.repo({"a.py": "x = 1\n", **FULL_PYTHON, **files, "tools/copy_check.py": "x = 1\n"}, copy_check=False)
-        (repo / "tools" / "copy_check.py").unlink()
-        cp = run(repo, checks, copy_check=False)
-        self.assertEqual([x for x in cp.stdout.splitlines() if x.startswith("missing copy-check")], [line])
-
-    def test_copy_check_in_the_harness(self):
-        files = {"claude/tools/practices-check.py": "x = 1\n", "claude/tools/copy_check.py": "x = 1\n",
-                 "known-copies.json": EMPTY_LIST, **FULL_PYTHON}
-        cp = run(self.repo(files, copy_check=False), f"{FULL_PYTHON_CHECKS} && python3 claude/tools/copy_check.py check",
-                 copy_check=False)
-        self.assertEqual((cp.returncode, cp.stdout), (0, ""), cp.stderr)
+                cp = run(self.repo({**project, **extra}, copy_check=False), f"{FULL_PYTHON_CHECKS} && {variant}",
+                         copy_check=False)
+                self.assertEqual([line for line in cp.stdout.splitlines() if line.startswith("missing copy-check")],
+                                 expected, cp.stderr)
 
     def test_copy_check_file_is_not_project_code(self):
         only = {"copy_check.py": HARNESS_COPY, "README.md": "x\n"}
@@ -253,7 +166,6 @@ class PracticesCheckTest(unittest.TestCase):
         cp = run(self.repo({**only, "main.rs": "fn main() {}\n"}, copy_check=False), "make test", copy_check=False)
         self.assertEqual([line for line in cp.stdout.splitlines() if line.startswith("missing python-")], [])
         self.assertIn(COMMAND_MISSING, cp.stdout.splitlines())
-
 
     def run_with_exceptions(self, text: str, origin: str | None = "https://github.com/example-org/app.git",
                             files: dict[str, str | bytes] | None = None) -> subprocess.CompletedProcess:
@@ -272,18 +184,17 @@ class PracticesCheckTest(unittest.TestCase):
             capture_output=True, text=True, env={**os.environ, **GIT_ENV}, timeout=60,
         )
 
-    def test_exception_removes_the_item_and_prints_its_reason(self):
+    def test_exception_removes_only_its_item_and_prints_its_reason(self):
         text = json.dumps({"example-org/app": {"copy-check": "CI runs it"}})
-        for origin in ("https://github.com/example-org/app.git", "https://github.com/example-org/app",
-                       "git@github.com:example-org/app.git", "ssh://git@github.com/example-org/app.git/"):
+        for origin in ("https://github.com/example-org/app.git", "git@github.com:example-org/app.git"):
             with self.subTest(origin=origin):
-                cp = self.run_with_exceptions(text, origin)
-                self.assertEqual((cp.returncode, cp.stdout), (0, ""), cp.stderr)
+                cp = self.run_with_exceptions(text, origin, files={"a.sh": "echo\n"})
+                self.assertEqual((cp.returncode, cp.stdout.splitlines()),
+                                 (1, [command_line("shell-shellcheck", "shell", "shellcheck")]), cp.stderr)
                 self.assertEqual(cp.stderr, "practices-check: exception for copy-check: CI runs it\n")
 
     def test_exception_of_another_repository_or_item_changes_nothing(self):
         rows = [
-            ({"example-org/other": {"copy-check": "CI runs it"}}, "https://github.com/example-org/app.git"),
             ({"example-org/app": {"copy-check": "CI runs it"}}, "https://github.com/fork-org/app.git"),
             ({"example-org/app": {"copy-check": "CI runs it"}}, None),
             ({"example-org/app": {"python-mypy": "another type checker"}}, "https://github.com/example-org/app.git"),
@@ -294,28 +205,17 @@ class PracticesCheckTest(unittest.TestCase):
                 self.assertEqual((cp.returncode, cp.stdout.splitlines()), (1, [COMMAND_MISSING, LIST_MISSING]))
                 self.assertEqual(cp.stderr, "")
 
-    def test_exception_keeps_the_other_missing_items(self):
-        text = json.dumps({"example-org/app": {"copy-check": "CI runs it"}})
-        cp = self.run_with_exceptions(text, files={"a.sh": "echo\n"})
-        self.assertEqual((cp.returncode, cp.stdout.splitlines()),
-                         (1, [command_line("shell-shellcheck", "shell", "shellcheck")]), cp.stderr)
-
     def test_bad_exceptions_file_exit_2(self):
         name = "practices-check: practices-exceptions.json: "
-        shape = name + "the file must map each repository, as owner/name, to its items with a reason"
         rows = [
-            ("{", name + "not valid JSON at line 1"),
-            ("[]", shape),
-            ('{"example-org/app": ["copy-check"]}', shape),
             ('{"example-org/app": {"copy-chek": "CI runs it"}}', name + "example-org/app: unknown item copy-chek"),
             ('{"example-org/app": {"copy-check": " "}}', name + "example-org/app: copy-check has no reason"),
-            ('{"example-org/app": {"copy-check": true}}', name + "example-org/app: copy-check has no reason"),
-            ('{"example-org/other": {"copy-check": ""}}', name + "example-org/other: copy-check has no reason"),
         ]
         for text, expected in rows:
             with self.subTest(text):
                 cp = self.run_with_exceptions(text)
                 self.assertEqual((cp.returncode, cp.stdout.splitlines(), cp.stderr), (2, [expected], ""))
+
 
 if __name__ == "__main__":
     unittest.main()

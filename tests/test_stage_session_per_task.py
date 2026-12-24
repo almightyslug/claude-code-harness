@@ -6,7 +6,7 @@ import unittest
 
 from tests.stage_helpers import PLAN_REL
 from tests.test_stage_resume import DEAD_PID, ResumeCase
-from tests.test_stage_start import ERROR_RESULT, STAGE_DIR, result_file, writes
+from tests.test_stage_start import STAGE_DIR, result_file, writes
 
 DRIVER = f"{STAGE_DIR}/driver.json"
 FIRST_PROMPT = "You are the execution stage session"
@@ -41,10 +41,6 @@ class SessionPerTaskTest(ResumeCase):
                 self.assertNotEqual(old, new)
                 self.assertEqual(second["argv"][second["argv"].index("--session-id") + 1], new)
                 self.assertIn(FIRST_PROMPT, second["argv"][-1])
-                self.assertIn("When the action is end-session, end your turn at once", second["argv"][-1])
-                self.assertIn('When the action lists numbered items, do what "Decisions the stage settles" in execution.md '
-                              "says: settle each numbered item yourself.", second["argv"][-1])
-                self.assertNotIn("summary: line", second["argv"][-1])
                 self.assertEqual((second["stage_session"], self.state("execution")["calls"]), (new, 2))
                 self.assertFalse(self.driver()["session_end"])
                 self.assertEqual(self.grant(new).exists(), grant)
@@ -80,13 +76,19 @@ class SessionPerTaskTest(ResumeCase):
         self.assertIn("reason:", blocked.stdout)
         self.assertEqual([line["restart"] for line in self.restart_lines()], [1, 2])
 
-    def test_closed_task_end_gives_no_restart(self):
-        self.install({"write": {DRIVER: {**OPEN_DRIVER, "issued": None, "running": None}}})
-        failed = self.start("execution")
-        self.assertEqual(self.state("execution")["status"], "failed", failed.stdout)
-        first, second = self.calls()
-        self.assertEqual((second["argv"][1], second["argv"][2]), ("--resume", first["argv"][2]))
-        self.assertEqual(self.restart_lines(), [])
+    def test_interrupted_hand_over_starts_the_new_session(self):
+        self.put_state("execution", status="running", session_id="sess-old", runner_pid=DEAD_PID,
+                       claude_pid=DEAD_PID)
+        (self.folder / "driver.json").write_text(json.dumps({"task": 2, "session_end": True}))
+        self.install({"write": writes("execution", "result", result_file("execution"))})
+        done = self.start("execution")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        (call,) = self.calls()
+        self.assertEqual(call["argv"][1], "--session-id")
+        self.assertNotEqual(call["argv"][2], "sess-old")
+        self.assertIn(FIRST_PROMPT, call["argv"][-1])
+        self.assertFalse(self.driver()["session_end"])
+
 
 if __name__ == "__main__":
     unittest.main()

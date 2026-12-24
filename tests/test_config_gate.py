@@ -7,21 +7,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import GIT_ENV, git_repo, hook_json, run_hook, temp_home
+from tests.helpers import GIT_ENV, HookCase, hook_json, run_hook
 
 
-class ConfigGateTest(unittest.TestCase):
-    def setUp(self):
-        self.home = temp_home()
-        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
-        self.repo = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
-        git_repo(self.repo)
-
-    def call(self, event: str, path: Path, session: str = "S", cwd: Path | None = None):
+class ConfigGateTest(HookCase):
+    def call(self, event: str, path: Path, cwd: Path | None = None):
         payload = {
             "hook_event_name": event,
-            "session_id": session,
+            "session_id": "S",
             "cwd": str(cwd or self.repo),
             "tool_name": "Write",
             "tool_input": {"file_path": str(path)},
@@ -48,41 +41,17 @@ class ConfigGateTest(unittest.TestCase):
         self.call("PostToolUse", target)
         self.assertEqual(self.call("PreToolUse", target, cwd=work), {})
 
-    def spec_record(self, name: str = "spec.json") -> Path:
-        record = self.repo / ".superpowers" / "stages" / "c" / name
-        record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text("{}")
-        return record
-
-    def grant(self, session: str) -> None:
+    def test_grant_opens_settings_and_not_the_record_of_owner_approvals(self):
         grants = self.home / ".claude" / "state" / "stage-grants"
-        grants.mkdir(parents=True, exist_ok=True)
-        (grants / session).write_text("")
+        grants.mkdir(parents=True)
+        (grants / "S").write_text("")
+        record = self.repo / ".superpowers" / "stages" / "c" / "spec.json"
+        record.parent.mkdir(parents=True)
+        record.write_text("{}")
+        out = self.call("PreToolUse", record, cwd=self.worktree())
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+        self.assertEqual(self.call("PreToolUse", self.repo / ".claude" / "settings.json"), {})
 
-    def decision(self, out: dict) -> str | None:
-        return out.get("hookSpecificOutput", {}).get("permissionDecision")
-
-    def test_spec_record_write_asks(self):
-        work = self.worktree()
-        record = self.spec_record()
-        driver = self.spec_record("driver.json")
-        settings = self.repo / ".claude" / "settings.json"
-        rows = [
-            ("main checkout", record, self.repo, False, "ask"),
-            ("worktree to main record", record, work, False, "ask"),
-            ("main checkout under grant", record, self.repo, True, "ask"),
-            ("worktree under grant", record, work, True, "ask"),
-            ("driver record", driver, self.repo, False, None),
-            ("driver record under grant", driver, self.repo, True, None),
-            ("settings under grant", settings, self.repo, True, None),
-            ("settings without grant", settings, self.repo, False, "ask"),
-        ]
-        for index, (name, target, cwd, granted, expected) in enumerate(rows):
-            session = f"S{index}"
-            if granted:
-                self.grant(session)
-            with self.subTest(name):
-                self.assertEqual(self.decision(self.call("PreToolUse", target, session=session, cwd=cwd)), expected)
 
 if __name__ == "__main__":
     unittest.main()

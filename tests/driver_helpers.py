@@ -244,18 +244,15 @@ def handback_entries(message: str, at: datetime, denial: str | None = None) -> l
 
 
 def write_handback(d: DriverRepo, agent_id: str, agent_type: str, message: str, at: datetime | None = None,
-                   denied_first: bool = False, truncated: bool = False) -> None:
+                   denied_first: bool = False) -> None:
     """Append a delivered SubagentHandback call to the transcript of the agent and write its meta file.
 
-    at defaults to one second after now; denied_first adds an earlier denied call with another message;
-    truncated ends the transcript with half a JSON line.
+    at defaults to one second after now; denied_first adds an earlier denied call with another message.
     """
     at = at or datetime.now(timezone.utc) + timedelta(seconds=1)
     entries = handback_entries("denied report", at, denial=BARE_OBJECT_DENIAL) if denied_first else []
     entries += handback_entries(message, at)
     text = "".join(json.dumps(entry) + "\n" for entry in entries)
-    if truncated:
-        text += '{"type": "assistant", "timestamp": "'
     with open(d.subagents / f"agent-{agent_id}.jsonl", "a", encoding="utf-8") as handle:
         handle.write(text)
     meta = {"agentType": agent_type, "model": "sonnet"}

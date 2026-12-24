@@ -7,12 +7,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
-from unittest import mock
 
-from tests.helpers import GIT_ENV, HOOKS, TOOLS, git_repo, hook_json, run_hook, temp_home
+from tests.helpers import GIT_ENV, HOOKS, TOOLS, HookCase, hook_json, run_hook
 
 REMINDER = (
     "Waiting for a decision: {n} deferred operations. "
@@ -22,15 +20,9 @@ DESTRUCTIVE_HEAD = "bash_guard: destructive command (git-force-push). "
 DESTRUCTIVE_TAIL = " Approve to run it now."
 
 
-class DeferredTest(unittest.TestCase):
+class DeferredTest(HookCase):
     def setUp(self):
-        self.home = temp_home()
-        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
-        self.repo = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
-        self.tmpdir = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, self.tmpdir, ignore_errors=True)
-        git_repo(self.repo)
+        super().setUp()
         self.store_dir = self.home / ".claude" / "state" / "deferred"
 
     def env(self, stage: str | None = "stage-A") -> dict:
@@ -75,24 +67,15 @@ class DeferredTest(unittest.TestCase):
             entries += [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
         return entries
 
-    def store_key(self, repo: Path | None = None) -> str:
-        return re.sub(r"[^A-Za-z0-9]", "-", str(repo or self.repo)).strip("-")
+    def store_key(self) -> str:
+        return re.sub(r"[^A-Za-z0-9]", "-", str(self.repo)).strip("-")
 
-    def temp_folder(self) -> Path:
-        folder = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
-        return folder
-
-    def assert_destructive_ask(self, out: dict, head: str = DESTRUCTIVE_HEAD) -> None:
+    def assert_destructive_ask(self, out: dict) -> None:
         decision, reason = self.decision(out)
         self.assertEqual(decision, "ask")
-        self.assertTrue(reason.startswith(head), reason)
+        self.assertTrue(reason.startswith(DESTRUCTIVE_HEAD), reason)
         self.assertTrue(reason.endswith(DESTRUCTIVE_TAIL), reason)
         self.assertNotIn("deferred operation", reason)
-
-    def lock_dir(self) -> Path:
-        self.store_dir.mkdir(parents=True, exist_ok=True)
-        return self.store_dir / f"{self.store_key()}.jsonl.lock"
 
     def test_class3_is_recorded_and_denied(self):
         decision, reason = self.decision(self.hook("git push --force"))
@@ -179,54 +162,23 @@ class DeferredTest(unittest.TestCase):
             self.assertEqual(proc.wait(timeout=60), 0)
         self.assertEqual(sorted(e["id"] for e in self.stored()), [1, 2])
 
-    def test_prompt_condition(self):
-        other_repo = self.temp_folder()
-        git_repo(other_repo)
-        no_repo = self.temp_folder()
-        rows = [
-            ("absent", None, {}, self.repo, None),
-            ("absent, parent has the variable", None, {"HARNESS_STAGE_SESSION": "outer"}, self.repo, None),
-            ("empty", "", {}, self.repo, None),
-            ("set, inside the repo", "stage-A", {}, self.repo, self.store_key()),
-            ("set, other repo", "stage-A", {}, other_repo, self.store_key(other_repo)),
-            ("set, no repo", "stage-A", {}, no_repo, "no-repo"),
-        ]
-        for name, stage, parent, cwd, key in rows:
-            with self.subTest(name), mock.patch.dict(os.environ, parent):
-                shutil.rmtree(self.store_dir, ignore_errors=True)
-                for _ in range(2):
-                    out = self.hook("git push --force", cwd=cwd, stage=stage)
-                    if key is None:
-                        self.assert_destructive_ask(out)
-                    else:
-                        decision, reason = self.decision(out)
-                        self.assertEqual(decision, "deny")
-                        self.assertIn("recorded as deferred operation #1", reason)
-                if key is None:
-                    self.assertEqual(list(self.store_dir.glob("*.jsonl")), [])
-                else:
-                    self.assertEqual([p.name for p in self.store_dir.glob("*.jsonl")], [f"{key}.jsonl"])
-                    self.assertEqual(len(self.stored()), 1)
+    def test_only_a_stage_records_and_it_records_once(self):
+        self.assert_destructive_ask(self.hook("git push --force", stage=None))
+        self.assertEqual(self.stored(), [])
+        for _ in range(2):
+            decision, reason = self.decision(self.hook("git push --force"))
+            self.assertEqual(decision, "deny")
+            self.assertIn("recorded as deferred operation #1", reason)
+        self.assertEqual(len(self.stored()), 1)
 
     def test_deferred_entry_runs_without_stage_variable(self):
-        pkg = self.repo / "pkg"
-        pkg.mkdir()
-        force = "git push --force"
-        rm_head = DESTRUCTIVE_HEAD.replace("git-force-push", "terraform-destroy")
-        rows = [
-            ("success", force, self.repo, force, DESTRUCTIVE_HEAD, "PostToolUse", "done"),
-            ("failure", force, self.repo, force, DESTRUCTIVE_HEAD, "PostToolUseFailure", "failed"),
-            ("replay line from a subfolder", "terraform destroy", pkg, None, rm_head, "PostToolUse", "done"),
-            ("rtk rewrite", force, self.repo, "rtk git push --force", DESTRUCTIVE_HEAD, "PostToolUse", "done"),
-        ]
-        for name, recorded, record_cwd, run, head, event, status in rows:
-            with self.subTest(name):
+        for event, status in (("PostToolUse", "done"), ("PostToolUseFailure", "failed")):
+            with self.subTest(event):
                 shutil.rmtree(self.store_dir, ignore_errors=True)
-                self.assertEqual(self.decision(self.hook(recorded, cwd=record_cwd))[0], "deny")
-                run = run or self.tool("list").stdout.strip().split(": ", 1)[1]
-                self.assert_destructive_ask(self.hook(run, stage=None), head)
+                self.assertEqual(self.decision(self.hook("git push --force"))[0], "deny")
+                self.assert_destructive_ask(self.hook("git push --force", stage=None))
                 self.assertEqual([e["status"] for e in self.stored()], ["deferred"])
-                self.hook(run, event=event, stage=None)
+                self.hook("git push --force", event=event, stage=None)
                 self.assertEqual([e["status"] for e in self.stored()], [status])
 
     def test_unreadable_store(self):

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import contextlib
-import io
 import os
 import shutil
 import subprocess
@@ -9,41 +7,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
-from tests.helpers import TOOLS, temp_home
+from tests.helpers import temp_home
 
-sys.path.insert(0, str(TOOLS))
-import _sandbox_hint  # noqa: E402
-
-WRITERS_PY = ("stage.py", "deferred.py", "stall-watch.py", "cycle-stats.py", "golden.py")
-WRITERS_MJS = ("harness.mjs", "jev-check.mjs")
-
-
-def hint(tool: str, path: str) -> str:
-    return (
-        f"{tool}: cannot write {path}: the command ran inside the sandbox. "
-        "Call the tool as one bare command, with no cd, ;, &&, |, >, loop or $(...).\n"
-    )
-
-
-class HookTableTest(unittest.TestCase):
-    def setUp(self):
-        self.home = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
-        (self.home / ".claude").mkdir()
-        saved = sys.excepthook
-        self.addCleanup(setattr, sys, "excepthook", saved)
-
-    def run_hook(self, error: BaseException, env: dict | None = None) -> str:
-        with mock.patch.dict(os.environ, {"HOME": str(self.home), **(env or {})}):
-            if not env:
-                os.environ.pop("CLAUDE_CONFIG_DIR", None)
-            _sandbox_hint.install("t.py")
-            buffer = io.StringIO()
-            with contextlib.redirect_stderr(buffer):
-                sys.excepthook(type(error), error, None)
-        return buffer.getvalue()
 
 class EndToEndTest(unittest.TestCase):
     def setUp(self):
@@ -96,6 +62,7 @@ class EndToEndTest(unittest.TestCase):
             r"^harness\.mjs: cannot write \S+/\.claude/harness/global: the command ran inside the sandbox\. "
             r"Call the tool as one bare command, with no cd, ;, &&, \|, >, loop or \$\(\.\.\.\)\.\n$",
         )
+
 
 if __name__ == "__main__":
     unittest.main()

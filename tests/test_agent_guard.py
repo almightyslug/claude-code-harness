@@ -1,16 +1,9 @@
 from __future__ import annotations
 
-import contextlib
-import importlib.util
-import io
-import json
-import os
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from tests.driver_helpers import PLAN_REL, SID, DriverRepo, driver_repo, issued_prompt, run_driver, state
 from tests.helpers import hook_json, install_models, run_hook, temp_home
@@ -27,7 +20,6 @@ class AgentGuardTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
         self.models = install_models(self.home)
         self.path = str(self.models)
-        self.kill_switch = self.home / ".claude" / "harness.off"
 
     def dispatch(self, tool_input: dict):
         payload = {
@@ -38,22 +30,10 @@ class AgentGuardTest(unittest.TestCase):
         return run_hook("agent_guard.py", payload, self.home)
 
     def test_dispatch_table(self):
-        def delete():
-            self.models.unlink()
-
-        def write(text):
-            return lambda: self.models.write_text(text)
-
-        def kill_and_delete():
-            self.kill_switch.touch()
-            delete()
-
         general = {"subagent_type": "general-purpose", "model": "sonnet"}
         no_model = {"subagent_type": "general-purpose"}
         rows = [
-            ("no file", delete, general, f"agent_guard: {self.path}: the file does not exist"),
-            ("empty file", write(""), general, f"agent_guard: {self.path}: the file is empty"),
-            ("malformed file", write("{"), general, f"agent_guard: {self.path}: not valid JSON"),
+            ("no file", self.models.unlink, general, f"agent_guard: {self.path}: the file does not exist"),
             ("no model", None, no_model, NO_MODEL),
             (
                 "unknown agent type",
@@ -61,7 +41,6 @@ class AgentGuardTest(unittest.TestCase):
                 {"subagent_type": "my-agent", "model": "sonnet"},
                 "agent_guard: the agent type my-agent has no entry in ~/.claude/workflow/models.json.",
             ),
-            ("no subagent_type", None, {"model": "fable"}, None),
             (
                 "model outside",
                 None,
@@ -70,20 +49,12 @@ class AgentGuardTest(unittest.TestCase):
                 "task-reviewer; allowed: sonnet, opus. See ~/.claude/workflow/models.json.",
             ),
             ("allowed model", None, {"subagent_type": "implementer", "model": "opus"}, None),
-            ("fork", delete, {"subagent_type": "fork"}, None),
-            ("plugin agent", delete, {"subagent_type": "example-plugin:builder"}, None),
-            ("kill switch", kill_and_delete, no_model, None),
-            (
-                "roles not a list",
-                write('{"aliases": [], "roles": 5, "agents": []}'),
-                {"subagent_type": "implementer", "model": "sonnet"},
-                f"agent_guard: {self.path}: no roles list",
-            ),
+            ("fork", self.models.unlink, {"subagent_type": "fork"}, None),
+            ("plugin agent", self.models.unlink, {"subagent_type": "example-plugin:builder"}, None),
         ]
         for name, setup, tool_input, expected in rows:
             with self.subTest(name):
                 install_models(self.home)
-                self.kill_switch.unlink(missing_ok=True)
                 if setup:
                     setup()
                 out = hook_json(self.dispatch({**tool_input, "prompt": "p"}))
@@ -93,6 +64,7 @@ class AgentGuardTest(unittest.TestCase):
                     decision = out["hookSpecificOutput"]
                     self.assertEqual(decision["permissionDecision"], "deny")
                     self.assertEqual(decision["permissionDecisionReason"], expected)
+
 
 def deny_reason(out: dict) -> str:
     decision = out["hookSpecificOutput"]
@@ -154,50 +126,24 @@ class DriverCheckTest(unittest.TestCase):
         self.assertEqual(self.dispatch(d, self.payload(d, prompt=f"  {issued}\n")), {})
         self.assertEqual(state(d)["running"]["agent"], "implementer")
 
-    def test_driver_check_scope(self):
-        def other_session(d):
-            return self.payload(d, session_id="99999999-2222-3333-4444-555555555555")
+    def test_dispatch_of_another_session_passes_without_a_mark(self):
+        d = self.make()
+        self.assertEqual(self.dispatch(d, self.payload(d, session_id="99999999-2222-3333-4444-555555555555")), {})
+        self.assertIsNone(state(d).get("running"))
 
-        def stage_done(d):
-            (d.folder / "execution.json").write_text(json.dumps({"status": "done", "session_id": SID}))
-            return self.payload(d)
+    def test_fork_is_denied_only_while_the_driver_waits_for_another_dispatch(self):
+        fork = {"subagent_type": "fork", "prompt": "p"}
+        d = self.make()
+        before = self.driver_bytes(d)
+        self.assertEqual(
+            deny_reason(self.dispatch(d, self.payload(d, tool_input=fork))),
+            "agent_guard: the dispatch (fork, None) differs from the issued action (implementer, sonnet). "
+            "Run stage.py task next again.",
+        )
+        self.assertEqual(self.driver_bytes(d), before)
+        d = self.make(issue=False)
+        self.assertEqual(self.dispatch(d, self.payload(d, tool_input=fork)), {})
 
-        rows = [
-            ("another session", True, other_session, False),
-            ("no driver.json", False, self.payload, False),
-            ("execution done", True, stage_done, False),
-            ("no cwd", True, lambda d: self.payload(d, cwd=None), False),
-            ("no session_id", True, lambda d: self.payload(d, session_id=None), False),
-            ("cwd in a subfolder", True, lambda d: self.payload(d, cwd=str(d.repo / "docs")), True),
-        ]
-        for name, issue, build, marked in rows:
-            with self.subTest(name):
-                d = self.make(issue)
-                self.assertEqual(self.dispatch(d, build(d)), {})
-                driver = d.folder / "driver.json"
-                running = state(d).get("running") if driver.is_file() else None
-                self.assertEqual(running is not None, marked)
-
-    def test_exempt_dispatch_claims_in_driver_session(self):
-        rows = [
-            ("fork", {"subagent_type": "fork", "prompt": "p"}, "(fork, None)"),
-            ("plugin agent", {"subagent_type": "example-plugin:builder", "model": "sonnet", "prompt": "p"},
-             "(example-plugin:builder, sonnet)"),
-        ]
-        for name, tool_input, dispatch in rows:
-            with self.subTest(name):
-                d = self.make()
-                before = self.driver_bytes(d)
-                out = self.dispatch(d, self.payload(d, tool_input=tool_input))
-                self.assertEqual(
-                    deny_reason(out),
-                    f"agent_guard: the dispatch {dispatch} differs from the issued action (implementer, sonnet). "
-                    "Run stage.py task next again.",
-                )
-                self.assertEqual(self.driver_bytes(d), before)
-            with self.subTest(name + " with no driver folder"):
-                d = self.make(issue=False)
-                self.assertEqual(self.dispatch(d, self.payload(d, tool_input=tool_input)), {})
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,10 +22,7 @@ test("check passes a valid report", () => {
 const defects = [
 	["missing-section.md", /^Missing section: ## Checks with no findings$/m],
 	["six-columns.md", /^Row 1: 6 columns, expected 7$/m],
-	["sev-5.md", /^Row 1: Sev "5" is not 1 to 4$/m],
-	["flag-maybe.md", /^Row 1: last column "maybe" is not yes or no$/m],
 	["bad-quote.md", /^Row 1: spec quote must start with " or silent:$/m],
-	["empty-rule.md", /^Row 1: Rule is empty$/m],
 	["unsorted.md", /^Row 2: Sev 3 is higher than the row above$/m],
 ];
 

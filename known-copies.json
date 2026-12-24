@@ -2,28 +2,6 @@
   "version": 1,
   "entries": [
     {
-      "id": "b7b2da21",
-      "kind": "same-name",
-      "files": [
-        "claude/hooks/_protect.py",
-        "tests/test_kill_switch.py"
-      ],
-      "name": "named_text",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "abe3c33e",
-      "kind": "same-name",
-      "files": [
-        "claude/hooks/_reports.py",
-        "claude/tools/golden.py"
-      ],
-      "name": "_strings",
-      "status": "found",
-      "reason": ""
-    },
-    {
       "id": "dc7f0e08",
       "kind": "same-name",
       "files": [
@@ -53,16 +31,6 @@
         "claude/hooks/config_gate.py"
       ],
       "name": "_failure_ask",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "d59c8327",
-      "kind": "jscpd",
-      "files": [
-        "claude/hooks/workflow_context.py",
-        "tests/test_workflow_context.py"
-      ],
       "status": "found",
       "reason": ""
     },
@@ -452,16 +420,6 @@
       "reason": "third-party code of security-audit; only an upstream update changes it"
     },
     {
-      "id": "ccd30ee6",
-      "kind": "jscpd",
-      "files": [
-        "claude/tools/golden.py",
-        "claude/tools/task_accept.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
       "id": "e3d0a443",
       "kind": "same-name",
       "files": [
@@ -557,39 +515,6 @@
       "reason": ""
     },
     {
-      "id": "413e0dfe",
-      "kind": "same-name",
-      "files": [
-        "tests/test_agent_guard.py",
-        "tests/test_gate_guard.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "3f8fb0f9",
-      "kind": "same-name",
-      "files": [
-        "tests/test_agent_guard.py",
-        "tests/test_guard_files.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "446f6d2b",
-      "kind": "same-name",
-      "files": [
-        "tests/test_agent_guard.py",
-        "tests/test_secret_scan.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
       "id": "59499fd0",
       "kind": "same-name",
       "files": [
@@ -597,168 +522,6 @@
         "tests/test_task_answer_checks.py"
       ],
       "name": "make",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "0495b176",
-      "kind": "same-name",
-      "files": [
-        "tests/test_baseline_hooks.py",
-        "tests/test_bash_guard_grant.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "58273065",
-      "kind": "same-name",
-      "files": [
-        "tests/test_baseline_hooks.py",
-        "tests/test_bash_guard_spec_approve.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "a3cdaff5",
-      "kind": "same-name",
-      "files": [
-        "tests/test_baseline_hooks.py",
-        "tests/test_config_gate.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "5e534e22",
-      "kind": "same-name",
-      "files": [
-        "tests/test_baseline_hooks.py",
-        "tests/test_gate_guard.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "d114bfb5",
-      "kind": "same-name",
-      "files": [
-        "tests/test_baseline_hooks.py",
-        "tests/test_guard_errors.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "9ef8c15b",
-      "kind": "same-name",
-      "files": [
-        "tests/test_baseline_hooks.py",
-        "tests/test_guard_files.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "17d11629",
-      "kind": "same-name",
-      "files": [
-        "tests/test_baseline_hooks.py",
-        "tests/test_secret_scan.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "9cdb5ea7",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_commit.py",
-        "tests/test_bash_guard_short_path.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "897c12d2",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_commit.py",
-        "tests/test_bash_guard_spec_approve.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "f745fbdc",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_bash_guard_commit.py",
-        "tests/test_bash_guard_writes.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "04045159",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_commit.py",
-        "tests/test_bash_guard_writes.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "ad5d51ed",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_commit.py",
-        "tests/test_bash_guard_writes.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "ddf18f11",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_bash_guard_commit.py",
-        "tests/test_deferred.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "919d8ab4",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_commit.py",
-        "tests/test_deferred.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "7a1628ef",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_bash_guard_commit.py",
-        "tests/test_guard_files.py"
-      ],
       "status": "found",
       "reason": ""
     },
@@ -774,249 +537,11 @@
       "reason": ""
     },
     {
-      "id": "fb452a45",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_commit.py",
-        "tests/test_guard_files.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "abc5b9bb",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_bash_guard_commit.py",
-        "tests/test_kill_switch.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "20bc64eb",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_commit.py",
-        "tests/test_kill_switch.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "f1a876ce",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_commit.py",
-        "tests/test_report_gate.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
       "id": "45d723fa",
       "kind": "same-name",
       "files": [
         "tests/test_bash_guard_commit.py",
         "tests/test_secret_scan.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "5ebfbd70",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_commit.py",
-        "tests/test_secret_scan.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "5ade1689",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_bash_guard_grant.py",
-        "tests/test_bash_guard_install.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "4e98d0c5",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_grant.py",
-        "tests/test_bash_guard_install.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "b7a7f83d",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_grant.py",
-        "tests/test_bash_guard_short_path.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "893a78e0",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_grant.py",
-        "tests/test_bash_guard_spec_approve.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "798b7f3a",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_grant.py",
-        "tests/test_bash_guard_spec_approve.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "a420bede",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_bash_guard_grant.py",
-        "tests/test_config_gate.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "982bf429",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_grant.py",
-        "tests/test_config_gate.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "8a594aba",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_grant.py",
-        "tests/test_config_gate.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "95f3fb0e",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_grant.py",
-        "tests/test_gate_guard.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "9b976b7f",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_bash_guard_grant.py",
-        "tests/test_guard_errors.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "e132f289",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_grant.py",
-        "tests/test_guard_errors.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "520e131e",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_grant.py",
-        "tests/test_guard_files.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "5b1bb25a",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_grant.py",
-        "tests/test_guard_files.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "195a02b9",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_grant.py",
-        "tests/test_secret_scan.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "c7fe723f",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_grant.py",
-        "tests/test_secret_scan.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "4f622a30",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_install.py",
-        "tests/test_bash_guard_short_path.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "3fca1553",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_install.py",
-        "tests/test_bash_guard_spec_approve.py"
       ],
       "name": "call",
       "status": "found",
@@ -1045,261 +570,11 @@
       "reason": ""
     },
     {
-      "id": "60aa627c",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_short_path.py",
-        "tests/test_bash_guard_spec_approve.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "7ef5897a",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_short_path.py",
-        "tests/test_config_gate.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "d7234359",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_short_path.py",
-        "tests/test_guard_files.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "135d8c1c",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_short_path.py",
-        "tests/test_secret_scan.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "4c26dc41",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_spec_approve.py",
-        "tests/test_config_gate.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "1139a47c",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_spec_approve.py",
-        "tests/test_config_gate.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "cda268ec",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_spec_approve.py",
-        "tests/test_gate_guard.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "005d83fd",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_spec_approve.py",
-        "tests/test_guard_errors.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "9f83902f",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_spec_approve.py",
-        "tests/test_guard_files.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "96d9c7c2",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_spec_approve.py",
-        "tests/test_guard_files.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "661b7d98",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_spec_approve.py",
-        "tests/test_public_scan.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "34e42604",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_spec_approve.py",
-        "tests/test_secret_scan.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "471c9392",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_spec_approve.py",
-        "tests/test_secret_scan.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "2e0b3e6c",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_writes.py",
-        "tests/test_deferred.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "65bd9829",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_bash_guard_writes.py",
-        "tests/test_focus.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
       "id": "f889b804",
       "kind": "same-name",
       "files": [
         "tests/test_bash_guard_writes.py",
         "tests/test_focus.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "3ba926d2",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_bash_guard_writes.py",
-        "tests/test_guard_files.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "a657a663",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_writes.py",
-        "tests/test_guard_files.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "74ab44f1",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_writes.py",
-        "tests/test_guard_files.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "b3c5bc53",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_bash_guard_writes.py",
-        "tests/test_kill_switch.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "f916b908",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_writes.py",
-        "tests/test_kill_switch.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "e0273347",
-      "kind": "same-name",
-      "files": [
-        "tests/test_bash_guard_writes.py",
-        "tests/test_secret_scan.py"
-      ],
-      "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "6a25e05d",
-      "kind": "same-name",
-      "files": [
-        "tests/test_config_gate.py",
-        "tests/test_gate_guard.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "f404666d",
-      "kind": "same-name",
-      "files": [
-        "tests/test_config_gate.py",
-        "tests/test_guard_errors.py"
       ],
       "name": "setUp",
       "status": "found",
@@ -1313,28 +588,6 @@
         "tests/test_guard_files.py"
       ],
       "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "5cab83ba",
-      "kind": "same-name",
-      "files": [
-        "tests/test_config_gate.py",
-        "tests/test_guard_files.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "fc180969",
-      "kind": "same-name",
-      "files": [
-        "tests/test_config_gate.py",
-        "tests/test_secret_scan.py"
-      ],
-      "name": "setUp",
       "status": "found",
       "reason": ""
     },
@@ -1361,15 +614,15 @@
       "reason": ""
     },
     {
-      "id": "da786c44",
+      "id": "639d3318",
       "kind": "same-name",
       "files": [
         "tests/test_cycle_stats.py",
-        "tests/test_edge_copy.py"
+        "tests/test_edge_own_schema.py"
       ],
       "name": "setUp",
       "status": "kept",
-      "reason": "each test makes its own temporary folders; the common part is two lines of setup"
+      "reason": "Setup of two unrelated test cases: a folder of sessions and a repository with a schema."
     },
     {
       "id": "6afce201",
@@ -1383,166 +636,14 @@
       "reason": ""
     },
     {
-      "id": "fcb0674d",
-      "kind": "same-name",
+      "id": "dfe00439",
+      "kind": "jscpd",
       "files": [
-        "tests/test_cycle_stats.py",
-        "tests/test_sandbox_hint.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "197ad433",
-      "kind": "same-name",
-      "files": [
-        "tests/test_cycle_stats.py",
-        "tests/test_stage_step.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "f7e4ccb3",
-      "kind": "same-name",
-      "files": [
-        "tests/test_deferred.py",
-        "tests/test_guard_files.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "1785dccb",
-      "kind": "same-name",
-      "files": [
-        "tests/test_deferred.py",
+        "tests/test_guard_files.py",
         "tests/test_kill_switch.py"
       ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "a525b73d",
-      "kind": "same-name",
-      "files": [
-        "tests/test_edge_copy.py",
-        "tests/test_sandbox_hint.py"
-      ],
-      "name": "setUp",
       "status": "kept",
-      "reason": "each test makes its own temporary folders; the common part is two lines of setup"
-    },
-    {
-      "id": "ea9bdd27",
-      "kind": "same-name",
-      "files": [
-        "tests/test_focus.py",
-        "tests/test_guard_files.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "84707229",
-      "kind": "same-name",
-      "files": [
-        "tests/test_gate_guard.py",
-        "tests/test_guard_errors.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "a2de4fb1",
-      "kind": "same-name",
-      "files": [
-        "tests/test_gate_guard.py",
-        "tests/test_guard_files.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "05f4359c",
-      "kind": "same-name",
-      "files": [
-        "tests/test_gate_guard.py",
-        "tests/test_secret_scan.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "633855af",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_golden_run.py",
-        "tests/test_golden_session.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "ff2fd87b",
-      "kind": "same-name",
-      "files": [
-        "tests/test_golden_run.py",
-        "tests/test_golden_session.py"
-      ],
-      "name": "make_bundle_item",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "ebda1a03",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_guard_errors.py",
-        "tests/test_guard_files.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "4785cea0",
-      "kind": "same-name",
-      "files": [
-        "tests/test_guard_errors.py",
-        "tests/test_guard_files.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "dc61b5e9",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_guard_errors.py",
-        "tests/test_kill_switch.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "fe715ad7",
-      "kind": "same-name",
-      "files": [
-        "tests/test_guard_errors.py",
-        "tests/test_secret_scan.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
+      "reason": "A three-line focus contract that two hook tests write."
     },
     {
       "id": "e11a46ec",
@@ -1563,50 +664,6 @@
         "tests/test_secret_scan.py"
       ],
       "name": "call",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "94d1908d",
-      "kind": "same-name",
-      "files": [
-        "tests/test_guard_files.py",
-        "tests/test_secret_scan.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "8a2a98a8",
-      "kind": "same-name",
-      "files": [
-        "tests/test_install.py",
-        "tests/test_install_personal.py"
-      ],
-      "name": "use_folder",
-      "status": "kept",
-      "reason": "Each test class sets its own folders on self: test_install the other config folder, test_install_personal the LaunchAgents and fake program folders."
-    },
-    {
-      "id": "e45b83dc",
-      "kind": "same-name",
-      "files": [
-        "tests/test_kill_switch.py",
-        "tests/test_report_gate.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "d713cd4a",
-      "kind": "same-name",
-      "files": [
-        "tests/test_kill_switch.py",
-        "tests/test_secret_scan.py"
-      ],
-      "name": "setUp",
       "status": "found",
       "reason": ""
     },
@@ -1675,16 +732,6 @@
       "reason": ""
     },
     {
-      "id": "cce030b3",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_stage_files.py",
-        "tests/test_stage_step.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
       "id": "89d205e8",
       "kind": "jscpd",
       "files": [
@@ -1702,38 +749,6 @@
         "tests/test_stage_start.py"
       ],
       "name": "claude_started",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "f43c6fb3",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_stage_spec_gate.py",
-        "tests/test_stage_start.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "55b4cd00",
-      "kind": "same-name",
-      "files": [
-        "tests/test_stage_spec_gate.py",
-        "tests/test_stage_start.py"
-      ],
-      "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "27efcfb9",
-      "kind": "same-name",
-      "files": [
-        "tests/test_stage_start.py",
-        "tests/test_stage_step.py"
-      ],
-      "name": "setUp",
       "status": "found",
       "reason": ""
     },

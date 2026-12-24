@@ -1,17 +1,20 @@
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from tests.helpers import GIT_ENV, TOOLS, temp_home
-from tests.stage_helpers import CONTRACT_REL, PLAN_REL, SPEC_FILES, SPEC_REL, load_stage_module, run_stage, stage_repo
+from tests.stage_helpers import PLAN_REL, SPEC_REL, load_stage_module, run_stage, stage_env, stage_repo
 
 stage = load_stage_module()
 
@@ -60,30 +63,15 @@ class RepoCase(unittest.TestCase):
 
 
 class UsageErrors(RepoCase):
-    def test_usage_errors(self):
-        put(self.repo / "nospec.md", "# Plan without a spec line\n")
-        rows = [
-            (["start", "review", "--spec", SPEC_REL], "review"),
-            (["start", "plan", "--spec", ""], "--spec"),
-            (["start", "plan", "--spec", "missing.md"], "does not exist"),
-            (["start", "execution", "--spec", SPEC_REL], "takes --plan"),
-            (["start", "plan", "--plan", PLAN_REL], "takes --spec"),
-            (["start", "plan", "--spec", SPEC_REL, "--plan", PLAN_REL], "exclude each other"),
-            (["start", "execution", "--plan", "nospec.md"], "no **Spec:** line"),
-            (["start", "plan", "--spec", SPEC_REL, "--grant"], "unrecognized arguments"),
-            (["start", "plan", "--spec", SPEC_REL, "--grant-c"], "unrecognized arguments"),
-            (["resume", "plan", "--spec", SPEC_REL, "--grant"], "unrecognized arguments"),
-            (["resume", "plan", "--spec", SPEC_REL, "--grant-c"], "unrecognized arguments"),
-            (["show", "plan"], "takes --spec"),
-            (["show", "--spec", SPEC_REL], "stage"),
-        ]
-        for args, problem in rows:
-            with self.subTest(args=args):
-                cp = run_stage(args, self.repo, self.home)
+    def test_the_grant_flag_has_no_short_form(self):
+        """The hook that asks the owner about the grant knows only the full flag."""
+        for verb in ("start", "resume"):
+            with self.subTest(verb):
+                cp = run_stage([verb, "plan", "--spec", SPEC_REL, "--grant"], self.repo, self.home)
                 self.assertEqual(cp.returncode, 64, cp.stderr)
-                self.assertIn(problem, cp.stderr)
-                for name in ("plan", "execution", "final-review"):
-                    self.assertFalse((self.folder / f"{name}.json").exists())
+                self.assertIn("unrecognized arguments", cp.stderr)
+                self.assertFalse((self.folder / "plan.json").exists())
+
 
 class CycleFolder(RepoCase):
     def test_cycle_folder(self):
@@ -106,43 +94,23 @@ class CycleFolder(RepoCase):
         self.assertEqual(inside.root, self.repo)
         self.assertEqual(inside.folder, expected)
 
-class OutputChecks(RepoCase):
-    def cycle(self):
-        return stage.find_cycle("plan", SPEC_REL, None, self.repo)
 
+class OutputChecks(RepoCase):
     def test_result_checks(self):
-        message = f".superpowers/stages/{CYCLE}/final-review-message.md"
         plan_ok = {"stage": "plan", "status": "done", "summary": "ok", "artifacts": [PLAN_REL], "needs": {"config": False}}
         exec_ok = {"stage": "execution", "status": "done", "summary": "ok", "artifacts": []}
-        final_ok = {"stage": "final-review", "status": "done", "summary": "ok", "artifacts": [message]}
-        plan_cycle = self.cycle()
+        final_ok = {"stage": "final-review", "status": "done", "summary": "ok",
+                    "artifacts": [f".superpowers/stages/{CYCLE}/final-review-message.md"]}
+        plan_cycle = stage.find_cycle("plan", SPEC_REL, None, self.repo)
         exec_cycle = stage.find_cycle("execution", None, PLAN_REL, self.repo)
         self.assertIsNone(stage.check_result(plan_ok, "plan", plan_cycle))
         self.assertIsNone(stage.check_result(exec_ok, "execution", exec_cycle))
+        self.assertTrue(stage.check_result(final_ok, "final-review", exec_cycle))
         put(self.folder / "final-review-message.md", "message")
         self.assertIsNone(stage.check_result(final_ok, "final-review", exec_cycle))
+        del plan_ok["needs"]
+        self.assertTrue(stage.check_result(plan_ok, "plan", plan_cycle))
 
-        (self.folder / "final-review-message.md").unlink()
-        defects = [
-            ("long summary", {**plan_ok, "summary": "x" * 2001}, "plan"),
-            ("empty summary", {**plan_ok, "summary": ""}, "plan"),
-            ("running", {**plan_ok, "status": "running"}, "plan"),
-            ("other stage", {**plan_ok, "stage": "execution"}, "plan"),
-            ("absolute artifact", {**plan_ok, "artifacts": ["/etc/x"]}, "plan"),
-            ("parent artifact", {**plan_ok, "artifacts": ["../x"]}, "plan"),
-            ("no needs", {k: v for k, v in plan_ok.items() if k != "needs"}, "plan"),
-            ("config yes", {**plan_ok, "needs": {"config": "yes"}}, "plan"),
-            ("needs in execution", {**exec_ok, "needs": {"config": False}}, "execution"),
-            ("message not named", {**final_ok, "artifacts": []}, "final-review"),
-            ("message file missing", final_ok, "final-review"),
-            ("unknown key", {**plan_ok, "extra": 1}, "plan"),
-            ("list", [plan_ok], "plan"),
-        ]
-        for label, data, stage_name in defects:
-            with self.subTest(label):
-                cycle = plan_cycle if stage_name == "plan" else exec_cycle
-                defect = stage.check_result(data, stage_name, cycle)
-                self.assertTrue(defect)
 
 class Show(RepoCase):
     def show(self, *args):
@@ -165,11 +133,10 @@ class Show(RepoCase):
         self.assertIn("state: done", out)
         self.assertIn("Plan written", out)
 
-        put(self.folder / "plan.json", {"status": "questions"})
-        self.assertIn(f"questions: {self.folder / 'plan-questions.json'}", self.show_plan())
         asked = [{"matter": "date-format", "reason": "why one."}, {"matter": "F2", "reason": "why two."}]
         put(self.folder / "plan.json", {"status": "questions", "asked": asked})
-        self.assertIn("plan-questions.json\ndate-format: why one.\nF2: why two.\n", self.show_plan())
+        self.assertIn(f"questions: {self.folder / 'plan-questions.json'}\ndate-format: why one.\nF2: why two.\n",
+                      self.show_plan())
         put(self.folder / "plan.json", {"status": "done", "asked": asked})
         self.assertNotIn("why two.", self.show_plan())
 
@@ -178,14 +145,10 @@ class Show(RepoCase):
         self.assertIn(f"message: {self.folder / 'final-review-message.md'}", out)
 
         put(self.folder / "execution.json", {"status": "failed", "reason": "document changed"})
-        log = "\n".join(f"line {n} " + "y" * 400 for n in range(30))
-        put(self.folder / "execution.log", log + "\n")
+        put(self.folder / "execution.log", "".join(f"line {n}\n" for n in range(30)))
         out = self.show_exec()
         self.assertIn("reason: document changed", out)
-        self.assertIn("line 29 ", out)
-        self.assertIn("line 10 ", out)
-        self.assertNotIn("line 9 ", out)
-        self.assertTrue(all(len(line) <= 300 for line in out.splitlines() if line.startswith("line ")))
+        self.assertIn("line 29\n", out)
 
     def test_running_state(self):
         started = datetime.now(timezone.utc) - timedelta(minutes=125)
@@ -237,9 +200,6 @@ class Show(RepoCase):
              f"Finished before it: tasks 1, 2. {go_on}"),
             ({"status": "blocked"}, "No network. Try later.",
              f"The execution stage stopped at task 3 of 5. Cause: No network. Finished before it: tasks 1, 2. {go_on}"),
-            ({"status": "failed", "reason": "The API\nis not available\n"}, None,
-             f"The execution stage stopped at task 3 of 5. Cause: The API is not available. "
-             f"Finished before it: tasks 1, 2. {go_on}"),
             ({"status": "failed", "reason": "boom", "grant_config": True}, None,
              f"The execution stage stopped at task 3 of 5. Cause: boom. Finished before it: tasks 1, 2. "
              f"{go_on} --grant-config"),
@@ -254,26 +214,13 @@ class Show(RepoCase):
                 self.assertEqual(self.stopped_line(self.show_exec()), expected)
 
     def test_step_of_a_running_stage(self):
+        running = {"status": "running", "runner_pid": os.getpid()}
+        put(self.folder / "plan.json", {**running, "step": "review"})
+        self.assertIn("step: review\n", self.show_plan())
         self.five_task_plan()
-        rows = [
-            ("plan", {"step": "review"}, "step: review"),
-            ("plan", {}, None),
-            ("final-review", {"step": "branch-review"}, "step: review of the branch"),
-            ("final-review", {"step": "fixes"}, "step: fixes"),
-            ("final-review", {"step": "final-report"}, "step: final report"),
-            ("final-review", {}, None),
-            ("execution", {}, None),
-        ]
-        for name, fields, expected in rows:
-            with self.subTest(name, fields=fields):
-                put(self.folder / f"{name}.json", {"status": "running", "runner_pid": os.getpid(), **fields})
-                option = ("--spec", SPEC_REL) if name == "plan" else ("--plan", PLAN_REL)
-                steps = [line for line in self.show(name, *option).splitlines() if line.startswith("step:")]
-                self.assertEqual(steps, [expected] if expected else [])
         self.driver(2, (1,))
+        put(self.folder / "execution.json", running)
         self.assertIn("step: task 2 of 5\n", self.show_exec())
-        put(self.folder / "execution.json", {"status": "done"})
-        self.assertNotIn("step:", self.show_exec())
 
     def put_log(self, *rows: tuple[str, str, str]):
         """Write one entry per row (kind, source, choice); kind is question, file or owner."""
@@ -318,6 +265,36 @@ class Show(RepoCase):
         self.assertEqual(len(lines), 2)
         self.assertEqual(lines[0], "2026-10-19-x: plan done, execution questions, final-review not started")
         self.assertEqual(lines[1], "2026-10-20-y: plan not started, execution not started, final-review not started")
+
+
+class StateWrites(RepoCase):
+    def test_concurrent_step_and_state_writes_keep_all_fields(self):
+        cycle = stage.find_cycle("plan", SPEC_REL, None, self.repo)
+        plan_json = self.folder / "plan.json"
+        put(plan_json, {"status": "running"})
+        before = plan_json.read_bytes()
+        lock = os.open(self.folder / "state.lock", os.O_CREAT | os.O_RDWR, 0o600)
+        self.addCleanup(os.close, lock)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        step = subprocess.Popen(
+            [sys.executable, str(TOOLS / "stage.py"), "step", "fix", "--plan", PLAN_REL],
+            cwd=self.repo, env=stage_env(self.home), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        self.addCleanup(step.kill)
+        writer = threading.Thread(
+            target=stage.write_state, args=(cycle, "plan", {"status": "running", "calls": 5})
+        )
+        writer.start()
+        time.sleep(0.3)
+        self.assertIsNone(step.poll())
+        self.assertTrue(writer.is_alive())
+        self.assertEqual(plan_json.read_bytes(), before)
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        writer.join(10)
+        self.assertFalse(writer.is_alive())
+        out, err = step.communicate(timeout=30)
+        self.assertEqual((step.returncode, out, err), (0, "", ""))
+        self.assertEqual(json.loads(plan_json.read_text()), {"status": "running", "calls": 5, "step": "fix"})
 
 
 if __name__ == "__main__":

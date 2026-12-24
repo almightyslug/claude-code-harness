@@ -3,13 +3,11 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import GIT_ENV, git_repo, run_hook, temp_home
+from tests.helpers import GIT_ENV, HookCase, run_hook
 
 
 def git(repo: Path, *args: str) -> None:
@@ -22,13 +20,9 @@ def git(repo: Path, *args: str) -> None:
     )
 
 
-class GateGuardCacheTests(unittest.TestCase):
+class GateGuardCacheTests(HookCase):
     def setUp(self) -> None:
-        self.home = temp_home()
-        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
-        self.repo = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
-        git_repo(self.repo)
+        super().setUp()
         self.counter = self.home / "counter.txt"
 
     def configure(self, command: str) -> None:
@@ -73,11 +67,9 @@ class GateGuardCacheTests(unittest.TestCase):
         self.stop(cwd=sub)
         self.assertEqual(self.runs(), 2)
 
-    def test_failure_replay_unchanged(self) -> None:
-        """pin: a failing gate is replayed, not re-run."""
+    def test_failure_blocks_three_stops_with_one_run(self) -> None:
         self.configure_counting_gate(exit_code=1)
-        self.assertEqual(self.stop().returncode, 2)
-        self.assertEqual(self.stop().returncode, 2)
+        self.assertEqual([self.stop().returncode for _ in range(5)], [2, 2, 2, 0, 0])
         self.assertEqual(self.runs(), 1)
 
 

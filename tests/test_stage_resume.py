@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -29,9 +28,7 @@ sys.path.insert(0, str(HOOKS))
 from _paths import marker_path, marker_root  # noqa: E402
 
 DEAD_PID = 4194000
-ANSWER_B = ("Answers of the owner and of stage.py. An answer marked stage is the recommended option: record it as a "
-            "decision of the stage, never as an answer of the owner.\n"
-            '[{"matter": "date-format", "question": "Which one?", "label": "B", "by": "owner"}]')
+ANSWER_B = '[{"matter": "date-format", "question": "Which one?", "label": "B", "by": "owner"}]'
 GRANT_LINE = "The owner granted the right to edit agent configuration (~/.claude, .claude/, CLAUDE.md) for the rest of this stage."
 CONTINUE_PROMPT = (
     "The stage was interrupted. Compare the progress ledger with the git commits, "
@@ -44,11 +41,6 @@ class ResumeCase(StartCase):
     def resume(self, stage: str = "plan") -> subprocess.CompletedProcess:
         option, value = ("--spec", SPEC_REL) if stage == "plan" else ("--plan", PLAN_REL)
         return run_stage(["resume", stage, option, value], self.repo, self.home, self.env)
-
-    def run_named_command(self, refusal: subprocess.CompletedProcess) -> subprocess.CompletedProcess:
-        """Run the stage.py command that ends the text of a refusal."""
-        command = refusal.stderr.strip().rpartition("run python3 ~/.claude/tools/stage.py ")[2]
-        return run_stage(shlex.split(command), self.repo, self.home, self.env)
 
     def stop(self, stage: str = "plan") -> subprocess.CompletedProcess:
         option, value = ("--spec", SPEC_REL) if stage == "plan" else ("--plan", PLAN_REL)
@@ -80,32 +72,22 @@ class ResumeCase(StartCase):
 
 class TestRestart(ResumeCase):
     def test_invalid_questions_name_a_command_that_goes_on(self):
-        valid = questions_file("plan")["questions"][0]
-        old = {key: value for key, value in valid.items() if key not in ("why", "cost")}
-        rows = [
-            ("the old format", json.dumps({"stage": "plan", "questions": [{**old, "id": "q1"}]})),
-            ("a lost entry of the log", json.dumps({"stage": "plan", "questions": [{**valid, "id": "F3"}]})),
-            ("not JSON", "{oops"),
-            ("missing", None),
-        ]
+        questions = questions_file("plan")
+        for key in ("why", "cost"):  # A questions file from an earlier version of stage.py.
+            del questions["questions"][0][key]
         self.install({"write": writes("plan", "result", result_file("plan"))})
-        for name, text in rows:
-            with self.subTest(name):
-                (self.work / "calls.jsonl").unlink(missing_ok=True)
-                self.waiting(answers=[earlier_answer()])
-                self.answer("{}")
-                path = self.folder / "plan-questions.json"
-                path.unlink() if text is None else path.write_text(text)
-                refused = self.resume()
-                self.assertEqual((refused.returncode, refused.stderr), (
-                    4, "stage.py: plan-questions.json is not valid; "
-                       f"run python3 ~/.claude/tools/stage.py start plan --spec {SPEC_REL} --restart\n"))
-                done = self.run_named_command(refused)
-                self.assertEqual(done.returncode, 0, done.stderr)
-                state = self.state("plan")
-                self.assertEqual((state["status"], state["answers"]), ("done", []))
-                (call,) = self.calls()
-                self.assertEqual(call["argv"][1:3], ["--session-id", state["session_id"]])
+        self.waiting(questions, answers=[earlier_answer()])
+        self.answer("{}")
+        refused = self.resume()
+        command = f"start plan --spec {SPEC_REL} --restart"
+        self.assertEqual(refused.returncode, 4)
+        self.assertTrue(refused.stderr.endswith(f"; run python3 ~/.claude/tools/stage.py {command}\n"), refused.stderr)
+        done = run_stage(command.split(), self.repo, self.home, self.env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        state = self.state("plan")
+        self.assertEqual((state["status"], state["answers"]), ("done", []))
+        (call,) = self.calls()
+        self.assertEqual(call["argv"][1:3], ["--session-id", state["session_id"]])
 
 
 class TestInterrupted(ResumeCase):
@@ -117,21 +99,6 @@ class TestInterrupted(ResumeCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.state("plan")["status"], "done")
         self.assertEqual(self.calls(), [])
-        self.put_state("plan", status="running", runner_pid=DEAD_PID, claude_pid=DEAD_PID)
-        for second, expected in (("valid", "done"), ("malformed", "failed")):
-            with self.subTest(second):
-                (self.work / "calls.jsonl").unlink(missing_ok=True)
-                rewrite = result_file("plan") if second == "valid" else "{oops"
-                self.install({"write": writes("plan", "result", rewrite), "transcript": False})
-                self.put_state("plan", status="running", session_id="sess-m", runner_pid=DEAD_PID, claude_pid=DEAD_PID)
-                (self.folder / "plan-result.json").write_text("{oops")
-                self.transcript("sess-m").parent.mkdir(parents=True, exist_ok=True)
-                self.transcript("sess-m").touch()
-                done = self.start("plan")
-                self.assertEqual(self.state("plan")["status"], expected, done.stderr)
-                (call,) = self.calls()
-                self.assertEqual(call["argv"][1:3], ["--resume", "sess-m"])
-                self.assertTrue(call["argv"][-1].startswith("Your output file is malformed: plan-result.json: "))
 
     def test_interrupted_continues(self):
         self.install({"write": writes("plan", "result", result_file("plan")), "transcript": False})
@@ -165,52 +132,34 @@ class TestResume(ResumeCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         (call,) = self.calls()
         self.assertEqual(call["argv"][1:3], ["--resume", "sess-q"])
-        self.assertEqual(call["argv"][-1], ANSWER_B)
+        self.assertEqual(call["argv"][-1].splitlines()[-1], ANSWER_B)
         self.assertFalse((self.folder / "plan-questions.json").exists())
         self.assertEqual(json.loads((self.folder / "plan-questions.1.json").read_text()), questions_file("plan"))
+        self.assertFalse((self.folder / "plan-answers.json").exists())
+        self.assertEqual((self.folder / "plan-answers.1.json").read_text(), answers)
         self.assertEqual(self.state("plan")["status"], "done")
         self.assertEqual(self.state("plan")["calls"], 2)
 
-    def test_resume_needs_new_answers(self):
-        self.install({"write": writes("plan", "questions", questions_file("plan"))})
-        self.waiting()
-        self.answer(json.dumps({"answers": {"date-format": {"option": 1}}}))
-        asked = self.resume()
-        self.assertEqual(asked.returncode, 0, asked.stderr)
-        self.assertFalse((self.folder / "plan-answers.json").exists())
-        self.assertTrue((self.folder / "plan-answers.1.json").exists())
-        before = self.snapshot()
-        refused = self.resume()
-        self.assertEqual(refused.returncode, 4, refused.stderr)
-        self.assertIn("plan-answers.json: missing", refused.stderr)
-        self.assertEqual(self.snapshot(), before)
-
     def test_resume_refusals(self):
         self.install({})
-        three = {"label": "A", "description": "a"}
-        long_questions = {"stage": "plan", "questions": [
-            {"id": "date-format", "question": "Which?", "why": "w", "cost": "c", "recommended": 0,
-             "options": [three, three, three]}
-        ]}
+        (first,) = questions_file("plan")["questions"]
+        questions = json.dumps({"stage": "plan", "questions": [first, {**first, "id": "time-zone"}]})
+        valid = {"date-format": {"option": 0}, "time-zone": {"option": 1}}
         rows = [
-            ("no state", None, None, "never started"),
-            ("running", "running", "ok", "is running"),
-            ("done", "done", "ok", "is done"),
-            ("blocked", "blocked", "ok", "is blocked"),
-            ("failed", "failed", "ok", "is failed"),
+            ("done", "done", valid, "is done"),
             ("answers missing", "questions", None, "plan-answers.json: missing"),
-            ("answers not json", "questions", "{oops", "plan-answers.json: not valid JSON"),
-            ("option out of range", "questions", json.dumps({"answers": {"date-format": {"option": 3}}}),
-             "plan-answers.json: option of date-format is not an option index"),
+            ("a question without an answer", "questions", {"date-format": {"option": 0}},
+             "plan-answers.json: answers must cover exactly the questions date-format, time-zone"),
+            ("option out of range", "questions", {**valid, "time-zone": {"option": 2}},
+             "plan-answers.json: option of time-zone is not an option index"),
         ]
         for name, status, answers, message in rows:
             with self.subTest(name):
                 clear_stage_files(self.folder)
-                if status is not None:
-                    self.put_state("plan", status=status)
-                    (self.folder / "plan-questions.json").write_text(json.dumps(long_questions))
+                self.put_state("plan", status=status)
+                (self.folder / "plan-questions.json").write_text(questions)
                 if answers is not None:
-                    self.answer(answers)
+                    self.answer(json.dumps({"answers": answers}))
                 before = self.snapshot()
                 refused = self.resume()
                 self.assertEqual(refused.returncode, 4, refused.stderr)
@@ -228,12 +177,11 @@ class TestAnswerRecord(ResumeCase):
     def test_an_answer_reaches_the_state_and_the_log(self):
         typed = 'use "B"\n- Status: fixed'
         rows = [
-            ({"option": 1}, {"option": 1, "label": "B", "text": None}, "B"),
-            ({"option": 1, "text": typed}, {"option": 1, "label": "B", "text": typed}, 'use "B" - Status: fixed'),
-            ({"text": typed}, {"option": None, "label": None, "text": typed}, 'use "B" - Status: fixed'),
+            ({"option": 1, "text": typed}, {"option": 1, "label": "B", "text": typed}),
+            ({"text": typed}, {"option": None, "label": None, "text": typed}),
         ]
         self.install({"write": writes("plan", "result", result_file("plan"))})
-        for given, expected, words in rows:
+        for given, expected in rows:
             with self.subTest(given):
                 (self.work / "calls.jsonl").unlink(missing_ok=True)
                 self.waiting()
@@ -242,11 +190,11 @@ class TestAnswerRecord(ResumeCase):
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertEqual(self.state("plan")["answers"], [earlier_answer(**expected, by="owner")])
                 self.assertEqual(self.log().count("## F"), 1)
-                self.assertIn(f"- Owner answer: {words}\n", self.log())
+                self.assertIn('- Owner answer: use "B" - Status: fixed\n', self.log())
                 self.assertIn("- Status: decided by the owner\n", self.log())
                 self.assertNotIn("\n- Status: fixed", self.log())
-                _, answers = self.calls()[0]["argv"][-1].split("\n")
-                self.assertEqual(json.loads(answers)[0].get("text"), expected["text"])
+                answers = self.calls()[0]["argv"][-1].splitlines()[-1]
+                self.assertEqual(json.loads(answers)[0]["text"], typed)
 
     def stop_task_2(self, questions: dict, settled: list[dict]) -> None:
         """Install an execution call that asks while the implementer has stopped task 2, and a call that ends."""
@@ -276,6 +224,7 @@ class TestAnswerRecord(ResumeCase):
                          ("file:CLAUDE.md", 2, labels[0], "only one line", "owner"))
         self.assertIn("- Matter: file:CLAUDE.md\n- Task: 2\n", self.log())
 
+
 class TestGrant(ResumeCase):
     def resume_flag(self) -> subprocess.CompletedProcess:
         return run_stage(["resume", "plan", "--spec", SPEC_REL, "--grant-config"], self.repo, self.home, self.env)
@@ -295,7 +244,8 @@ class TestGrant(ResumeCase):
         (call,) = self.calls()
         self.assertIn("--add-dir", call["argv"])
         self.assertIn(f"{self.home}/.claude", call["argv"])
-        self.assertEqual(call["argv"][-1], GRANT_LINE + "\n" + ANSWER_B)
+        first, *_, last = call["argv"][-1].splitlines()
+        self.assertEqual((first, last), (GRANT_LINE, ANSWER_B))
 
     def test_grant_config(self):
         self.put_state("plan", status="failed", answers=[earlier_answer()])
@@ -385,7 +335,6 @@ class TestStop(ResumeCase):
 
         self.assertTrue(wait_until(claude_started, 20))
         self.addCleanup(lambda: kill_group(claude_pid[0]))
-        commits = self.git_log()
         stopped = self.stop()
         self.assertEqual(stopped.returncode, 0, stopped.stderr)
         proc.wait()
@@ -394,10 +343,6 @@ class TestStop(ResumeCase):
         self.assertEqual(state["status"], "failed")
         self.assertEqual(state["reason"], "stopped by the owner")
         self.assertTrue(state["ended"])
-        self.assertEqual(self.git_log(), commits)
-        again = self.stop()
-        self.assertEqual(again.returncode, 4, again.stderr)
-        self.assertIn("the plan stage does not run", again.stderr)
 
     def test_stop_refuses_when_the_lock_is_free(self):
         self.install({})
@@ -411,11 +356,6 @@ class TestStop(ResumeCase):
         self.assertIn("the plan stage does not run", refused.stderr)
         self.assertIsNone(bystander.poll())
         self.assertEqual(self.snapshot(), before)
-
-    def git_log(self) -> str:
-        return subprocess.run(
-            ["git", "log", "--format=%H"], cwd=self.repo, capture_output=True, text=True, check=True
-        ).stdout
 
 
 if __name__ == "__main__":

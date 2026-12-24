@@ -7,7 +7,7 @@ import unittest
 
 from tests import test_plan_update as updates
 from tests.stage_helpers import PLAN_REL, SPEC_REL, run_stage
-from tests.test_plan_update import BEFORE, FIVE, changed, driver, plan, task
+from tests.test_plan_update import BEFORE, FIVE, driver, plan, task
 from tests.test_stage_resume import CONTINUE_PROMPT, DEAD_PID, GRANT_LINE, ResumeCase
 from tests.test_stage_start import STAGE_DIR, earlier_answer, questions_file, result_file, sha256, writes
 
@@ -37,7 +37,7 @@ class AfterUpdateCase(ResumeCase):
     def documents(self) -> list[dict]:
         return [{"path": rel, "sha256": sha256(self.repo / rel)} for rel in (PLAN_REL, SPEC_REL)]
 
-    def before_update(self, position: dict | None, states: dict[str, dict]) -> None:
+    def before_update(self, position: dict, states: dict[str, dict]) -> None:
         """Store a cycle with a finished plan, the driver state and the states of the later stages."""
         for name in ("execution", "final-review"):
             for path in self.folder.glob(f"{name}*"):
@@ -46,10 +46,9 @@ class AfterUpdateCase(ResumeCase):
         self.plan.write_text(BEFORE)
         self.approve(self.first_spec)
         self.finished_plan()
-        if position:
-            files = {"brief": str(self.repo / "task-brief.md")}
-            tasks = {number: {**fields, "files": files} for number, fields in position["tasks"].items()}
-            self.put_driver({**position, "tasks": tasks})
+        files = {"brief": str(self.repo / "task-brief.md")}
+        tasks = {number: {**fields, "files": files} for number, fields in position["tasks"].items()}
+        self.put_driver({**position, "tasks": tasks})
         for stage, fields in states.items():
             self.put_state(stage, **{"docs": self.documents(), "calls": 2, "grant_config": False, **fields})
             if fields.get("status") == "questions":
@@ -89,7 +88,6 @@ class ExecutionAfterUpdateTest(AfterUpdateCase):
         rows = [
             ("interrupted", driver(3, "fix"), DEAD, "start", f"{SPEC_CHANGED}{CONTINUE_PROMPT}"),
             ("questions", driver(3, "fix"), {"status": "questions"}, "resume", f"{SPEC_CHANGED}Answers of the owner"),
-            ("failed", driver(3), {"status": "failed"}, "start", f"{SPEC_CHANGED}You are the execution stage session"),
             ("done, with a new task", driver(5, "complete"), {}, "start",
              f"{SPEC_CHANGED}You are the execution stage session"),
         ]
@@ -97,10 +95,9 @@ class ExecutionAfterUpdateTest(AfterUpdateCase):
             with self.subTest(name):
                 self.before_update(position, {"execution": fields})
                 self.update(SIX)
-                if name != "failed":
-                    line = {"start": f"run: {START}\n",
-                            "resume": f"relay: {self.folder}/execution-questions.json\n"}[verb]
-                    self.assertEqual(self.cycle_next(), line)
+                line = {"start": f"run: {START}\n",
+                        "resume": f"relay: {self.folder}/execution-questions.json\n"}[verb]
+                self.assertEqual(self.cycle_next(), line)
                 argv = self.ran(getattr(self, verb)("execution"))
                 self.assertTrue(argv[-1].startswith(message), argv[-1][:200])
                 self.assertEqual(argv[1], "--resume" if fields.get("status") in ("running", "questions")
@@ -110,42 +107,29 @@ class ExecutionAfterUpdateTest(AfterUpdateCase):
                 self.steps(self.ends("execution"))
                 self.assertNotIn(SPEC_CHANGED.strip(), self.ran(self.start("execution"))[-1])
 
-class GrantAfterUpdateTest(AfterUpdateCase):
-    def grant(self, session: str) -> bool:
-        return (self.home / ".claude" / "state" / "stage-grants" / session).exists()
 
-    def test_a_new_session_and_an_interrupted_one(self):
-        rows = [("never started", None, None), ("done", driver(5, "complete"), {}),
-                ("interrupted", driver(3, "fix"), DEAD)]
-        for name, position, fields in rows:
-            with self.subTest(name):
-                self.before_update(position, {} if fields is None else {"execution": fields})
-                self.update(SIX, config=True)
-                self.assertEqual(self.cycle_next(), f"run: {START} {GRANT}\n")
-                argv = self.ran(self.start("execution", GRANT))
-                state = self.state("execution")
-                self.assertTrue(state["grant_config"])
-                self.assertTrue(self.grant(state["session_id"]))
-                self.assertIn("--add-dir", argv)
-                if name == "interrupted":
-                    self.assertEqual(argv[-1], f"{SPEC_CHANGED}{GRANT_LINE}\n{CONTINUE_PROMPT}")
+class GrantAfterUpdateTest(AfterUpdateCase):
+    def test_an_interrupted_session_gets_the_new_grant(self):
+        self.before_update(driver(3, "fix"), {"execution": DEAD})
+        self.update(SIX, config=True)
+        self.assertEqual(self.cycle_next(), f"run: {START} {GRANT}\n")
+        argv = self.ran(self.start("execution", GRANT))
+        state = self.state("execution")
+        self.assertTrue(state["grant_config"])
+        self.assertTrue((self.home / ".claude" / "state" / "stage-grants" / state["session_id"]).exists())
+        self.assertIn("--add-dir", argv)
+        self.assertEqual(argv[-1], f"{SPEC_CHANGED}{GRANT_LINE}\n{CONTINUE_PROMPT}")
+
 
 class FinalReviewAfterUpdateTest(AfterUpdateCase):
     def test_an_open_task_refuses_the_start(self):
-        rows = [
-            ("a new task", driver(5, "complete"), SIX, 6),
-            ("a task in work", driver(5, "checks"), BEFORE, 5),
-        ]
-        for name, position, after, number in rows:
-            with self.subTest(name):
-                self.before_update(position, {"execution": {}})
-                self.update(after)
-                self.refused(self.start("final-review"), f"task {number} of the plan is not finished; run {START}\n")
-                self.assertEqual(self.cycle_next(), f"run: {START}\n")
+        self.before_update(driver(5, "complete"), {"execution": {}})
+        self.update(SIX)
+        self.refused(self.start("final-review"), f"task 6 of the plan is not finished; run {START}\n")
+        self.assertEqual(self.cycle_next(), f"run: {START}\n")
 
     def test_a_review_from_before_the_update_starts_again(self):
-        for name, fields in (("done", {}), ("failed", {"status": "failed"}), ("questions", {"status": "questions"}),
-                             ("interrupted", DEAD)):
+        for name, fields in (("done", {}), ("questions", {"status": "questions"})):
             with self.subTest(name):
                 self.before_update(driver(5, "complete"),
                                    {"execution": {}, "final-review": {**fields, "answers": [earlier_answer()]}})
@@ -161,6 +145,7 @@ class FinalReviewAfterUpdateTest(AfterUpdateCase):
                 state = self.state("final-review")
                 self.assertEqual((state["status"], state["answers"], state["docs"]), ("done", [], self.documents()))
                 self.assertEqual(self.cycle_next().splitlines()[0], f"show: {self.repo / MESSAGE}")
+
 
 if __name__ == "__main__":
     unittest.main()

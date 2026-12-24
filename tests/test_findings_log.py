@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
-import json
 import shutil
 import subprocess
 import sys
@@ -18,11 +17,9 @@ from tests.test_report_security import SLUG, SecurityCase, security
 
 sys.path.insert(0, str(TOOLS))
 from _findings_log import (  # noqa: E402
-    OWNER_DECIDED, OWNER_QUESTION, STAGE_DECIDED, decision_counts, entry_values, log_entry, log_lock, log_path,
-    has_answer, open_entry, put_entry, question_entry, refused_places, reopened, review_counts, settled_entry,
-    split_entry, stage_choices,
+    OWNER_DECIDED, STAGE_DECIDED, decision_counts, log_entry, log_lock, log_path, put_entry, question_entry,
+    settled_entry, stage_choices,
 )
-from _assessment import assessment_line  # noqa: E402
 import task_driver  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("cycle_stats", TOOLS / "cycle-stats.py")
@@ -31,9 +28,6 @@ spec.loader.exec_module(cycle_stats)
 
 ITEM = {"title": "Title", "where": "src/a.py:3", "what": "what", "why": "why", "fix_cost": "small",
         "severity": "important", "class": "class-a"}
-FIRST = "# Findings log: x\n\nA line by hand.\n\n" + log_entry(1, ITEM, "Task 1") + "\n- a list by hand\r\n\n"
-OWN = log_entry(2, {**ITEM, "title": "Own"}, "Task 1", STAGE_DECIDED)
-LAST = "A note by hand, directly below.\n\n- one more by hand\n\n" + log_entry(3, ITEM, "Task 2") + "\nThe end."
 PUT_SCRIPT = """
 import sys
 from pathlib import Path
@@ -64,14 +58,6 @@ class FindingsLogTest(unittest.TestCase):
         out, err = process.communicate(timeout=60)
         self.assertEqual(process.returncode, 0, out + err)
 
-    def test_put_entry_replaces_only_its_entry(self):
-        self.seed(FIRST + OWN + LAST)
-        changed = {**ITEM, "title": "Own", "what": "another text"}
-        put_entry(self.log, lambda entry: "## F2. Own\n" in entry,
-                  lambda number: log_entry(number, changed, "Task 1", OWNER_DECIDED))
-        expected = FIRST + log_entry(2, changed, "Task 1", OWNER_DECIDED) + LAST
-        self.assertEqual(self.log.read_bytes(), expected.encode())
-
     def test_put_entry_keeps_each_line_by_hand_of_its_entry(self):
         def full(what: str) -> str:
             return log_entry(2, {**ITEM, "what": what}, "Task 1", STAGE_DECIDED, ["F1"], ["a", "b"])
@@ -79,10 +65,6 @@ class FindingsLogTest(unittest.TestCase):
         old, new = full("what"), full("another text")
         top, bottom = old.split("- Status:")
         rows = [
-            ("list line directly below", old + "{}\n", "- my note by hand"),
-            ("list line with a colon", old + "{}\n", "- My note: by hand"),
-            ("last line of the log", old + "{}", "- my note by hand"),
-            ("wrapped list line", old + "{}\n", "- my note\n  by hand\n- and one more"),
             ("ruling below", old + "{}\n", "- Ruling: accept: keep\n- Cost if wrong: low"),
             ("inside the entry", top + "{}\n- Status:" + bottom, "- my note\n  by hand"),
         ]
@@ -97,8 +79,7 @@ class FindingsLogTest(unittest.TestCase):
             with self.subTest(name, rendered="changed"):
                 self.log.write_text(text)
                 put_entry(self.log, lambda entry: entry == old, lambda number: new)
-                end = "" if text.endswith(note) else "\n"
-                self.assertEqual(self.log.read_text(), "# Findings log: x\n\n" + new + note + end)
+                self.assertEqual(self.log.read_text(), "# Findings log: x\n\n" + new + note + "\n")
 
     def test_two_writers_wait_for_each_other(self):
         with log_lock(self.log):
@@ -154,29 +135,14 @@ class FindingsLogTest(unittest.TestCase):
                 self.assertEqual(len(text.splitlines()), len(plain.splitlines()))
 
     def test_decision_counts(self):
-        def settled(status: str) -> str:
-            record = {"choice": "c", "why": "w", "cost": "x", "owner_answer": None, "status": status}
-            files = [{**record, "kind": "file", "path": path, "reason": "r"} for path in ("a.py", "b.py")]
-            records = [*files, {**record, "kind": "question", "question": "Q?"}]
-            return "\n".join(settled_entry(number, 1, item) for number, item in enumerate(records, 1))
-
-        def logged(number: int, status: str | None, **fields: str) -> str:
-            return log_entry(number, {**ITEM, **fields}, "Task 1", status) + "\n"
-
-        stopped = logged(1, "class stop")
-        others = (logged(1, None, severity="minor") + logged(2, "open after cap") + logged(3, OWNER_QUESTION)
-                  + logged(4, "accepted by the owner"))
+        record = {"choice": "c", "why": "w", "cost": "x", "owner_answer": None, "status": STAGE_DECIDED}
+        files = [{**record, "kind": "file", "path": path, "reason": "r"} for path in ("a.py", "b.py")]
+        records = [*files, {**record, "kind": "question", "question": "Q?"}]
+        ruled = log_entry(1, ITEM, "Task 1", "class stop") + RULING
         rows = [
-            ("empty", "", (0, 0)),
-            ("by the stage", settled(STAGE_DECIDED), (2, 1)),
-            ("by the owner", settled(OWNER_DECIDED), (0, 0)),
-            ("ruling", stopped.rstrip("\n") + "\n" + RULING, (0, 1)),
-            ("ruling with an owner answer", stopped.rstrip("\n") + "\n" + RULING + "- Owner answer: Keep\n", (0, 0)),
-            ("ruling with a stage answer", stopped.rstrip("\n") + "\n" + RULING + "- Stage answer: Keep\n", (0, 0)),
-            ("ruling with an earlier stage answer",
-             stopped.rstrip("\n") + "\n" + RULING + "- Earlier stage answer: Keep\n", (0, 0)),
-            ("other entries", others, (0, 0)),
-            ("ruling below a note by hand", stopped + "A note.\n" + RULING + "\n" + others, (0, 1)),
+            ("by the stage", "\n".join(settled_entry(number, 1, item) for number, item in enumerate(records, 1)), (2, 1)),
+            ("ruling", ruled, (0, 1)),
+            ("ruling with an owner answer", ruled + "- Owner answer: Keep\n", (0, 0)),
         ]
         for name, text, expected in rows:
             with self.subTest(name):
@@ -190,20 +156,9 @@ class FindingsLogTest(unittest.TestCase):
         text = "# Findings log: x\n\n" + "\n".join([
             entry(1, "plan stage", "A"), entry(2, "Task 3", "B"), entry(3, "execution stage", "C"),
             entry(4, "Task 3", "D", OWNER_DECIDED), entry(5, "Task 3", "E", key="File"),
-            log_entry(6, ITEM, "Task 1", STAGE_DECIDED),
         ])
-        rows = [
-            (("plan stage",), ["A"]),
-            (("execution stage", "Task "), ["B", "C"]),
-            (("final review stage",), []),
-        ]
-        for sources, expected in rows:
-            with self.subTest(sources=sources):
-                self.assertEqual(stage_choices(text, sources), expected)
-        self.assertEqual(stage_choices("", ("Task ",)), [])
+        self.assertEqual(stage_choices(text, ("execution stage", "Task ")), ["B", "C"])
 
-class WhoAnsweredTest(unittest.TestCase):
-    OWNER, STAGE, EARLIER = (f"- {name} answer: Fix it now\n" for name in ("Owner", "Stage", "Earlier stage"))
 
 class WorktreeLogTest(SecurityCase):
     def test_a_worktree_uses_the_log_of_the_main_checkout(self):

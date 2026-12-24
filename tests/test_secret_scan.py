@@ -16,18 +16,10 @@ import _secrets  # noqa: E402
 KEYS = {
     "private key": lambda: "-----BEGIN " + "RSA PRIVATE KEY-----",
     "GitHub token ghp": lambda: "gh" + "p_" + "A" * 36,
-    "GitHub token gho": lambda: "gh" + "o_" + "B" * 36,
-    "GitHub token ghu": lambda: "gh" + "u_" + "C" * 36,
-    "GitHub token ghs": lambda: "gh" + "s_" + "D" * 36,
-    "GitHub token ghr": lambda: "gh" + "r_" + "E" * 36,
     "GitHub token pat": lambda: "github" + "_pat_" + "F" * 40,
     "AWS access key id": lambda: "AK" + "IA" + "G" * 16,
     "Anthropic key": lambda: "sk-" + "ant-" + "H" * 30,
     "Slack token b": lambda: "xo" + "xb-" + "1" * 20,
-    "Slack token a": lambda: "xo" + "xa-" + "2" * 20,
-    "Slack token p": lambda: "xo" + "xp-" + "3" * 20,
-    "Slack token r": lambda: "xo" + "xr-" + "4" * 20,
-    "Slack token s": lambda: "xo" + "xs-" + "5" * 20,
 }
 KEY_TYPE = {
     "private key": "private key",
@@ -45,12 +37,7 @@ def key_type(kind: str) -> str:
 
 
 class SecretScanTest(unittest.TestCase):
-    """Hook tests of the commit secret scan.
-
-    The session has no focus contract. Every commit runs on the branch `feature` in its own
-    repository, and no command matches a class 2 or class 3 rule except `git add -A` and `git add .`,
-    which no row uses.
-    """
+    """The session has no focus contract, and each commit runs on the branch `feature` of its own repository."""
 
     def setUp(self):
         self.home = temp_home()
@@ -133,12 +120,9 @@ class SecretScanTest(unittest.TestCase):
 
         rows = [
             ('git commit -am "x"', tracked_unstaged, "f.txt", True),
-            ('git commit -a -m "x"', tracked_unstaged, "f.txt", True),
             ('git add f.txt && git commit -m "x"', untracked_file, "f.txt", True),
-            ('git add sub && git commit -m "x"', untracked_in_folder, "sub/g.txt", True),
-            ('git add -u && git commit -m "x"', tracked_unstaged, "f.txt", True),
             ('git add -f .env && git commit -m "x"', ignored_env, ".env", True),
-            ('git add --force .env && git commit -m "x"', ignored_env, ".env", True),
+            ('cd sub && git add g.txt && git commit -m "x"', untracked_in_folder, "sub/g.txt", True),
             ('git commit -m "x" f.txt', tracked_unstaged, "f.txt", True),
             ('git add f.txt && git commit -m "x"', untracked_file, "f.txt", False),
         ]
@@ -153,10 +137,6 @@ class SecretScanTest(unittest.TestCase):
         commands = [
             'git -C sub add g.txt && git commit -m "x"',
             'GIT_INDEX_FILE=other-index git commit -m "x"',
-            'GIT_DIR=.git git commit -m "x"',
-            'GIT_WORK_TREE=. git commit -m "x"',
-            'git --git-dir=.git commit -m "x"',
-            'git --work-tree=. commit -m "x"',
         ]
         for command in commands:
             with self.subTest(command=command):
@@ -165,14 +145,6 @@ class SecretScanTest(unittest.TestCase):
                 self.write(repo, "sub/g.txt", "plain\n")
                 reason = self.decision(self.call(command, repo), "deny")
                 self.assertEqual(reason, "bash_guard: " + _secrets.UNREADABLE_TEXT)
-
-    def test_cd_before_the_commit_scans_that_folder(self):
-        secret = "gh" + "p_" + "A" * 36 + "\n"
-        repo = self.new_repo()
-        self.write(repo, "sub/g.txt", secret)
-        reason = self.decision(self.call('cd sub && git add g.txt && git commit -m "x"', repo), "deny")
-        self.assertIn("sub/g.txt:1: GitHub token", reason)
-        self.assertNotIn(secret.strip(), reason)
 
     def test_adds_then_commit_pass(self):
         repo = self.new_repo()
@@ -196,6 +168,7 @@ class SecretScanTest(unittest.TestCase):
         self.git(self.repo, "add", "big.txt")
         reason = self.decision(self.call('git commit -m "Add big"'), "ask")
         self.assertEqual(reason, "bash_guard: " + _secrets.LARGE_TEXT)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import bisect
 import fcntl
-import importlib.util
 import glob
 import json
 import os
@@ -594,15 +593,6 @@ def _past_table(others: list[dict]) -> list[str]:
     return ["Past cycles of this repository:"] + table
 
 
-def _golden_lines() -> list[str]:
-    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "golden.py")
-    spec = importlib.util.spec_from_file_location("golden", path)
-    golden = importlib.util.module_from_spec(spec)
-    sys.modules["golden"] = golden
-    spec.loader.exec_module(golden)
-    return golden.summary_lines(golden.read_log())
-
-
 def _summary_text(record: dict, result: dict, others: list[dict], start: float, end: float, log: Path) -> str:
     total = result["usage_total"]
     first = f"Cycle {_short_name(record['name'])}: {_local(start)} - {_local(end)}"
@@ -622,8 +612,6 @@ def _summary_text(record: dict, result: dict, others: list[dict], start: float, 
         *_outcome_table(record),
         "",
         *_review_lines(record["reviews"], log),
-        "",
-        *_golden_lines(),
         "",
         *_past_table(others),
     ]
