@@ -473,17 +473,6 @@
       "reason": ""
     },
     {
-      "id": "36686f4e",
-      "kind": "same-name",
-      "files": [
-        "claude/tools/jev-check.mjs",
-        "claude/tools/jev-check.test.mjs"
-      ],
-      "name": "exists",
-      "status": "found",
-      "reason": ""
-    },
-    {
       "id": "02821832",
       "kind": "same-name",
       "files": [
@@ -1372,6 +1361,17 @@
       "reason": ""
     },
     {
+      "id": "da786c44",
+      "kind": "same-name",
+      "files": [
+        "tests/test_cycle_stats.py",
+        "tests/test_edge_copy.py"
+      ],
+      "name": "setUp",
+      "status": "kept",
+      "reason": "each test makes its own temporary folders; the common part is two lines of setup"
+    },
+    {
       "id": "6afce201",
       "kind": "same-name",
       "files": [
@@ -1427,36 +1427,15 @@
       "reason": ""
     },
     {
-      "id": "f8376a55",
-      "kind": "jscpd",
-      "files": [
-        "tests/test_edge_copy.py",
-        "tests/test_edge_select.py"
-      ],
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "a02c7c59",
+      "id": "a525b73d",
       "kind": "same-name",
       "files": [
         "tests/test_edge_copy.py",
-        "tests/test_edge_select.py"
+        "tests/test_sandbox_hint.py"
       ],
       "name": "setUp",
-      "status": "found",
-      "reason": ""
-    },
-    {
-      "id": "df528f11",
-      "kind": "same-name",
-      "files": [
-        "tests/test_edge_profile.py",
-        "tests/test_profile_check.py"
-      ],
-      "name": "load_tool",
-      "status": "found",
-      "reason": ""
+      "status": "kept",
+      "reason": "each test makes its own temporary folders; the common part is two lines of setup"
     },
     {
       "id": "ea9bdd27",

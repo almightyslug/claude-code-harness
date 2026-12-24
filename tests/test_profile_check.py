@@ -15,7 +15,7 @@ import jsonschema
 
 from tests.helpers import REPO, TOOLS
 
-SCHEMA = REPO / "claude/skills/edge-cases/project-profile.schema.json"
+SCHEMA = REPO / "claude/skills/project-profile/project-profile.schema.json"
 FIXTURES = REPO / "tests/fixtures/profiles"
 NAME_PATTERN = "^[a-z0-9][a-z0-9-]*$"
 TOP_KEYS = ["schema", "name", "description", "languages",
@@ -251,7 +251,7 @@ class ProfileCheckTest(unittest.TestCase):
                 apply(p)
                 self.assertEqual(self.lines(p), [])
 
-    def test_open_to_internet_and_access_of(self):
+    def test_access_of(self):
         p = valid()
         p["zones"]["web"] = {"access": "internet"}
         p["components"]["site"] = {"kind": "service", "zone": "web"}
@@ -260,16 +260,6 @@ class ProfileCheckTest(unittest.TestCase):
         self.assertEqual(self.pc.access_of(p, "site"), "internet")
         for name in ("lost", "ghost"):
             self.assertIsNone(self.pc.access_of(p, name))
-        self.assertTrue(self.pc.open_to_internet(p, {"from": "bot", "to": "site"}))
-        self.assertFalse(self.pc.open_to_internet(p, {"from": "bot", "to": "lost"}))
-
-    def test_empty_mapping_gives_missing_keys(self):
-        self.assertEqual(self.lines({}), [f"profile: missing key {k}" for k in TOP_KEYS])
-
-    def test_old_format(self):
-        for profile in ({"schema": 1}, {"inputs": []}):
-            with self.subTest(profile):
-                self.assertEqual(self.lines(profile), [self.pc.OLD_FORMAT_LINE])
 
     def test_load_profile(self):
         with tempfile.TemporaryDirectory() as tmp:

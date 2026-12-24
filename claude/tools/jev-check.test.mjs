@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,7 +8,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
 	ADDITION_INSTRUCTIONS,
 	appendLogLine,
-	checkQuestions,
 	checkSpec,
 	chunkText,
 	coverageInstructions,
@@ -578,80 +576,6 @@ test("main exits 64 when the request alone exceeds the size limit", async () => 
 	});
 	assert.equal(code, 64);
 	assert.match(stderr.text, /exceed the Jev size limit/);
-});
-
-const questionItem = (question) => ({
-	id: "R1",
-	kind: "requirement",
-	source: "Send the report link to Slack.",
-	check: "The document specifies that the report link is sent to Slack.",
-	question,
-});
-
-const questionRepo = async ({ profile = true, questions, contractName = "2026-10-18-x-contract.json", covered = [] } = {}) => {
-	const dir = await fs.mkdtemp(path.join(tmpdir(), "jev-questions-"));
-	execFileSync("git", ["-C", dir, "init", "-q"]);
-	const specs = path.join(dir, "docs", "superpowers", "specs");
-	await fs.mkdir(specs, { recursive: true });
-	if (profile) await fs.writeFile(path.join(dir, "project-profile.yaml"), "name: x\n");
-	const contract = validContract();
-	contract.items = covered.map((id, index) => ({ ...questionItem(id), id: `R${index + 1}` }));
-	if (contract.items.length === 0) contract.items = validContract().items;
-	const contractPath = path.join(specs, contractName);
-	await fs.writeFile(contractPath, JSON.stringify(contract));
-	if (questions !== undefined) {
-		await fs.writeFile(path.join(specs, "2026-10-18-x-questions.json"), questions);
-	}
-	return { dir, specs, contract, contractPath };
-};
-
-const questionsText = (...ids) => JSON.stringify({ questions: ids.map((id) => ({ id })) });
-
-test("jev-check skips the questions check without a profile", async () => {
-	const repo = await questionRepo({ profile: false });
-	await checkQuestions(repo.contract, repo.contractPath);
-});
-
-test("checkQuestions refuses a missing questions file", async () => {
-	const repo = await questionRepo();
-	await assert.rejects(checkQuestions(repo.contract, repo.contractPath), /questions file missing/);
-});
-
-test("checkQuestions refuses a question with no item", async () => {
-	const repo = await questionRepo({
-		questions: questionsText("repeat:booking", "sees:booking"),
-		covered: ["repeat:booking"],
-	});
-	await assert.rejects(checkQuestions(repo.contract, repo.contractPath), /sees:booking/);
-});
-
-test("checkQuestions accepts covered questions", async () => {
-	const repo = await questionRepo({
-		questions: questionsText("repeat:booking", "sees:booking"),
-		covered: ["repeat:booking", "sees:booking"],
-	});
-	await checkQuestions(repo.contract, repo.contractPath);
-});
-
-test("checkQuestions refuses an unusable questions file", async () => {
-	const misnamed = await questionRepo({ contractName: "x.json" });
-	await assert.rejects(checkQuestions(misnamed.contract, misnamed.contractPath), /-contract\.json/);
-	const empty = await questionRepo({ questions: "{}" });
-	await assert.rejects(checkQuestions(empty.contract, empty.contractPath), /questions list/);
-});
-
-test("main exits 64 on an uncovered question with no Jev key", async () => {
-	const repo = await questionRepo({ questions: questionsText("repeat:booking") });
-	const specPath = path.join(repo.specs, "2026-10-18-x.md");
-	await fs.writeFile(specPath, "# Spec\n");
-	const stderr = sink();
-	const code = await main(["spec", specPath, "--contract", repo.contractPath], {
-		env: { JEV_CHECK_LOG: path.join(repo.dir, "log.jsonl"), JEV_KEY_FILE: path.join(repo.dir, "absent-key") },
-		stdout: sink(),
-		stderr,
-	});
-	assert.equal(code, 64);
-	assert.match(stderr.text, /question repeat:booking has no contract item/);
 });
 
 const runWithKeyFile = async (ws, fileText, { env = {}, fetchImpl = jevFetch(0.9) } = {}) => {

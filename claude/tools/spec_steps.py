@@ -18,8 +18,7 @@ sys.path.insert(0, str(TOOLS.parent / "hooks"))
 from _paths import main_repo_root  # noqa: E402
 
 STEP_NAMES = (
-    "profile", "questions", "answers", "contract approval",
-    "spec format", "coverage", "logic review", "UX review", "spec approval",
+    "profile", "contract", "contract approval", "spec format", "coverage", "logic review", "UX review", "spec approval",
 )
 ALL_CLOSED = len(STEP_NAMES) + 1
 SPEC_SUFFIX = "-design.md"
@@ -43,18 +42,13 @@ ADDED_NOTE = 'note: act on each added flag as the contract skill says, section "
 
 ACTION_PROFILE = (
     "Brainstorming: the builder check does not run. After the owner approves the design, "
-    "run the edge-cases skill, section 1 (profile)."
+    "run the project-profile skill."
 )
-ACTION_QUESTIONS = (
-    "After the owner approves the design, run the edge-cases skill, sections 2 and 3: "
-    "write {name}-inputs.yaml, run edge-questions.py select, ask the owner the batch."
-)
-ACTION_ANSWERS = (
-    "Run the edge-cases skill, section 4, and the contract skill, step 1: "
-    "write {name}-contract.json with one item per question."
+ACTION_CONTRACT = (
+    "After the owner approves the design, run the contract skill, step 1: write {name}-contract.json."
 )
 ACTION_CONTRACT_FIRST = (
-    "Show the owner the contract items that have no question field, then run: "
+    "Show the owner the contract items, then run: "
     "python3 ~/.claude/tools/stage.py spec approve contract --spec {spec} "
     "The native prompt of that command is the owner's approval; ask no choice form about the contract."
 )
@@ -136,15 +130,14 @@ class SpecCycle:
     spec: Path
     spec_arg: str
     folder: Path
-    questions: Path
     contract: Path
 
 
 @dataclass
 class Evaluation:
-    """The first open step (10 when all are closed) and the lines that describe it.
+    """The first open step (ALL_CLOSED when all are closed) and the lines that describe it.
 
-    changed names the file whose change after the coverage check opened step 6.
+    changed names the file whose change after the coverage check opened the coverage step.
     """
 
     step: int
@@ -170,7 +163,6 @@ def make_cycle(root: Path, spec: Path, spec_arg: str) -> SpecCycle:
         spec=spec,
         spec_arg=spec_arg,
         folder=root / ".superpowers" / "stages" / name,
-        questions=spec.with_name(f"{name}-questions.json"),
         contract=spec.with_name(f"{name}-contract.json"),
     )
 
@@ -238,11 +230,6 @@ def write_record(cycle: SpecCycle, record: dict) -> None:
     replace_file(cycle.folder / RECORD_NAME, text.encode("utf-8"))
 
 
-def approved_items(contract: dict) -> list[dict]:
-    """Return the contract items that have no question field."""
-    return [item for item in contract["items"] if isinstance(item, dict) and "question" not in item]
-
-
 def items_sha256(items: list[dict]) -> str:
     """Return the SHA-256 of the items as JSON with sorted keys."""
     return hashlib.sha256(json.dumps(items, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
@@ -272,7 +259,7 @@ def unapproved(cycle: SpecCycle, record: dict) -> Path | None:
     """Return the contract or the spec whose present version has no approval, or None."""
     contract, _ = read_listing(cycle.contract, "items")
     approved_contract = approval_of(record, "contract").get("items_sha256")
-    if contract is None or items_sha256(approved_items(contract)) != approved_contract:
+    if contract is None or items_sha256(contract["items"]) != approved_contract:
         return cycle.contract
     if not cycle.spec.is_file() or file_sha256(cycle.spec) != approved_spec(record):
         return cycle.spec
@@ -336,7 +323,7 @@ def has_open_findings(path: Path) -> bool:
 def item_changes(stored: object, current: list[dict]) -> list[str]:
     """Return one item line per approved item that was added, changed or removed since the approval."""
     old = {str(item.get("id")): item for item in stored if isinstance(item, dict)} if isinstance(stored, list) else {}
-    new = {str(item.get("id")): item for item in current}
+    new = {str(item.get("id")): item for item in current if isinstance(item, dict)}
     lines = [f"item: {key} {'changed' if key in old else 'added'}" for key, item in new.items() if old.get(key) != item]
     return lines + [f"item: {key} removed" for key in old if key not in new]
 
@@ -360,7 +347,7 @@ def jev_failure(proc: subprocess.CompletedProcess) -> str:
 
 
 class Steps:
-    """The checks of the nine steps; each returns None for a closed step."""
+    """The checks of the eight steps; each returns None for a closed step."""
 
     def __init__(self, cycle: SpecCycle, record: dict, run_jev: bool):
         self.cycle = cycle
@@ -373,7 +360,7 @@ class Steps:
         return text.format(name=cycle.name, spec=cycle.spec_arg, folder=f".superpowers/stages/{cycle.name}", **extra)
 
     def profile(self) -> OpenStep | None:
-        if self.questions() is None:
+        if self.contract() is None:
             return None
         profile = str(self.cycle.root / "project-profile.yaml")
         check = [sys.executable, str(TOOLS / "edge-questions.py"), "validate", profile]
@@ -381,25 +368,15 @@ class Steps:
             return None
         return OpenStep([], self.fill(ACTION_PROFILE))
 
-    def questions(self) -> OpenStep | None:
-        data, defect = read_listing(self.cycle.questions, "questions")
-        if data is not None:
-            return None
-        return OpenStep(file_defects(self.cycle.questions, defect), self.fill(ACTION_QUESTIONS))
-
-    def answers(self) -> OpenStep | None:
-        questions, _ = read_listing(self.cycle.questions, "questions")
+    def contract(self) -> OpenStep | None:
         contract, defect = read_listing(self.cycle.contract, "items")
         if contract is not None:
-            answered = [item.get("question") for item in contract["items"] if isinstance(item, dict)]
-            ids = [q["id"] for q in questions["questions"] if isinstance(q, dict) and "id" in q]
-            if all(qid in answered for qid in ids):
-                return None
-        return OpenStep(file_defects(self.cycle.contract, defect), self.fill(ACTION_ANSWERS))
+            return None
+        return OpenStep(file_defects(self.cycle.contract, defect), self.fill(ACTION_CONTRACT))
 
     def contract_approval(self) -> OpenStep | None:
         contract, _ = read_listing(self.cycle.contract, "items")
-        items = approved_items(contract)
+        items = contract["items"]
         approval = approval_of(self.record, "contract")
         if approval.get("items_sha256") == items_sha256(items):
             return None
@@ -493,8 +470,8 @@ def evaluate(cycle: SpecCycle, record: dict, run_jev: bool) -> Evaluation:
     """Return the first open step; with run_jev True a Jev run updates record["jev"] in place."""
     steps = Steps(cycle, record, run_jev)
     checks = (
-        steps.profile, steps.questions, steps.answers, steps.contract_approval,
-        steps.spec_format, steps.coverage, steps.logic_review, steps.ux_review, steps.spec_approval,
+        steps.profile, steps.contract, steps.contract_approval, steps.spec_format,
+        steps.coverage, steps.logic_review, steps.ux_review, steps.spec_approval,
     )
     for number, check in enumerate(checks, 1):
         found = check()
@@ -600,7 +577,7 @@ def approve(kind: str, spec_arg: str, cwd: Path) -> int:
         entry: dict = {"time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
         if kind == "contract":
             contract, _ = read_listing(cycle.contract, "items")
-            items = approved_items(contract)
+            items = contract["items"]
             entry.update(items_sha256=items_sha256(items), items=items)
         elif kind == "coverage":
             entry.update(spec_sha256=file_sha256(cycle.spec), contract_sha256=file_sha256(cycle.contract))

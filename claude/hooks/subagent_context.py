@@ -29,7 +29,7 @@ If it does not, consider at least two approaches and choose the smallest one tha
 
 WORK_RULES = """LANGUAGE: English in reports, files, commit messages and pull request text. A verbatim quote keeps its own language. A text that a product shows its users is in the interface language that the spec states.
 COMMANDS: run shell commands through rtk where rtk supports the command (rtk git, rtk gh, rtk ls, rtk grep, rtk read). The Bash hook rewrites most commands for you; do not bypass it.
-TDD: for a task that changes code, write the failing test first, run it and see it fail, then write the code.
+TESTS: when the task has a test, write it first, run it and see it fail, then write the code. Before you write, change or review a test, read ~/.claude/skills/test-audit/SKILL.md: a test that does not pass its authoring gate is not written.
 NO DELEGATION: do not dispatch sub-agents. Do not push, and do not open or merge a pull request, unless your dispatch prompt tells you to.
 HARNESS TOOLS: a call of a tool in ~/.claude/tools is one bare command, with no cd, ;, &&, |, >, loop or $(...); the working folder of the session is the repository."""
 

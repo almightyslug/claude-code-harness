@@ -19,7 +19,7 @@ STAGE_FILES = ("spec.md", "plan.md", "execution.md", "common.md")
 W = "~/.claude/workflow/"
 DAY = 86400
 STAGE_MAP = {
-    "brainstorming": ("spec.md",), "edge-cases": ("spec.md",),
+    "brainstorming": ("spec.md",), "project-profile": ("spec.md",),
     "contract": ("spec.md",), "ux-spec-review": ("spec.md",),
     "writing-plans": ("plan.md", "common.md"),
     "subagent-driven-development": ("execution.md", "common.md"),
@@ -102,7 +102,7 @@ class WorkflowContextTest(unittest.TestCase):
 
     def test_same_stage_twice(self):
         self.assert_sequence(
-            [skill("contract"), skill("edge-cases")], [directive("spec.md"), None])
+            [skill("contract"), skill("project-profile")], [directive("spec.md"), None])
 
     def test_next_stage(self):
         self.assert_sequence(

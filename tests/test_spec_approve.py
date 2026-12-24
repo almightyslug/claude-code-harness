@@ -71,17 +71,17 @@ class SpecApproveTest(unittest.TestCase):
     def test_records_each_kind(self):
         if not HAS_PROFILE_LIBS:
             self.skipTest(NEEDS_PROFILE_LIBS)
-        build_spec_cycle(self.repo, 3)
+        build_spec_cycle(self.repo, 2)
         result = self.approve("contract")
         self.assertEqual((result.returncode, result.stdout), (0, "recorded: contract\n"), result.stderr)
         approval = self.record()["approvals"]["contract"]
         self.assertRegex(approval.pop("time"), TIME)
         self.assertEqual(approval, {"items_sha256": items_hash([APPROVED_ITEM]), "items": [APPROVED_ITEM]})
         nxt = run_stage(["spec", "next", "--spec", SPEC_REL], self.repo, self.home, self.env)
-        self.assertNotIn("spec step 4 of 9", nxt.stdout)
-        self.assertGreaterEqual(self.record()["step"], 5)
+        self.assertNotIn("spec step 3 of 8", nxt.stdout)
+        self.assertGreaterEqual(self.record()["step"], 4)
 
-        build_spec_cycle(self.repo, 6)
+        build_spec_cycle(self.repo, 5)
         self.set_jev(errors=2)
         result = self.approve("coverage")
         self.assertEqual((result.returncode, result.stdout), (0, "recorded: coverage\n"), result.stderr)
@@ -90,7 +90,7 @@ class SpecApproveTest(unittest.TestCase):
         self.assertRegex(approval.pop("time"), TIME)
         self.assertEqual(approval, {"spec_sha256": jev["spec_sha256"], "contract_sha256": jev["contract_sha256"]})
 
-        build_spec_cycle(self.repo, 6)
+        build_spec_cycle(self.repo, 5)
         (self.folder / "spec-logic-review-1.md").write_text(REVISE)
         (self.folder / "spec-logic-review-2.md").write_text(REVISE)
         result = self.approve("logic-review")
@@ -105,12 +105,12 @@ class SpecApproveTest(unittest.TestCase):
             return lambda: (self.folder / "spec-logic-review-2.md").write_text(text)
 
         rows = [
-            ("no contract", 2, None, "contract", "stage.py: no contract to approve\n"),
-            ("errors 0", 6, None, "coverage", NO_COVERAGE_ERROR),
-            ("older spec hash", 6, stale_spec, "coverage", NO_COVERAGE_ERROR),
-            ("missing 1", 6, lambda: self.set_jev(missing=1, errors=2), "coverage", NO_COVERAGE_ERROR),
-            ("no round 2", 7, None, "logic-review", "stage.py: round 2 of the logic review has no open verdict\n"),
-            ("round 2 approve", 7, review_2(APPROVE), "logic-review",
+            ("no contract", 1, None, "contract", "stage.py: no contract to approve\n"),
+            ("errors 0", 5, None, "coverage", NO_COVERAGE_ERROR),
+            ("older spec hash", 5, stale_spec, "coverage", NO_COVERAGE_ERROR),
+            ("missing 1", 5, lambda: self.set_jev(missing=1, errors=2), "coverage", NO_COVERAGE_ERROR),
+            ("no round 2", 6, None, "logic-review", "stage.py: round 2 of the logic review has no open verdict\n"),
+            ("round 2 approve", 6, review_2(APPROVE), "logic-review",
              "stage.py: round 2 of the logic review has no open verdict\n"),
         ]
         for label, closed, setup, kind, error in rows:
@@ -124,7 +124,7 @@ class SpecApproveTest(unittest.TestCase):
                 self.assertEqual((self.folder / "spec.json").read_bytes(), before)
 
     def test_the_spec_is_refused_while_a_step_is_open(self):
-        for closed in range(8):
+        for closed in range(7):
             with self.subTest(closed=closed):
                 build_spec_cycle(self.repo, closed)
                 before = (self.folder / "spec.json").read_bytes()
@@ -136,7 +136,7 @@ class SpecApproveTest(unittest.TestCase):
                 self.assertFalse((self.folder / "spec-approved.md").exists())
 
     def test_the_approval_of_the_spec(self):
-        build_spec_cycle(self.repo, 8)
+        build_spec_cycle(self.repo, 7)
         for run in ("first", "nothing changed"):
             with self.subTest(run):
                 result = self.approve("spec")
@@ -158,7 +158,7 @@ class SpecApproveTest(unittest.TestCase):
         target = self.folder / "spec-of-plan.md"
         for label, plan, copy, approved_before, written in rows:
             with self.subTest(label):
-                build_spec_cycle(self.repo, 8)
+                build_spec_cycle(self.repo, 7)
                 (self.folder / "plan.json").write_text(json.dumps(plan))
                 if copy is not None:
                     target.write_text(copy)
@@ -170,7 +170,7 @@ class SpecApproveTest(unittest.TestCase):
                 self.assertEqual(found, self.spec.read_text() if written else copy)
 
     def test_unknown_kinds(self):
-        build_spec_cycle(self.repo, 8)
+        build_spec_cycle(self.repo, 7)
         for kind in ("no-ux", "no-analyzers"):
             with self.subTest(kind):
                 self.assertEqual(self.approve(kind).returncode, 64)

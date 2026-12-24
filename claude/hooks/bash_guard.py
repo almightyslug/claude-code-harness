@@ -936,7 +936,7 @@ def _spec_approve_reason(kind: str, spec_arg: str, cwd: str) -> str:
     if kind == "contract":
         items = _json_object(os.path.join(os.path.dirname(spec), f"{name}-contract.json")).get("items")
         if isinstance(items, list):
-            shown = sum(1 for item in items if isinstance(item, dict) and "question" not in item)
+            shown = len(items)
     elif kind == "coverage":
         repo = main_repo_root(cwd)
         jev = _json_object(os.path.join(repo, ".superpowers", "stages", name, "spec.json")).get("jev") if repo else None

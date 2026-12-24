@@ -6,14 +6,12 @@
 //   node ~/.claude/tools/jev-check.mjs findings <file>
 // Exit 0 after a run or a skip, 64 on a usage error or an invalid input file.
 
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
 import { installSandboxHint } from "./_sandbox_hint.mjs";
 
 const ID_PATTERNS = { requirement: /^R\d+$/, decision: /^D\d+$/ };
@@ -416,54 +414,6 @@ const answersOf = ({ coverage, additions }) => [
 	...additions.map((row) => ({ question: `addition:${row.heading}`, p: row.p, flag: row.flag })),
 ];
 
-const execFileAsync = promisify(execFile);
-
-const PROFILE_FILE = "project-profile.yaml";
-
-const gitRoot = async (dir) => {
-	try {
-		return (await execFileAsync("git", ["-C", dir, "rev-parse", "--show-toplevel"])).stdout.trim();
-	} catch {
-		return null;
-	}
-};
-
-const exists = (file) =>
-	fs.access(file).then(
-		() => true,
-		() => false,
-	);
-
-/**
- * Require a contract item for every question of the questions file next to the contract.
- * Checks nothing outside a git repository or without a profile at its root.
- */
-export async function checkQuestions(contract, contractPath) {
-	const root = await gitRoot(path.dirname(path.resolve(contractPath)));
-	if (!root || !(await exists(path.join(root, PROFILE_FILE)))) return;
-	if (!contractPath.endsWith("-contract.json")) {
-		throw new UsageError(`contract path does not end in -contract.json: ${contractPath}`);
-	}
-	const questionsPath = `${contractPath.slice(0, -"-contract.json".length)}-questions.json`;
-	let text;
-	try {
-		text = await fs.readFile(questionsPath, "utf8");
-	} catch {
-		throw new UsageError(`questions file missing: ${questionsPath}`);
-	}
-	let questions;
-	try {
-		questions = JSON.parse(text)?.questions;
-	} catch {}
-	if (!Array.isArray(questions)) {
-		throw new UsageError(`questions file is not JSON with a questions list: ${questionsPath}`);
-	}
-	const covered = new Set(contract.items.map((item) => item.question));
-	for (const { id } of questions) {
-		if (!covered.has(id)) throw new UsageError(`question ${id} has no contract item`);
-	}
-}
-
 const KEY_LINE = /^\s*(?:export\s+)?JEV_API_KEY=(.*)$/;
 const NO_KEY = "no key; set JEV_API_KEY, or JEV_KEY_FILE to a file with the line JEV_API_KEY=<value>";
 
@@ -568,7 +518,6 @@ export async function main(
 		}
 		const contractText = await readText(contractPath);
 		const contract = parseContract(contractText);
-		await checkQuestions(contract, contractPath);
 		const specText = await readText(specPath);
 		const logBase = {
 			time: new Date().toISOString(),

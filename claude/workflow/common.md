@@ -53,8 +53,8 @@ The `SubagentStart` hook (`~/.claude/hooks/subagent_context.py`) injects the
 standing rules into every sub-agent: the language rule (English in reports,
 files, commit messages and pull request text; a verbatim quote keeps its own
 language; a product text is in the interface language that the spec states),
-commands through rtk, failing test first, task scope only, no delegation, no
-push and no pull request. Agents of a type with a report schema get the report
+commands through rtk, the failing test of a task first, task scope only, no
+delegation, no push and no pull request. Agents of a type with a report schema get the report
 rule of that schema. `spec-logic-reviewer` and `spec-ux-reviewer` keep the
 output format of their agent files. Any other agent type gets the compressed report style.
 Do not repeat these rules in dispatch prompts. Write dispatch

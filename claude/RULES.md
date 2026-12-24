@@ -122,15 +122,16 @@ first step of the first task that would read or amend it.
   which invariants already have a pinning test, which do not. The gap is the
   work; the share is the argument. Then propose the split and let the user rule.
 - **The standing rule once split, and this is the whole point:**
-  - An **invariant** is gated by a TEST that reads the spec and asserts against
-    the code. That test replaces the reviewer: deterministic, seconds to run,
-    catches drift the moment it appears.
+  - An **invariant** that passes the gate of "Tests" below is gated by a
+    TEST that reads the spec and asserts against the code. That test replaces
+    the reviewer: deterministic, seconds to run, catches drift the moment it
+    appears.
   - **PROSE is NOT gated.** Edit it freely — no design review, no rounds. A
     reviewer pointed at prose finds defects forever, because prose has no fixed
     point; rounds converge to wording nits, not to zero.
 - **Depth follows blast radius.** A change touching no contract, no schema, no
   stored vocabulary and no user-visible literal needs no spec amendment at all —
-  only a test. Check that first; it is usually the answer.
+  at most a test. Check that first; it is usually the answer.
 - **When spec and code disagree, the test decides which is wrong.** Never settle
   it by reading harder, and never by a third opinion on the text.
 
@@ -196,8 +197,8 @@ to a list: a pattern, a wrapper, a special value.
   signal: no further instance fix.
 - A spec names, for each check it requires, the class the check closes and its
   point of control, and says whether an agent can reach that point.
-- A plan tests a class fix with input variants (a table or generated inputs),
-  and also with the reported example.
+- A plan tests a class fix with the reported example. One other input of the
+  class gets a test when that test passes the gate of "Tests".
 
 ## Code comments
 
@@ -241,6 +242,26 @@ fact that the code cannot show.
 
 ## Tests
 
+- **The skill `test-audit` decides which tests exist.** Before you plan, write,
+  change or review a test, read `~/.claude/skills/test-audit/SKILL.md`. A new
+  test passes its authoring gate, or you do not write it. A reviewer judges each
+  new test by the same gate and by its junk patterns. To prune the tests of a
+  repository, use the same skill in its audit or campaign mode. A task of another
+  kind deletes a test only together with the behaviour that the task removes, and
+  reports each other weak test that it meets.
+- The skill wins over the test rules of the superpowers skills. A new function, a
+  guard, an edge case and a line of "Review Focus" in a plan get a test only when
+  that test passes the gate.
+- The skill is a copy from the repository OpenClaw. Use the test, format and check
+  commands of your repository in place of its `node scripts/...` commands. Leave
+  out its `$openclaw-...`, `$crabbox` and `$autoreview` steps: the review of the
+  harness takes their place. Run a campaign in an own clone of the repository,
+  because it breaks production code on purpose to see a test fail.
+- A check that refuses dangerous input, such as a command guard, gets one example
+  for each kind of danger and one for each way to write a command that agents use,
+  such as a heredoc. A further variant is a regression test: add it when a command
+  that an agent plausibly writes passed the check, in real use or in a review. A
+  test gives a dangerous command to the check as text and never runs it.
 - Agent, model, and provider tests must be deterministic and CI-safe: a fake
   provider, no real API keys, no network, no paid tokens.
 - Name a regression test after what it reproduces: `<issue>-<short-slug>`.

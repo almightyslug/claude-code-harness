@@ -34,7 +34,7 @@ def stage_repo(path: Path) -> Path:
         target = path / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
-    build_spec_cycle(path, 9)
+    build_spec_cycle(path, 8)
     env = {**os.environ, **GIT_ENV}
     # The owner's global git ignore holds docs/superpowers/.
     subprocess.run(["git", "add", "-f", "docs"], cwd=path, env=env, check=True, capture_output=True)
@@ -206,7 +206,7 @@ SPEC_TEXT = "# Spec\n\nUser-visible change: no\n\n" + SPEC_BODY
 SPEC_FOR_THE_USER = "# Spec\n\nUser-visible change: yes\n\n" + SPEC_BODY
 SPEC_WITHOUT_CHANGE_LINE = "# Spec\n\n" + SPEC_BODY
 APPROVED_ITEM = {"id": "R1", "kind": "requirement", "source": "the owner", "check": "the tool prints X"}
-QUESTION_ITEM = {"id": "D1", "kind": "decision", "source": "q1 answer", "check": "the tool keeps Y", "question": "q1"}
+
 
 
 def items_hash(items: list[dict]) -> str:
@@ -246,31 +246,29 @@ def build_spec_cycle(repo: Path, closed: int, spec_rel: str = SPEC_REL) -> None:
     elif closed == 1:
         commit_profile(repo)
     spec.parent.mkdir(parents=True, exist_ok=True)
-    spec.write_text(SPEC_TEXT if closed >= 8 else SPEC_FOR_THE_USER if closed >= 5 else SPEC_WITHOUT_CHANGE_LINE)
-    questions = {"questions": [{"id": "q1", "question": "Which store?"}]}
-    write_or_remove(spec.with_name(f"{name}-questions.json"), json.dumps(questions) if closed >= 2 else None)
-    contract_data = {"spec": spec_rel, "request": "print X", "items": [APPROVED_ITEM, QUESTION_ITEM]}
-    write_or_remove(contract, json.dumps(contract_data, indent=2) if closed >= 3 else None)
+    spec.write_text(SPEC_TEXT if closed >= 7 else SPEC_FOR_THE_USER if closed >= 4 else SPEC_WITHOUT_CHANGE_LINE)
+    contract_data = {"spec": spec_rel, "request": "print X", "items": [APPROVED_ITEM]}
+    write_or_remove(contract, json.dumps(contract_data, indent=2) if closed >= 2 else None)
     if not folder.exists():
         folder.mkdir(parents=True)
         subprocess.run([str(TOOLS / "repo-local-ignore.sh"), ".superpowers/"], cwd=repo, check=True, capture_output=True)
     approvals: dict = {}
     record: dict = {"approvals": approvals}
-    if closed >= 4:
+    if closed >= 3:
         approvals["contract"] = {"time": APPROVAL_TIME, "items_sha256": items_hash([APPROVED_ITEM]), "items": [APPROVED_ITEM]}
-    if closed >= 6:
+    if closed >= 5:
         record["jev"] = {
             "spec_sha256": hashlib.sha256(spec.read_bytes()).hexdigest(),
             "contract_sha256": hashlib.sha256(contract.read_bytes()).hexdigest(),
             "missing": 0, "added": 0, "errors": 0,
         }
-    write_or_remove(folder / "spec-logic-review-1.md", "# Review\n\nVerdict: Approve\n" if closed >= 7 else None)
+    write_or_remove(folder / "spec-logic-review-1.md", "# Review\n\nVerdict: Approve\n" if closed >= 6 else None)
     write_or_remove(folder / "spec-logic-review-2.md", None)
     write_or_remove(folder / "spec-ux-review.md", None)
     write_or_remove(folder / "spec-approved.md", None)
     write_or_remove(folder / "spec-of-plan.md", None)
     (folder / "spec.json").write_text(json.dumps(record, indent=2))
-    if closed >= 9:
+    if closed >= 8:
         approve_spec(repo, spec_rel)
 
 

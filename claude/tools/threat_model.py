@@ -196,7 +196,7 @@ def load_model(repo: Path) -> Model:
     root = _root(repo)
     path = root / PROFILE_NAME
     if not path.exists():
-        raise NoModel("absent", f"This project has no {PROFILE_NAME}. Make one with the skill edge-cases, {RUN_AGAIN}")
+        raise NoModel("absent", f"This project has no {PROFILE_NAME}. Make one with the skill project-profile, {RUN_AGAIN}")
     profile, defects = load_profile(path)
     schema_path = root / SCHEMA_NAME
     schema, schema_defects = load_schema(schema_path if schema_path.exists() else HARNESS_SCHEMA)

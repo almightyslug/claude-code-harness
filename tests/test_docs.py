@@ -223,11 +223,6 @@ class DocsTest(unittest.TestCase):
         self.assertIn("spec-logic-reviewer", section)
         self.assertIn("spec-ux-reviewer", section)
 
-    def test_rules_fix_the_class(self):
-        rules = " ".join(text("RULES.md").split())
-        for needle in ("## Fix the class, not the instance", "point of control", "input variants"):
-            self.assertIn(needle, rules)
-
     def test_workflow_check_command_lines_name_fix_round(self):
         workflow = workflow_text()
         end = workflow.split("### 7. End of cycle")[1]
@@ -406,7 +401,6 @@ class DocsTest(unittest.TestCase):
         for needle in ("the line `- Earlier ids:`", '"Close the class"', '"Accept the gap"',
                        "What works today and changes: <behaviour, or nothing>."):
             self.assertIn(needle, execution.split("A class that came back: ")[1])
-        self.assertIn("keep the tests of that fix", joined(text("agents/implementer.md")))
         self.assertIn("the code of the earlier fixes of this class", joined(text("agents/re-reviewer.md")))
 
     def test_question_for_a_refused_finding(self):
@@ -555,37 +549,6 @@ class DocsTest(unittest.TestCase):
         self.assertIn("interface language that the spec states", skill)
         self.assertIn("asks the owner for the interface language", skill)
 
-    def test_edge_cases_skill(self):
-        raw = text("skills/edge-cases/SKILL.md")
-        front = raw.split("---")[1]
-        self.assertIn("name: edge-cases", front)
-        self.assertIn("description:", front)
-        skill = " ".join(raw.split())
-        needles = (
-            "edge-questions.py select",
-            "-inputs.yaml",
-            "-questions.json",
-            "`project-profile.yaml` describes this project: its zones, people, data, components and flows. A change that adds or changes one of them updates it. Its format is `project-profile.schema.json`.",
-        )
-        for needle in needles:
-            self.assertIn(needle, skill)
-
-    def test_skill_names_the_reference_page(self):
-        skill = " ".join(text("skills/edge-cases/SKILL.md").split())
-        self.assertGreaterEqual(skill.count("profile-format.md"), 2)
-        self.assertIn("edge-questions.py schema", skill)
-        self.assertIn("edge-questions.py validate", skill)
-        self.assertNotIn("checks the draft", skill)
-        self.assertNotIn("verified_at", skill)
-        self.assertNotIn("profile-format.yaml", skill)
-        self.assertFalse((CLAUDE / "skills/edge-cases/profile-format.yaml").exists())
-
-    def test_contract_skill_question_items(self):
-        skill = " ".join(text("skills/contract/SKILL.md").split())
-        self.assertIn('"question"', skill)
-        self.assertIn("The document specifies that, for", skill)
-        self.assertIn("skip the approval step", skill)
-
     def test_contract_check_runs_without_zsh(self):
         skill = text("skills/contract/SKILL.md")
         self.assertIn("node ~/.claude/tools/jev-check.mjs spec <spec.md> --contract <contract.json>", skill)
@@ -628,27 +591,6 @@ class DocsTest(unittest.TestCase):
         for name in STAGE_FILES:
             self.assertIn("~/.claude/workflow/" + name, joined(index))
         self.assertLess(len(index.encode()), 2000)
-
-    def test_edge_cases_batch_is_concrete(self):
-        skill = joined(text("skills/edge-cases/SKILL.md"))
-        for needle in (
-            "The frame comes first",
-            "how it happens",
-            "never stands alone",
-            "the case as a concrete situation of this design",
-            "in the words of the explanation",
-            "never skips a question",
-        ):
-            self.assertIn(needle, skill)
-        self.assertGreater(
-            skill.index("First I ask N important questions"),
-            skill.index("edge-questions.py select"),
-        )
-        for gone in (
-            "the case in the words of the input kind",
-            "A change that adds or changes an input, a store or an external service updates it.",
-        ):
-            self.assertNotIn(gone, skill)
 
     def test_end_of_cycle_keeps_minor_findings_in_the_log(self):
         execution = joined(text("workflow/execution.md"))

@@ -28,17 +28,11 @@ Never commit it.
 - `decision` (`D<n>`): a choice the user made in the discussion.
 - `source`: a verbatim quote. An item with no quote is a question to the user.
 - `check`: one statement that is true of a document that covers the item.
-- `question` (optional): `"question": "<question id>"`. An item that answers an
-  edge-case question carries the id from `<date>-<topic>-questions.json`. Its
-  `check` reads: "The document specifies that, for <input or project>, <the
-  answer>."
-- Question items come from the `edge-cases` batch, where the owner gave the
-  answer. They skip the approval step and step 2 does not show them.
 
 ## 2. Get the user's approval
 
-Show the items that have no `question` field in chat as a numbered list in the
-user's language: the item and its source. Then run
+Show the items in chat as a numbered list in the user's language: the item and
+its source. Then run
 `python3 ~/.claude/tools/stage.py spec approve contract --spec <spec>`. The
 native prompt of that command is the owner's approval; ask no choice form
 about the contract. When the owner declines the prompt or asks for a change,

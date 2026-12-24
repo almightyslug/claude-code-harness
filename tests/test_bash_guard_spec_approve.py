@@ -79,7 +79,7 @@ class BashGuardSpecApproveTest(unittest.TestCase):
         self.repo = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
         git_repo(self.repo)
-        build_spec_cycle(self.repo, 6)
+        build_spec_cycle(self.repo, 5)
 
     def call(self, command: str) -> dict:
         payload = {
@@ -204,7 +204,7 @@ class BashGuardSpecApproveTest(unittest.TestCase):
                     self.assert_asks(command, text)
 
     def test_a_spec_path_below_home_is_read(self):
-        (self.home / "2026-10-19-y-contract.json").write_text(json.dumps({"items": [{}, {}]}))
+        (self.home / "2026-10-19-y-contract.json").write_text(json.dumps({"items": [{}, {"question": "q"}]}))
         self.assert_asks(
             approve("contract", "~/2026-10-19-y-design.md"),
             "this records your approval of the contract of 2026-10-19-y: 2 items." + TAIL,
