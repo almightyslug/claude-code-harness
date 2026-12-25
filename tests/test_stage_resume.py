@@ -204,7 +204,7 @@ class TestAnswerRecord(ResumeCase):
         driver = {"task": 2, "tasks": {"2": task}, "session_end": False, "running": None, "issued": None}
         self.put_state("plan", status="done")
         self.install({"write": {**writes("execution", "questions", questions), self.DRIVER: driver}},
-                     {"write": writes("execution", "result", result_file("execution"))})
+                     {"write": writes("execution", "result", result_file("execution", status="blocked"))})
 
     def test_the_owner_answers_about_a_protected_file_of_a_stopped_task(self):
         labels = ("Open CLAUDE.md for this task", "Keep the file closed and go on", "Stop the work")
@@ -218,7 +218,7 @@ class TestAnswerRecord(ResumeCase):
         given = {"file:CLAUDE.md": {"option": 0, "text": "only one line"}}
         (self.folder / "execution-answers.json").write_text(json.dumps({"answers": given}))
         done = self.resume("execution")
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.returncode, 3, done.stderr)
         (record,) = self.state("execution")["answers"]
         self.assertEqual((record["matter"], record["task"], record["label"], record["text"], record["by"]),
                          ("file:CLAUDE.md", 2, labels[0], "only one line", "owner"))

@@ -27,10 +27,13 @@ A repo's own CLAUDE.md wins on conflict.
    on the machine holds. When the one test command of the repo is such a
    check, it is the `Checks:` command. The driver runs it after each task and
    each fix round. When `Checks:` leaves out a test of the repo (an end-to-end
-   run, a slow test, a test that waits for a shared resource), the last task
-   that changes code has one step that runs every such test before the commit.
-   An earlier task has such a step only when a defect of this task shows in no
-   shorter check, and the step says so. The plan head also carries one
+   run, a slow test, a test that waits for a shared resource), the plan head has
+   a second line `Full checks: <command>`, which runs the analyzers and every
+   test of the repo. The driver runs it in place of `Checks:` after the last task
+   and after each fix round of the last task, and pushes the branch only after it
+   passed. "The two check lines" below describes both commands.
+   A task has a step that runs a test outside `Checks:` only when a defect of this
+   task shows in no shorter check, and the step says so. The plan head also carries one
    line `Pull request title: <title>`, for example
    `Pull request title: feat(server): show the build times`: the title starts
    with a Conventional Commits type, and the driver opens the pull request
@@ -68,6 +71,35 @@ A repo's own CLAUDE.md wins on conflict.
    The plan needs no approval of the owner: the plan check and the plan reviewer
    check it.
 
+## The two check lines
+
+The driver gives the command of `Checks:` two environment variables:
+
+- `TASK_BASE`: the commit from before the task.
+- `TASK_TESTS`: the paths of the `Test:` lines of the task, relative to the root
+  of the repo, one path in each line. It is empty when the task has none.
+
+In a repo whose tests take long, `Checks:` calls a script of the project that
+chooses the tests from them. The changed files of the task are the output of
+`git diff --name-only --diff-filter=d "$TASK_BASE"` and the untracked files
+(`git ls-files --others --exclude-standard`). The script runs:
+
+1. the analyzers;
+2. the changed test files and the files of `TASK_TESTS`;
+3. the fast tests of each changed package and of each package that depends on it;
+4. in place of 2 and 3, every test that needs no shared resource, when a file
+   changed that all packages use (the list of the packages, the lock file, a
+   shared test helper) or when `TASK_BASE` is not set.
+
+The last task of a plan with no line `Full checks:` runs `Checks:` without the two
+variables, so such a script then runs every test that it can.
+
+`Full checks:` ends with exit code 75 when another run holds a shared resource, and
+the driver then runs the whole command again. Put the part that waits for this
+resource first in the command when the other parts find few defects. When a short
+part, such as the analyzers, finds most defects, that part stays first, so that a
+failure shows early.
+
 ## The update of a plan
 
 A finished plan belongs to the version of the spec that it was written for.
@@ -91,8 +123,9 @@ affects:
 4. When the difference affects no task, the plan stays as it is.
 
 When no task is in work, the branch is not pushed yet and no task is left to do,
-the plan gets a last task with `Model: orchestrator`. It runs the tests that
-`Checks:` leaves out, and its checks push the branch and open the pull request.
+the plan gets a last task with `Model: orchestrator`. Its checks run the line
+`Full checks:` of the plan head, or `Checks:` when the plan has no such line, push
+the branch and open the pull request.
 
 The update ends with step 3, the plan check and the plan review. The plan check
 reads the whole plan. Before each review, write the difference of the plan with

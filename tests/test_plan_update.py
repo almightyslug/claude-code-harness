@@ -19,7 +19,7 @@ HEAD = f"# Plan\n\n**Spec:** `{SPEC_REL}`\n\n"
 UPDATE = f"python3 ~/.claude/tools/stage.py start plan --update --spec {SPEC_REL}"
 START_PLAN = f"python3 ~/.claude/tools/stage.py start plan --spec {SPEC_REL}"
 OUTDATED = f"stage.py: the plan was written for an earlier version of {SPEC_REL}; run {UPDATE}\n"
-LAST_TASK = "the plan needs a last task with `Model: orchestrator` that runs the tests that `Checks:` leaves out"
+LAST_TASK = "the plan needs a last task with `Model: orchestrator`, whose checks run `Full checks:` and push the branch"
 
 
 def task(number: int, text: str = "", model: str = "sonnet") -> str:
