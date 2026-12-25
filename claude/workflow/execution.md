@@ -80,10 +80,11 @@ the progress ledger and the findings log.
   logs it with the deferred id and prints the next action.
 - When the driver prints
   `python3 ~/.claude/tools/stage.py task answer --plan <plan> --accept <N>`,
-  the stage offers this accept option in the questions file, translated into
-  the owner's language: "Accept the stop: the task counts as done, its cause
-  stays open and is listed in the end-of-cycle message, the stage goes on with
-  the next task. No later question asks about it." The option stands only in a
+  the stage offers this accept option in the questions file: "Accept the stop:
+  the task counts as done, its cause stays open and is listed in the
+  end-of-cycle message, the stage goes on with the next task. No later question
+  asks about it." The label is this English text, because the driver reads it;
+  the main session translates it for the owner. The option stands only in a
   question that goes to the owner, and it is never the recommended one. The
   command logs the stop with the Status "accepted by the owner", completes the
   task and prints the next action. After the answer "Keep the file closed and go
