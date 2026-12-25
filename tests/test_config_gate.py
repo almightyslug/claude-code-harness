@@ -41,7 +41,7 @@ class ConfigGateTest(HookCase):
         self.call("PostToolUse", target)
         self.assertEqual(self.call("PreToolUse", target, cwd=work), {})
 
-    def test_grant_opens_settings_and_not_the_record_of_owner_approvals(self):
+    def test_grant_opens_settings_and_not_the_files_of_the_owner(self):
         grants = self.home / ".claude" / "state" / "stage-grants"
         grants.mkdir(parents=True)
         (grants / "S").write_text("")
@@ -51,6 +51,8 @@ class ConfigGateTest(HookCase):
         out = self.call("PreToolUse", record, cwd=self.worktree())
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
         self.assertEqual(self.call("PreToolUse", self.repo / ".claude" / "settings.json"), {})
+        out = self.call("PreToolUse", self.home / ".claude" / "disk-space.json")
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
 
 if __name__ == "__main__":

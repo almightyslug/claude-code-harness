@@ -31,14 +31,24 @@ After each exit, run `stage.py show <stage> (--spec <spec> | --plan <plan>)`. `s
 
 - `0` with `state: done`: give the owner the summary in the owner's language, at most 5 lines, and start the next stage in the same turn. When `show` prints a line that starts with "The stage decided", the summary holds this line. Example: "The plan stage is done: a plan of 7 tasks, the plan check passed. I start the execution stage." After the final review stage, show `final-review-message.md`.
 - `0` with `state: questions`: relay the questions (see "Questions").
-- `3` (blocked) and `1` (failed): `show` prints a `stopped:` line with the stage, the task, the cause, the finished tasks and the full command. Give it to the owner in the language of the owner. When a document changed during the stage, name the changed file and say that the stage output was not accepted. Show log lines only when the owner asks. Then ask one choice form with these options:
+- `3` (blocked) and `1` (failed): `show` prints a `stopped:` line with the stage, the task, the cause, the finished tasks and the full command. Give it to the owner in the language of the owner. When a document changed during the stage, name the changed file and say that the stage output was not accepted. Show log lines only when the owner asks. When the disk is full, the `stopped:` line has only the first sentence: give the owner the whole text of the `reason:` line, as "The disk is full" says. Then ask one choice form with these options:
   - "Fix the cause together, then run the stage again" (recommended for `blocked`)
   - "Run the stage again" (recommended for `failed`)
   - "Stop the cycle: the branch and the draft pull request stay as they are"
 
   For the first two options, run `start` again. In state `blocked` or `failed`, `start` begins a new session.
-- `4` (refusal): the state is unchanged. Read the message. Common causes: the stage already runs, the previous stage is not `done`, the answers file is missing, or the present spec has no approval (see "Approvals"). Tell the owner the cause in the owner's language.
+- `4` (refusal): the state is unchanged. Read the message. Common causes: the stage already runs, the previous stage is not `done`, the answers file is missing, the present spec has no approval (see "Approvals"), or the disk is full (see "The disk is full"). Tell the owner the cause in the owner's language.
 - `64` (usage error): fix the arguments. No session started.
+
+## The disk is full
+
+Before a session starts, `stage.py` frees disk space from the list of the owner in `~/.claude/disk-space.json`. When this is not enough, `start` and `resume` exit with `4`, and an execution stage ends `blocked` after a plan task. The text starts with "Only <n> percent of the disk is free" and names what takes the space.
+
+1. Give the owner the whole text, in the language of the owner.
+2. Ask the owner before you delete anything: `stage.py` already removed what the list permits.
+3. When space is free, run the same command again. After the state `blocked`, run the command of the `stopped:` line; the stage goes on with the next task.
+
+A text that names `disk-space.json` and a field reports a defect of this file. Only the owner corrects it, in `personal/claude/disk-space.json` of the harness, and then runs `./install.sh`.
 
 ## Approvals
 

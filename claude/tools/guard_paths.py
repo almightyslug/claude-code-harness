@@ -10,7 +10,7 @@ GUARD_NAMES = {
     "_findings_log.py", "_settled.py", "_task_settle.py", "plan-check.mjs", "todo-check.mjs", "install-root.sh",
     "managed-settings.json", "colima-mounts.yaml", "threat_model.py", "_accepted_limits.py", "profile_check.py",
     "_assessment.py", "_debt_list.py", "_proposals.py", "spec_steps.py", "_stage_questions.py",
-    "_plan_update.py",
+    "_plan_update.py", "_disk_space.py",
 }
 
 

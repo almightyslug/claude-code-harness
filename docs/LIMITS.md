@@ -1,5 +1,40 @@
 This register lists the numbers that a change added or changed since 2026-12-13. An older number appears only after a change touches it.
 
+### CPU priority of a stage
+- Was: new
+- Exact answer: no exact measure was found; the system gives the CPU by priority and names no value at which a computer stays usable
+- Caused by: the builds and the tests of several stages, which use each core of the computer
+- Controls: how much the runner, the stage session and each program that it starts give way to the other programs of the owner
+- Changed by: nobody
+- Value: 10 steps of `nice` below the priority of the caller - the default step of the command `nice`; the lowest priority is 20 (source: judgement)
+- Shares: none
+- Where: claude/tools/stage.py:134
+- Review: 2026-12-25-stage-priority - not reviewed - the short cycle of this change had no review of its numbers
+
+### Hours without a change
+- Was: new
+- Exact answer: no tool says whether somebody still needs a folder. The time of the newest change is the only sign that each folder has
+- Caused by: a test or a build that uses the folder now
+- Controls: how long a folder of the list of the owner stays after its last change
+- Changed by: user
+- Default: 24 hours for build folders and 1 hour for test folders in the file of the owner; the field is required, so the code has no default (source: judgement)
+- Minimum: 1 hour - a shorter time can reach the folder of a test that still runs (source: judgement)
+- Maximum: 720 hours - after 30 days a longer time keeps folders that no work uses (source: judgement)
+- Shares: none
+- Where: claude/tools/_disk_space.py:19
+- Review: 2026-12-25-disk-space - not reviewed - the short cycle of this change had no review of its numbers
+
+### Levels that count for the age of a folder
+- Was: new
+- Exact answer: a folder keeps only the time of its own last change, so a change deeper inside does not show there
+- Caused by: a build that writes into `target/debug/deps` and leaves the time of `target` as it was
+- Controls: how many levels below a folder count for its age
+- Changed by: nobody
+- Value: 2 levels - the builds of Rust on the machine of the owner change folders on the second level, and a deeper look reads tens of thousands of folders. A run that only reads a build folder, and a build that writes only deeper, such as in `target/<triple>/debug/deps`, do not count as a change (source: measurement)
+- Shares: none
+- Where: claude/tools/_disk_space.py:16
+- Review: 2026-12-25-disk-space - not reviewed - the short cycle of this change had no review of its numbers
+
 ### Lines of a medium fix
 - Was: new
 - Exact answer: a count of lines does not show how hard a fix is; no exact measure was found, and other projects publish no such limit
@@ -21,6 +56,19 @@ This register lists the numbers that a change added or changed since 2026-12-13.
 - Shares: none
 - Where: claude/agents/task-reviewer.md:98
 - Review: 2026-12-21-finding-assessment - accepted - the owner chose the limit, and a count of 103 fix commits supports it
+
+### Percent of the disk that must be free
+- Was: new
+- Exact answer: a project can name the point where its tests fail, and the removal must start before that point; no exact distance exists
+- Caused by: tests and builds that fill the disk
+- Controls: the free part of the disk at which stage.py starts to remove folders and below which no stage session starts
+- Changed by: user
+- Default: 15 percent in the file of the owner, five points above the limit of 10 percent at which the builds of one project stop; the field is required, so the code has no default (source: judgement)
+- Minimum: 1 percent - below it the check stops nothing (source: judgement)
+- Maximum: 50 percent - a larger value stops each stage on a disk in usual use (source: judgement)
+- Shares: a limit of the project itself on the same disk; the larger value of the two acts first
+- Where: claude/tools/_disk_space.py:18
+- Review: 2026-12-25-disk-space - not reviewed - the short cycle of this change had no review of its numbers
 
 ### Probability of a hint
 - Was: new
