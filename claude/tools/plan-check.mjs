@@ -106,6 +106,7 @@ function describeTask(task) {
 }
 
 const CHECKS_LINE = /^\**Checks:\**[ \t]*`?([^`\s*].*)$/;
+const FULL_CHECKS_LINE = /^\**Full checks:\**[ \t]*`?(.*)$/;
 const TITLE_LINE = /^\**Pull request title:\**[ \t]*`?([^`\s*].*)$/;
 const COMMIT_SUBJECT =
 	/^(?:feat|fix|docs|refactor|test|perf|build|ci|chore|style|revert)(?:\([^()]+\))?!?: \S/;
@@ -195,6 +196,8 @@ function checkPlan(text, planPath) {
 	const checks = headValue(text, CHECKS_LINE);
 	if (checks === null)
 		defects.push("Plan head: no Checks: line with the local test command of the repo");
+	if (headValue(text, FULL_CHECKS_LINE) === "")
+		defects.push("Plan head: the Full checks: line has no command");
 	defects.push(...titleDefects(headValue(text, TITLE_LINE)));
 	defects.push(...installDefects("Plan head", planHead(text)));
 	const reasons = [];

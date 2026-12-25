@@ -283,10 +283,10 @@ def text_lines(text: str) -> list[str]:
     return [line for line in text.splitlines() if line.strip()]
 
 
-def run_tool(command: list[str], cwd: Path) -> subprocess.CompletedProcess:
+def run_tool(command: list[str], cwd: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
-            command, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+            command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
         )
     except OSError as error:
         return subprocess.CompletedProcess(command, 127, "", str(error))

@@ -246,7 +246,7 @@ def message_artifact(cycle: Cycle) -> str:
 
 
 def check_result(data: object, stage: str, cycle: Cycle) -> str | None:
-    """Return None for a valid result file, else the defect text."""
+    """Return None for a valid result file, else the defect text; raise Refusal when a file cannot be read."""
     if not isinstance(data, dict):
         return "the result is not a JSON object"
     unknown = sorted(set(data) - RESULT_KEYS)
@@ -272,6 +272,8 @@ def check_result(data: object, stage: str, cycle: Cycle) -> str | None:
             return "needs must be an object with a boolean config"
     elif "needs" in data:
         return f"the {stage} result has no needs"
+    if stage == "execution" and data["status"] == "done" and (left := open_tasks(cycle)):
+        return f"task {left[0]} of the plan is not finished; finish it, or write the status blocked"
     if stage == "final-review" and data["status"] == "done":
         message = message_artifact(cycle)
         if message not in artifacts:
@@ -555,8 +557,8 @@ UPDATE_SCOPE = (
     "work. The number of a new task is higher than the number of each task that is finished or in work. "
     "4. When the difference affects no task, the plan stays as it is. "
     "When no task is in work, the branch is not pushed yet and no task is left to do, add a last task with "
-    "`Model: orchestrator` that runs the tests that `Checks:` leaves out; its checks push the branch and open the "
-    "pull request. "
+    "`Model: orchestrator`; its checks run the line `Full checks:` of the plan head, or `Checks:` when the plan has no "
+    "such line, push the branch and open the pull request. "
     "Then run the plan check, which reads the whole plan, and after it the plan review and its fix rounds. "
     "Before each review run {diff_command} (exit code 1 only says that the plan changed), and name {spec_diff} and "
     "{plan_diff} in the prompt of the reviewer as the difference of the spec and the difference of the plan. "
@@ -1110,11 +1112,10 @@ def judge_outputs(cycle: Cycle, stage: str, state: dict) -> tuple[str, str | Non
         return "malformed", "no result file and no questions file"
     path = result_path if has_result else questions_path
     data, defect = load_json(path)
-    if defect is None and has_result:
-        defect = check_result(data, stage, cycle)
-    elif defect is None:
+    if defect is None:
         try:
-            defect = check_questions(data, read_scene(cycle, stage, state))
+            defect = (check_result(data, stage, cycle) if has_result
+                      else check_questions(data, read_scene(cycle, stage, state)))
         except Refusal as error:
             return "failed", str(error)
     if defect:

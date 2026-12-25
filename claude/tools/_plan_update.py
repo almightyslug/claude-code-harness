@@ -14,7 +14,7 @@ from task_driver import task_block, task_numbers, task_text  # noqa: E402
 PLAN_BEFORE = "plan-before.md"
 SPEC_DIFF, PLAN_DIFF = "spec-change.diff", "plan-change.diff"
 LAST_TASK_DEFECT = (
-    "the plan needs a last task with `Model: orchestrator` that runs the tests that `Checks:` leaves out"
+    "the plan needs a last task with `Model: orchestrator`, whose checks run `Full checks:` and push the branch"
 )
 
 

@@ -79,7 +79,8 @@ The harness tools, `gh`, `docker`, `brew install`, `brew upgrade` and
 `install.sh` run outside the sandbox. A command that runs outside the sandbox
 keeps the full rights of the owner, and so does every command it runs: `gh`,
 `brew` and `docker` run the code they are given, and a harness tool such as
-`stage.py` runs the `Checks:` command of a plan outside the sandbox.
+`stage.py` runs the `Checks:` and `Full checks:` commands of a plan outside the
+sandbox.
 
 To change the sandbox, edit `personal/root/`, run `sudo ./install-root.sh` and
 start a new session. A command that the sandbox denies (`Operation not

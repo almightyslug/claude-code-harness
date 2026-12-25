@@ -105,6 +105,11 @@ class OutputChecks(RepoCase):
         exec_cycle = stage.find_cycle("execution", None, PLAN_REL, self.repo)
         self.assertIsNone(stage.check_result(plan_ok, "plan", plan_cycle))
         self.assertIsNone(stage.check_result(exec_ok, "execution", exec_cycle))
+        with open(self.repo / PLAN_REL, "a") as plan:
+            plan.write("\n### Task 1: One\n")
+        put(self.folder / "driver.json", {"task": 1, "tasks": {"1": {"phase": "checks"}}})
+        self.assertIn("task 1 of the plan is not finished", stage.check_result(exec_ok, "execution", exec_cycle) or "")
+        self.assertIsNone(stage.check_result({**exec_ok, "status": "blocked"}, "execution", exec_cycle))
         self.assertTrue(stage.check_result(final_ok, "final-review", exec_cycle))
         put(self.folder / "final-review-message.md", "message")
         self.assertIsNone(stage.check_result(final_ok, "final-review", exec_cycle))

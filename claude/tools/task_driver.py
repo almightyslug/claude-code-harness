@@ -35,7 +35,9 @@ from _proposals import (  # noqa: E402
 from _settled import (  # noqa: E402
     action_lines, continue_message, dispatch_items, numbered_items, opened_record, refused_file_lines, sync_records,
 )
-from _stage_questions import Stopped, file_matter, file_permission, owner_kept_closed, stop_matter  # noqa: E402
+from _stage_questions import (  # noqa: E402
+    Stopped, file_matter, file_permission, owner_accepted_stop, owner_kept_closed, stop_matter,
+)
 from _state import append_lines, load_json, replace_json, state_lock  # noqa: E402
 from report import CHECK_STEP, DESCRIBE_STEP, fix_block, stopped_classes, workspace_script  # noqa: E402
 from spec_steps import Refusal, Usage, run_tool  # noqa: E402
@@ -67,6 +69,9 @@ MODEL_LINE = re.compile(r"^\**Model:\**\s*(.*)$")
 REVIEW_LINE = re.compile(r"^\**Review:\**\s*(.*)$")
 FAILING_TEST = re.compile(r"Write the failing tests?", re.IGNORECASE)
 CHECKS_LINE = re.compile(r"^\**Checks:\**\s*`?(.*?)`?\s*$")
+FULL_CHECKS_LINE = re.compile(r"^\**Full checks:\**\s*`?(.*?)`?\s*$")
+RESOURCE_BUSY = 75
+PUSH_NAME = "task-done.sh"
 TITLE_LINE = re.compile(r"^\**Pull request title:\**\s*`?(.*?)`?\s*$")
 FIRST_WORD = re.compile(r"^\s*([A-Za-z0-9-]+)")
 TASK_HEADING = re.compile(r"^### Task (\d+)\b")
@@ -886,7 +891,10 @@ def with_model(state: dict, found: list[str], alias: str) -> list[str]:
 
 
 def cap_task(ctx: Context, state: dict, task: dict, deferred: int) -> list[str]:
-    """Log the blocked task as open after cap on the deferred operation, complete it and return the next action."""
+    """Log the blocked task as open after cap on the deferred operation and return the next action.
+
+    The task is complete, except the last task of a plan with a Full checks: line: its checks run first.
+    """
     if task["phase"] != "blocked":
         raise Refusal(f"task answer --cap runs in the phase blocked; the phase is {task['phase']}")
     item = {
@@ -896,16 +904,21 @@ def cap_task(ctx: Context, state: dict, task: dict, deferred: int) -> list[str]:
         "why": "the task waits on an operation that the destructive-operation guard deferred", "fix_cost": "unknown",
     }
     log_task_entry(ctx, item, state["task"], "open after cap")
-    task["phase"] = "complete"
+    if full_checks(read_plan(ctx)[0], state["task"]):
+        task.update(accepted_stop=True, phase="checks")
+    else:
+        task["phase"] = "complete"
     return next_action(ctx, state)
 
 
 def accept_task(ctx: Context, state: dict, task: dict, number: int) -> list[str]:
     """Log the stop of the current task as accepted by the owner and return the next action.
 
-    The task is complete, except the last task of the plan that stopped before its push: its checks push the branch.
-    Raises Refusal before any write when number is not the current task, when a dispatch runs or is issued, or when
-    the task is not blocked and its last checks run did not ask or wait.
+    The task is complete, except the last task of the plan that stopped before its push: its checks push the branch,
+    and run the Full checks: command of the plan first, unless the owner accepted its failure.
+    Raises Refusal before any write when number is not the current task, when a dispatch runs or is issued, when
+    the task is not blocked and its last checks run did not ask or wait, or when the owner did not accept the failure
+    of the Full checks: command.
     """
     current, phase = state["task"], task["phase"]
     if number != current:
@@ -930,12 +943,19 @@ def accept_task(ctx: Context, state: dict, task: dict, number: int) -> list[str]
     }
     path = offered_file(task, project_root(str(ctx.cwd)))
     execution, _ = load_json(ctx.folder / "execution.json")
+    needs_full = full_checks(read_plan(ctx)[0], number) is not None and stop["where"] != PUSH_NAME
+    if needs_full and phase != "blocked" and not (
+            "call" in stop and owner_accepted_stop(execution, number, stop["call"])):
+        raise Refusal(f"task answer --accept {number}: the full checks failed, and the state of the execution stage "
+                      "holds no later answer of the owner that accepts this")
     extra = None
     if path is not None and owner_kept_closed(execution, path, current):
         extra = {"Reason": kept_closed_reason(path)}
     log_task_entry(ctx, item, current, "accepted by the owner", extra)
     task.pop("checks_failed", None)
-    if "accepted_stop" not in task and stopped_before_push(ctx, phase, stop["where"], number):
+    if needs_full:
+        task.update({"accepted_stop" if phase == "blocked" else "accepted_full": True, "phase": "checks"})
+    elif "accepted_stop" not in task and stopped_before_push(ctx, phase, stop["where"], number):
         task.update(accepted_stop=True, phase="checks")
     else:
         task["phase"] = "complete"
@@ -1099,9 +1119,26 @@ def local_checks(plan_text: str) -> str | None:
     return head_value(plan_text, CHECKS_LINE)
 
 
+def full_checks(plan_text: str, number: int) -> str | None:
+    """Return the command of the Full checks: line of the plan head when the task is the last one, else None."""
+    return head_value(plan_text, FULL_CHECKS_LINE) if number == max(task_numbers(plan_text)) else None
+
+
 def checks_name(plan_text: str) -> str:
     """Return the name of the Checks: command in the record of a failed run."""
     return f"Checks: {local_checks(plan_text)}"
+
+
+def checks_env(task: dict, block: str | None) -> dict[str, str]:
+    """Return the environment of a check command of the plan.
+
+    It holds the base and the Test: paths of the task of block; with no block it has neither variable.
+    """
+    env = {key: value for key, value in os.environ.items() if key not in ("TASK_BASE", "TASK_TESTS")}
+    if block is not None:
+        tests = [path for kind, path in task_files(block) if kind == "Test"]
+        env.update(TASK_BASE=task["base"], TASK_TESTS="\n".join(tests))
+    return env
 
 
 def pull_request_title(plan_text: str) -> str | None:
@@ -1134,12 +1171,14 @@ def run_checks(ctx: Context, task: dict, number: int, plan_text: str,
     """Run the checks of a task and save their output.
 
     The command of the caller runs when there is one. Otherwise the last task of the plan runs task-done.sh, which
-    pushes the branch; with a Checks: line in the plan head the last task runs that command first and task-done.sh
-    does not wait for the GitHub checks. After an accepted stop the last task only pushes, and does not wait either.
-    An earlier task runs the Checks: command, and has no checks without that line.
+    pushes the branch; with a Checks: or a Full checks: line in the plan head the last task runs that command first,
+    the full one when there are both, and task-done.sh does not wait for the GitHub checks. After an accepted stop the
+    last task only pushes, and does not wait either; the Full checks: command is left out only when the owner accepted
+    its failure. An earlier task runs the Checks: command, and has no checks without that line.
     Returns the exit code, the code that the driver routes, the name of the checks, the first stderr line and the log.
     """
-    local = local_checks(plan_text)
+    full = full_checks(plan_text, number)
+    local = full or local_checks(plan_text)
     pushes = not command and number == max(task_numbers(plan_text))
     if command:
         where, run = shlex.join(command), command
@@ -1150,23 +1189,26 @@ def run_checks(ctx: Context, task: dict, number: int, plan_text: str,
         title = pull_request_title(plan_text)
         if title is None:
             raise Refusal(f"{ctx.plan}: the plan head has no Pull request title: line; add it")
-        where = "task-done.sh"
+        where = PUSH_NAME
         run = ["bash", str(script), "--body-file", str(write_body(ctx, task, number, plan_text)),
                "--title", title]
-        if local and not task.get("accepted_stop"):
-            proc = run_tool(["bash", "-c", local], ctx.cwd)
+        if local and not task.get("accepted_full" if full else "accepted_stop"):
+            proc = run_tool(["bash", "-c", local], ctx.cwd, checks_env(task, None))
             if proc.returncode != 0:
                 log = workspace_file(ctx, number, f"checks-{task['round']}.log")
                 log.write_text(proc.stdout + proc.stderr, encoding="utf-8")
                 task["files"]["checks"] = str(log)
-                return proc.returncode, 1, checks_name(plan_text), "", log
+                busy = full is not None and proc.returncode == RESOURCE_BUSY
+                name = f"Full checks: {full}" if full else checks_name(plan_text)
+                return proc.returncode, RESOURCE_BUSY if busy else 1, name, "", log
         if local or task.get("accepted_stop"):
             run.append("--no-wait")
     elif local:
         where, run = checks_name(plan_text), ["bash", "-c", local]
     else:
         where, run = "no Checks: line in the plan head", []
-    proc = run_tool(run, ctx.cwd) if run else subprocess.CompletedProcess(run, 3, "", "")
+    env = checks_env(task, task_block(plan_text, number)) if local and not command and not pushes else None
+    proc = run_tool(run, ctx.cwd, env) if run else subprocess.CompletedProcess(run, 3, "", "")
     log = workspace_file(ctx, number, f"checks-{task['round']}.log")
     log.write_text(proc.stdout + proc.stderr, encoding="utf-8")
     task["files"]["checks"] = str(log)
@@ -1201,6 +1243,9 @@ def task_checks(plan_arg: str, cwd: Path, command: list[str]) -> int:
         orchestrator = model_word(ctx, load_models(), task_block(plan_text, number), number) == "orchestrator"
         if not (phase == "checks" or (phase == "implement" and orchestrator)):
             raise Refusal(f"task checks runs in the phase checks; the phase is {phase}")
+        full = full_checks(plan_text, number)
+        if command and full:
+            raise Refusal("the last task of a plan with a Full checks: line takes no other command")
         code, routed, where, first, log = run_checks(ctx, task, number, plan_text, command)
         head = [f"task {number} of {len(task_numbers(plan_text))}: {phase}"]
         item = {"id": f"K{rnd + 1}", "title": "Failed check of the task", "severity": "important",
@@ -1214,6 +1259,13 @@ def task_checks(plan_arg: str, cwd: Path, command: list[str]) -> int:
         elif routed == 4:
             found = head + ["action: wait", failed_cause(task, where, "the checks are pending (exit 4)"),
                             f"command: {CMD} checks --plan {ctx.plan_arg}", accept]
+        elif routed == RESOURCE_BUSY:
+            found = head + ["action: wait", f"cause: {where} exited {code}: another run holds a shared resource",
+                            f"command: {CMD} checks --plan {ctx.plan_arg}"]
+        elif routed == 1 and full and (orchestrator or rnd >= 2 or task.get("accepted_stop")):
+            cause = failed_cause(task, where, f"{where} failed (exit {code}); the output is in {log}")
+            task["checks_failed"]["call"] = load_json(ctx.folder / "execution.json")[0].get("calls", 0)
+            found = head + ["action: ask", cause, f"command: {CMD} checks --plan {ctx.plan_arg}", accept]
         elif routed == 1 and orchestrator:
             found = head + ["action: ask", failed_cause(task, where, f"the checks failed (exit {code})"), accept]
         elif routed == 1 and rnd < 2:
