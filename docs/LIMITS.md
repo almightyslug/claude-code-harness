@@ -30,7 +30,7 @@ This register lists the numbers that a change added or changed since 2026-12-13.
 - Caused by: a build that writes into `target/debug/deps` and leaves the time of `target` as it was
 - Controls: how many levels below a folder count for its age
 - Changed by: nobody
-- Value: 2 levels - the builds of Rust on the machine of the owner change folders on the second level, and a deeper look reads tens of thousands of folders (source: measurement)
+- Value: 2 levels - the builds of Rust on the machine of the owner change folders on the second level, and a deeper look reads tens of thousands of folders. A run that only reads a build folder, and a build that writes only deeper, such as in `target/<triple>/debug/deps`, do not count as a change (source: measurement)
 - Shares: none
 - Where: claude/tools/_disk_space.py:16
 - Review: 2026-12-25-disk-space - not reviewed - the short cycle of this change had no review of its numbers

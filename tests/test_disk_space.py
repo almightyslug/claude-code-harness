@@ -94,6 +94,9 @@ class DiskSpaceTest(StartCase):
         state.write_text(json.dumps({"status": "running", "runner_pid": os.getpid()}))
         self.folder_of(self.disk / "t_young", 0.5, 32)
         removed = self.folder_of(self.disk / "t_old", 3, 2)
+        locked = self.folder_of(self.disk / "t_locked", 9)
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o700)
         self.allow((f"{self.disk}/t_*", 2), (str(own), 24), (f"{other.parent}/{other.name[:-1]}*/target", 24))
         refused = self.start("plan")
         self.assertEqual(refused.returncode, 4, refused.stdout + refused.stderr)
@@ -102,9 +105,21 @@ class DiskSpaceTest(StartCase):
         self.assertIn("Only 8.0 percent of the disk is free (80.0 GB), and this project needs 15 percent (150.0 GB). "
                       "Removed now: 20.0 GB. Still there from your list: ", refused.stderr)
         for item in (f"{self.disk}/t_*: 1 folder, 0.0 GB, changed in the last 2 hours",
+                     f"{self.disk}/t_*: 1 folder, 0.0 GB, could not be removed",
                      f"{own}: 1 folder, 0.0 GB, a stage runs there", f"{built}: 1 folder, 0.0 GB, a stage runs there"):
             self.assertIn(item, refused.stderr)
         self.assertIn("Free 70 GB, then start the stage again.", refused.stderr)
+
+    def test_link_in_a_listed_path_does_not_move_the_removal(self):
+        outside = tmp_dir(self)
+        target = self.folder_of(outside / "target", 30, 40)
+        (self.disk / "srv").symlink_to(outside)
+        path = f"{self.disk}/srv/target"
+        self.allow((path, 24))
+        refused = self.start("plan")
+        self.assertEqual(refused.returncode, 4, refused.stdout + refused.stderr)
+        self.assertTrue(target.exists())
+        self.assertIn(f"Skipped, because a link is in the path: {path}", refused.stderr)
 
     def test_full_disk_after_a_plan_task_blocks_the_stage_until_space_is_free(self):
         self.put_state("plan", status="done")

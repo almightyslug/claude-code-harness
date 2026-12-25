@@ -37,7 +37,7 @@ After each exit, run `stage.py show <stage> (--spec <spec> | --plan <plan>)`. `s
   - "Stop the cycle: the branch and the draft pull request stay as they are"
 
   For the first two options, run `start` again. In state `blocked` or `failed`, `start` begins a new session.
-- `4` (refusal): the state is unchanged. Read the message. Common causes: the stage already runs, the previous stage is not `done`, the answers file is missing, or the present spec has no approval (see "Approvals"), or the disk is full (see "The disk is full"). Tell the owner the cause in the owner's language.
+- `4` (refusal): the state is unchanged. Read the message. Common causes: the stage already runs, the previous stage is not `done`, the answers file is missing, the present spec has no approval (see "Approvals"), or the disk is full (see "The disk is full"). Tell the owner the cause in the owner's language.
 - `64` (usage error): fix the arguments. No session started.
 
 ## The disk is full

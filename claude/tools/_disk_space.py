@@ -18,6 +18,7 @@ GB = 1_000_000_000
 MIN_FREE_RANGE = (1, 50)
 UNCHANGED_RANGE = (1, 720)
 FOLDER_PATH = re.compile(r"~?(/[^/\0]+)+")
+SYSTEM_LINKS = ("/tmp", "/var", "/etc")
 RUNS_THERE = "a stage runs there"
 NOT_REMOVED = "could not be removed"
 
@@ -63,32 +64,42 @@ def make_room(rule: DiskRule, root: Path, runs_stage: Callable[[Path], bool],
     total, first = shutil.disk_usage(root).total, _free(root)
     limit = total * rule.min_free_percent / 100
     kept: dict[tuple[str, str], list[Path]] = {}
+    skipped: dict[str, str] = {}
     for entry in rule.removable:
         before = _free(root)
         if before >= limit:
             return None
         removed, named = 0, []
-        for folder in _found_folders(entry.path, os.stat(root).st_dev):
+        fixed, pattern = _split_path(entry.path)
+        if _has_link(fixed):
+            skipped[entry.path] = fixed
+            folders = []
+        else:
+            folders = _found_folders(fixed, pattern, os.stat(root).st_dev)
+        for folder in folders:
             if _free(root) >= limit:
                 break
-            # A part of the path can have become a link since the search.
-            if os.path.realpath(folder) != str(folder):
+            if _has_link(str(folder)):
+                skipped.setdefault(entry.path, str(folder))
                 continue
-            copies = [path for path in (folder, *folder.parents) if (path / ".git").exists()]
-            in_copy = any(copy != folder for copy in copies)
-            why = _hindrance(folder, entry, root, any(map(runs_stage, copies)))
-            if why is None:
-                shutil.rmtree(folder, ignore_errors=True)
+            in_copy, gone = False, False
+            try:
+                in_copy = any((path / ".git").exists() for path in folder.parents)
+                why = _hindrance(folder, entry, root, runs_stage)
+                if why is None:
+                    _remove(folder)
+                    gone, why = not os.path.lexists(folder), NOT_REMOVED
+            except OSError:
                 why = NOT_REMOVED
-                if not folder.exists():
-                    removed += 1
-                    named += [str(folder)] if in_copy else []
-            if folder.exists():
+            if gone:
+                removed += 1
+                named += [str(folder)] if in_copy else []
+            elif os.path.lexists(folder):
                 kept.setdefault((str(folder) if in_copy else entry.path, why), []).append(folder)
         log({"disk_space": entry.path, "removed": removed, "free_gb_before": _tenths(before / GB),
-             "free_gb_after": _tenths(_free(root) / GB), "folders": named})
+             "free_gb_after": _tenths(_free(root) / GB), "folders": named, "link": skipped.get(entry.path)})
     free = _free(root)
-    return None if free >= limit else _shortage(rule, total, free, max(free - first, 0), kept)
+    return None if free >= limit else _shortage(rule, total, free, max(free - first, 0), kept, skipped)
 
 
 def _rule(where: str, value: object) -> DiskRule:
@@ -133,14 +144,28 @@ def _free(root: Path) -> int:
     return shutil.disk_usage(root).free
 
 
-def _found_folders(path: str, device: int) -> list[Path]:
-    """Return the folders on the device that a path of the list names, by the time of their own last change."""
-    parts = os.path.expanduser(path).split("/")
-    fixed = next((index for index, part in enumerate(parts) if "*" in part), len(parts) - 1)
-    start = os.path.realpath("/".join(parts[:fixed]) or "/")
-    pattern = "/".join(re.sub(r"[?\[]", r"[\g<0>]", part) for part in parts[fixed:])
+def _split_path(path: str) -> tuple[str, str]:
+    """Return a listed path up to its first name with a star, with the permitted links resolved, and the rest."""
+    expanded = os.path.expanduser(path)
+    for link in (os.path.expanduser("~"), *SYSTEM_LINKS):
+        if expanded.startswith(link + "/"):
+            expanded = os.path.realpath(link) + expanded[len(link):]
+            break
+    parts = expanded.split("/")
+    stars = next((index for index, part in enumerate(parts) if "*" in part), len(parts))
+    return "/".join(parts[:stars]) or "/", "/".join(parts[stars:])
+
+
+def _has_link(path: str) -> bool:
+    return os.path.realpath(path) != path
+
+
+def _found_folders(fixed: str, pattern: str, device: int) -> list[Path]:
+    """Return the folders on the device that a split path names, by the time of their own last change."""
+    escaped = re.sub(r"[?\[]", r"[\g<0>]", pattern)
+    names = glob.iglob(os.path.join(glob.escape(fixed), escaped), include_hidden=True) if pattern else [fixed]
     found = []
-    for name in glob.iglob(os.path.join(glob.escape(start), pattern), include_hidden=True):
+    for name in names:
         try:
             info = os.lstat(name)
         except OSError:
@@ -150,14 +175,21 @@ def _found_folders(path: str, device: int) -> list[Path]:
     return [Path(name) for _, name in sorted(found)]
 
 
-def _hindrance(folder: Path, entry: Removable, root: Path, stage_runs: bool) -> str | None:
-    """Return why a folder must stay, or None when it can go."""
-    if stage_runs or root.is_relative_to(folder):
-        return RUNS_THERE
+def _remove(folder: Path) -> None:
+    # A link that replaces a part of the path after the check does not move the removal.
+    parent = os.open(folder.parent, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW_ANY", 0))
     try:
-        unchanged = _unchanged_since(folder, time.time() - entry.unchanged_hours * 3600, AGE_LEVELS)
-    except OSError:
-        return NOT_REMOVED
+        shutil.rmtree(folder.name, ignore_errors=True, dir_fd=parent)
+    finally:
+        os.close(parent)
+
+
+def _hindrance(folder: Path, entry: Removable, root: Path, runs_stage: Callable[[Path], bool]) -> str | None:
+    """Return why a folder must stay, or None when it can go."""
+    copies = [path for path in (folder, *folder.parents) if (path / ".git").exists()]
+    if any(map(runs_stage, copies)) or root.is_relative_to(folder):
+        return RUNS_THERE
+    unchanged = _unchanged_since(folder, time.time() - entry.unchanged_hours * 3600, AGE_LEVELS)
     return None if unchanged else f"changed in the last {_count(entry.unchanged_hours, 'hour')}"
 
 
@@ -171,14 +203,17 @@ def _unchanged_since(folder: Path, moment: float, levels: int) -> bool:
     return all(_unchanged_since(path, moment, levels - 1) for path in below)
 
 
-def _shortage(rule: DiskRule, total: int, free: int, removed: int, kept: dict[tuple[str, str], list[Path]]) -> str:
+def _shortage(rule: DiskRule, total: int, free: int, removed: int, kept: dict[tuple[str, str], list[Path]],
+              skipped: dict[str, str]) -> str:
     limit = total * rule.min_free_percent / 100
     items = sorted(((sum(map(_size, folders)), path, len(folders), why) for (path, why), folders in kept.items()),
                    reverse=True)
     listed = "; ".join(f"{path}: {_count(count, 'folder')}, {size / GB:.1f} GB, {why}"
                        for size, path, count, why in items)
-    left = (f"Still there from your list: {listed}." if listed
-            else "Nothing from your list is left, so something else takes the space.")
+    links = "; ".join(f"{path} ({place})" for path, place in skipped.items())
+    left = " ".join(filter(None, (listed and f"Still there from your list: {listed}.",
+                                  links and f"Skipped, because a link is in the path: {links}.")))
+    left = left or "Nothing from your list is left, so something else takes the space."
     return (f"Only {_tenths(free * 100 / total)} percent of the disk is free ({_tenths(free / GB)} GB), and this project "
             f"needs {rule.min_free_percent} percent ({limit / GB:.1f} GB). Removed now: {removed / GB:.1f} GB. {left} "
             f"Free {math.ceil((limit - free) / GB)} GB, then start the stage again.")
