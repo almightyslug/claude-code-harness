@@ -1,5 +1,16 @@
 This register lists the numbers that a change added or changed since 2026-12-13. An older number appears only after a change touches it.
 
+### CPU priority of a stage
+- Was: new
+- Exact answer: no exact measure was found; the system gives the CPU by priority and names no value at which a computer stays usable
+- Caused by: the builds and the tests of several stages, which use each core of the computer
+- Controls: how much the runner, the stage session and each program that it starts give way to the other programs of the owner
+- Changed by: nobody
+- Value: 10 steps of `nice` below the priority of the caller - the default step of the command `nice`; the lowest priority is 20 (source: judgement)
+- Shares: none
+- Where: claude/tools/stage.py:134
+- Review: 2026-12-25-stage-priority - not reviewed - the short cycle of this change had no review of its numbers
+
 ### Hours without a change
 - Was: new
 - Exact answer: no tool says whether somebody still needs a folder. The time of the newest change is the only sign that each folder has

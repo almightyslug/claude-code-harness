@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 import uuid
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -130,6 +131,7 @@ LIMIT_RETRY = "The usage limit has reset. Continue the stage where it stopped."
 STOP_WAIT = 10
 KILL_WAIT = 5
 RESTART_MAX = 2
+STAGE_NICE = 10
 RESTART_NOTE = (
     " The session before this one ended while the {agent} of task {task} had not handed back, "
     "and that agent stopped with the session. Run python3 ~/.claude/tools/stage.py task reset --plan {plan} "
@@ -1453,9 +1455,16 @@ def check_outside_sandbox() -> None:
         raise Refusal(SANDBOX_REFUSAL) from error
 
 
+def lower_priority() -> None:
+    """Lower the CPU priority of this process and of each program that it starts, where the system permits it."""
+    with suppress(PermissionError):
+        os.nice(STAGE_NICE)
+
+
 def start(cycle: Cycle, stage: str, grant_config: bool, restart: bool, update: bool) -> int:
     """Run the start command of a stage and return its exit code; update brings a finished plan to a changed spec."""
     check_outside_sandbox()
+    lower_priority()
     lock_fd = take_lock(cycle, stage)
     try:
         check_approvals(cycle)
@@ -1518,6 +1527,7 @@ def check_resume(cycle: Cycle, stage: str, state: dict | None) -> list[tuple[Ask
 def resume(cycle: Cycle, stage: str, grant_config: bool) -> int:
     """Run the resume command of a stage and return its exit code."""
     check_outside_sandbox()
+    lower_priority()
     lock_fd = take_lock(cycle, stage)
     try:
         check_approvals(cycle)
