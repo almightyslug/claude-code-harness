@@ -1,0 +1,9 @@
+{
+  "~/repos/example-app": {
+    "min_free_percent": 15,
+    "removable": [
+      { "path": "/tmp/example-app-tests/t_*", "unchanged_hours": 1 },
+      { "path": "~/repos/example-app/target", "unchanged_hours": 24 }
+    ]
+  }
+}

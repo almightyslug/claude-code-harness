@@ -47,6 +47,7 @@ from spec_steps import (  # noqa: E402
     spec_next,
     unapproved,
 )
+from _disk_space import make_room, read_rule  # noqa: E402
 from _assessment import ACCEPT, FIX, LEAVE, RECORD  # noqa: E402
 from _findings_log import (  # noqa: E402
     CLOSED, FIXED, OPEN_AFTER_CAP, OWNER_DECIDED, OWNER_KEPT, OWNER_QUESTION, SECURITY_QUESTION, STAGE_DECIDED,
@@ -343,6 +344,16 @@ def state_label(state: dict | None) -> str:
     if status == "running" and not (pid_alive(state.get("runner_pid")) or pid_alive(state.get("claude_pid"))):
         return "running (interrupted)"
     return status
+
+
+def runs_stage(cycle: Cycle, copy: Path) -> bool:
+    """Tell whether a stage of the repository of a working copy runs; the repository of the cycle always counts."""
+    root = copy if (copy / ".git").is_dir() else Path(main_repo_root(str(copy)) or copy)
+    if root == cycle.root:
+        return True
+    states = [load_json(path)[0] for stage in STAGES
+              for path in (root / ".superpowers" / "stages").glob(f"*/{stage}.json")]
+    return any(not isinstance(state, dict) or state_label(state) == "running" for state in states)
 
 
 def worktree_roots(root: Path) -> list[Path]:
@@ -985,6 +996,25 @@ def append_log(cycle: Cycle, stage: str, code: int | None, stdout: str, stderr: 
         log.write(line + "\n")
 
 
+def log_record(cycle: Cycle, stage: str, record: dict) -> None:
+    with open(cycle.folder / f"{stage}.log", "a") as log:
+        log.write(json.dumps(record) + "\n")
+
+
+def check_disk(cycle: Cycle, stage: str) -> None:
+    """Free space from the list of the owner; raise Refusal when the disk stays too full or the list has a defect."""
+    try:
+        rule = read_rule(home_dir() / ".claude" / "disk-space.json", cycle.root)
+    except ValueError as error:
+        raise Refusal(str(error)) from error
+    if rule is None:
+        return
+    shortage = make_room(rule, cycle.root, lambda copy: runs_stage(cycle, copy),
+                         lambda record: log_record(cycle, stage, record))
+    if shortage:
+        raise Refusal(shortage)
+
+
 def home_dir() -> Path:
     return Path(os.path.expanduser("~"))
 
@@ -1330,8 +1360,7 @@ def restart_task_session(cycle: Cycle, stage: str, state: dict, task: dict, rest
     """Give the state a new session for the open plan task, log the restart, and return its first prompt."""
     prompt = next_task_session(cycle, stage, state)
     record = {"restart": restarts, "task": task["task"], "agent": task["agent"], "session_id": state["session_id"]}
-    with open(cycle.folder / f"{stage}.log", "a") as log:
-        log.write(json.dumps(record) + "\n")
+    log_record(cycle, stage, record)
     return prompt + RESTART_NOTE.format(**task, plan=repo_path(cycle, cycle.plan))
 
 
@@ -1351,17 +1380,23 @@ def run_call(cycle: Cycle, stage: str, state: dict, prompt: str, lock_fd: int, r
     while True:
         code, stdout, stderr = attempt(cycle, stage, state, prompt, lock_fd, resume)
         error = call_error(code, stdout, stderr)
+        limit = bool(error) and is_limit(stdout, stderr)
+        if limit:
+            reason = wait_for_limit(cycle, stage, state, f"{stdout}\n{stderr}")
+            if reason:
+                return settle(cycle, stage, state, "failed", reason)
+        if not error:
+            state["limit_waits"] = 0
+        if ends_session(cycle, stage):
+            try:
+                check_disk(cycle, stage)
+            except Refusal as shortage:
+                return settle(cycle, stage, state, "blocked", str(shortage))
+            prompt, resume = next_task_session(cycle, stage, state), False
+            error_retried = False
+            restarts = 0
+            continue
         if error:
-            limit = is_limit(stdout, stderr)
-            if limit:
-                reason = wait_for_limit(cycle, stage, state, f"{stdout}\n{stderr}")
-                if reason:
-                    return settle(cycle, stage, state, "failed", reason)
-            if ends_session(cycle, stage):
-                prompt, resume = next_task_session(cycle, stage, state), False
-                error_retried = False
-                restarts = 0
-                continue
             if limit:
                 text = LIMIT_RETRY
             elif error_retried:
@@ -1370,12 +1405,6 @@ def run_call(cycle: Cycle, stage: str, state: dict, prompt: str, lock_fd: int, r
                 error_retried = True
                 text = f"The last call failed: {error[:ERROR_TEXT_MAX]}. Continue the stage where it stopped."
             prompt, resume = continuation(cycle, stage, state, with_answers(state, text))
-            continue
-        state["limit_waits"] = 0
-        if ends_session(cycle, stage):
-            prompt, resume = next_task_session(cycle, stage, state), False
-            error_retried = False
-            restarts = 0
             continue
         task = open_task(cycle, stage)
         if task is not None:
@@ -1437,6 +1466,7 @@ def start(cycle: Cycle, stage: str, grant_config: bool, restart: bool, update: b
         previous = read_state(cycle, stage)
         begins = has_old_documents(cycle, stage, previous) or (update and not is_open_update(previous))
         check_start(cycle, stage, None if begins else previous, restart, grant_config)
+        check_disk(cycle, stage)
         renewed = stage != "plan" and previous is not None and renew_documents(cycle, previous)
         news = SPEC_CHANGED + "\n" if renewed else ""
         if not begins and previous is not None and previous.get("status") == "running":
@@ -1497,7 +1527,9 @@ def resume(cycle: Cycle, stage: str, grant_config: bool) -> int:
         if has_old_documents(cycle, stage, state):
             raise Refusal(f"the {stage} session read an earlier version of its documents; "
                           f"run {new_session_command(cycle, stage, repo_path(cycle, cycle.spec))}")
-        store_answers(cycle, stage, state, check_resume(cycle, stage, state))
+        answered = check_resume(cycle, stage, state)
+        check_disk(cycle, stage)
+        store_answers(cycle, stage, state, answered)
         renewed = renew_documents(cycle, state)
         session_id = state["session_id"]
         if grant_config:

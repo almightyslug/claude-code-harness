@@ -7,8 +7,8 @@ Guard files: every file under ~/.claude/hooks/ and the settings files
 ~/.claude/settings.json, ~/.claude/settings.local.json, <project>/.claude/settings.json
 and <project>/.claude/settings.local.json.
 
-PreToolUse (Edit/Write/MultiEdit/NotebookEdit): an edit of the kill switch or of
-the approval mark folders is denied. A session with a stage grant passes a guard
+PreToolUse (Edit/Write/MultiEdit/NotebookEdit): an edit of the kill switch, of
+the approval mark folders or of ~/.claude/disk-space.json is denied. A session with a stage grant passes a guard
 file. The first edit of each guard file in a session and project returns
 permissionDecision "ask" and writes a "prompt shown" mark; while that mark is
 younger than 2 minutes, a parallel edit of the same file is denied. A guard

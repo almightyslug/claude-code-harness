@@ -10,10 +10,15 @@ HOME = os.path.realpath(os.path.expanduser("~"))
 KILL_SWITCH = os.path.join(HOME, ".claude", "harness.off")
 STATE_DIR = os.path.join(HOME, ".claude", "state", "config-gate")
 GRANT_DIR = os.path.join(HOME, ".claude", "state", "stage-grants")
+DISK_LIST = os.path.join(HOME, ".claude", "disk-space.json")
 RAW_PROTECTED = ("harness.off", "state/config-gate", "state/stage-grants")
 
 KILL_TEXT = "the kill switch is for the owner. To switch the guards off, the owner runs: touch ~/.claude/harness.off"
 MARKS_TEXT = "approval marks are written by the hooks only"
+DISK_LIST_TEXT = (
+    "only the owner changes the list of folders that the harness may remove: "
+    "the owner edits personal/claude/disk-space.json of the harness and runs ./install.sh"
+)
 _GLOB_CHARACTERS = "*?[{"
 MAX_PATTERN_LENGTH = 8192
 MAX_BRACE_EXPANSIONS = 4096
@@ -82,6 +87,8 @@ def protected_denial(real: str) -> str | None:
         return KILL_TEXT
     if named or any(match(real, os.path.realpath(folder)) for folder in (STATE_DIR, GRANT_DIR)):
         return MARKS_TEXT
+    if match(real, os.path.realpath(DISK_LIST)):
+        return DISK_LIST_TEXT
     return None
 
 
