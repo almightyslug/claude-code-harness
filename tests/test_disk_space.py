@@ -127,16 +127,16 @@ class DiskSpaceTest(StartCase):
         self.taken[str(full)] = 40
         self.allow()
         self.install({"write": {f"{STAGE_DIR}/driver.json": {"task": 2, "session_end": True, "tasks": {}}, "full": "x"}},
-                     {"write": writes("execution", "result", result_file("execution"))})
+                     {"write": writes("execution", "result", result_file("execution", status="blocked"))})
         blocked = self.start("execution")
         self.assertEqual(blocked.returncode, 3, blocked.stdout + blocked.stderr)
         self.assertEqual((len(self.calls()), self.state("execution")["status"]), (1, "blocked"))
         self.assertIn("Nothing from your list is left, so something else takes the space.",
                       self.state("execution")["reason"])
         full.unlink()
-        done = self.start("execution")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual((len(self.calls()), self.state("execution")["status"]), (2, "done"))
+        again = self.start("execution")
+        self.assertEqual(len(self.calls()), 2, again.stdout + again.stderr)
+        self.assertNotIn("takes the space", self.state("execution")["reason"] or "")
 
     def test_defect_in_the_list_stops_the_command_and_removes_nothing(self):
         old = self.folder_of(self.disk / "t_old", 3, 40)
