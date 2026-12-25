@@ -132,7 +132,7 @@ python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install --require-hashes -r requirements-copy-check.txt
 .venv/bin/python -m pip install pytest==9.1.1 pytest-xdist==3.8.0
 npm ci
-.venv/bin/python -m pytest tests -q -p no:cacheprovider -n auto && node --test tests/ claude/tools/ && .venv/bin/python claude/tools/copy_check.py check
+.venv/bin/python -m pytest tests -q -p no:cacheprovider -n auto && node --test 'tests/**/*.test.mjs' 'claude/tools/**/*.test.mjs' && .venv/bin/python claude/tools/copy_check.py check
 ```
 
 ## License

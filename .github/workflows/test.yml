@@ -23,6 +23,6 @@ jobs:
       - name: Python tests
         run: python3 -m pytest tests -q -p no:cacheprovider -n auto
       - name: Node tests
-        run: node --test tests/ claude/tools/
+        run: node --test 'tests/**/*.test.mjs' 'claude/tools/**/*.test.mjs'
       - name: Copy check
         run: python3 claude/tools/copy_check.py check
