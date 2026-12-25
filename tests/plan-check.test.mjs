@@ -130,6 +130,12 @@ test("check needs a Checks line in the plan head", () => {
 	assert.equal(res.stdout.trim(), "Plan head: no Checks: line with the local test command of the repo");
 });
 
+test("check needs a command in a Full checks line", () => {
+	const res = run(["check", onePlan("sonnet", "", `${CHECKS}**Full checks:** \n${TITLE}\n`)]);
+	assert.equal(res.status, 1);
+	assert.equal(res.stdout.trim(), "Plan head: the Full checks: line has no command");
+});
+
 const NO_TITLE = "Plan head: no Pull request title: line";
 const BAD_TITLE =
 	'Plan head: the Pull request title: "The limits Implementation Plan" does not start with a Conventional Commits type, for example "feat(server): show the build times"';

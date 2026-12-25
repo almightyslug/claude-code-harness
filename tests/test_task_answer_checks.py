@@ -77,6 +77,9 @@ CLASS_STOP = "\n".join([
 
 
 ONE_TASK_PLAN = PLAN_TEXT.split("### Task 2:")[0]
+FULL_COMMAND = "echo full >> ../ran; exit $(cat ../full-code)"
+FULL_PLAN = ONE_TASK_PLAN.replace(
+    "### Task 1:", f"**Checks:** `echo short >> ../ran`\n**Full checks:** `{FULL_COMMAND}`\n\n### Task 1:")
 
 
 def ruling(label: str, block: bool = False) -> str:
@@ -529,6 +532,100 @@ class AnswerChecksTest(unittest.TestCase):
         self.assertIn("## F1. Failed check of the task\n", self.findings(d))
         self.assertIn("- Source: Task 1 (important)\n- Class: failed check\n- Status: open after cap\n", self.findings(d))
         self.assertFalse((d.workspace / "task-1-fix-round-3.md").exists())
+
+    def full_checks_at(self, code: int, **fields: object) -> DriverRepo:
+        """Return a repository at the checks of the last task of a plan whose Full checks: command exits with code."""
+        d = self.make(FULL_PLAN)
+        self.checks_at(d, **fields)
+        (self.tmp(d) / "full-code").write_text(f"{code}\n")
+        (self.tmp(d) / "done-code").write_text("0\n")
+        return d
+
+    def assert_full_asked(self, d: DriverRepo, cp) -> None:
+        """Assert a question about the failed full checks, with the task open and the branch not pushed."""
+        self.assertEqual((values(cp, "action"), state(d)["tasks"]["1"]["phase"]), (["ask"], "checks"))
+        self.assertIn(f"Full checks: {FULL_COMMAND} failed (exit 1)", values(cp, "cause")[0])
+        self.assertEqual(lines(cp)[-2:], [f"command: {CMD} checks --plan {PLAN_REL}", ACCEPT(1)])
+        self.assertFalse((self.tmp(d) / "done-argv").exists())
+
+    def assert_pushed(self, d: DriverRepo, cp, ran: list[str]) -> None:
+        self.assertEqual(values(cp, "action"), ["done"])
+        self.assertEqual((self.tmp(d) / "ran").read_text().split(), ran)
+        self.assertEqual((self.tmp(d) / "done-argv").read_text().splitlines()[-1], "--no-wait")
+
+    def test_full_checks_that_fail_after_the_last_round_keep_the_task_open(self):
+        checks = ("checks", "--plan", PLAN_REL)
+        d = self.full_checks_at(1, rnd=2)
+        self.assert_full_asked(d, self.run_ok(d, *checks))
+        self.assertEqual(values(self.run_ok(d, "next", "--plan", PLAN_REL), "action"), ["run"])
+        (self.tmp(d) / "full-code").write_text("0\n")
+        self.assert_pushed(d, self.run_ok(d, *checks), ["full", "full"])
+        self.assertFalse((d.repo / "docs" / "superpowers" / "findings").exists())
+
+    def test_full_checks_that_wait_for_a_shared_resource_run_again(self):
+        checks = ("checks", "--plan", PLAN_REL)
+        d = self.full_checks_at(75)
+        cp = self.run_ok(d, *checks)
+        self.assertEqual((values(cp, "action"), lines(cp)[-1]),
+                         (["wait"], f"command: {CMD} checks --plan {PLAN_REL}"))
+        self.assertEqual((state(d)["tasks"]["1"]["phase"], state(d)["tasks"]["1"]["round"]), ("checks", 0))
+        self.assertFalse((self.tmp(d) / "done-argv").exists())
+
+    def test_a_stop_of_the_last_task_still_needs_the_full_checks(self):
+        answer = ("answer", "--plan", PLAN_REL)
+        for name, args in (("accepted stop", ("--accept", "1")), ("deferred operation", ("--cap", "7"))):
+            with self.subTest(name):
+                d = self.full_checks_at(1)
+                data = state(d)
+                data["tasks"]["1"].update(phase="blocked", return_phase="implement", cause="c")
+                (d.folder / "driver.json").write_text(json.dumps(data))
+                self.assertEqual(values(self.run_ok(d, *answer, *args), "action"), ["run"])
+                self.assert_full_asked(d, self.run_ok(d, "checks", "--plan", PLAN_REL))
+        with self.subTest("a command of the caller"):
+            d = self.full_checks_at(1)
+            self.refused(d, ("checks", "--plan", PLAN_REL, "--", "true"),
+                         "the last task of a plan with a Full checks: line takes no other command")
+
+    def test_only_the_owner_accepts_failed_full_checks(self):
+        accept = ("answer", "--plan", PLAN_REL, "--accept", "1")
+        label = "Accept the stop: the task counts as done"
+        rows = [
+            ("no answer", None, False),
+            ("the stage", {"by": "stage", "call": 2}, False),
+            ("an answer from before the failure", {"by": "owner", "call": 1}, False),
+            ("another option", {"by": "owner", "call": 2, "label": "Run the full checks again"}, False),
+            ("the owner", {"by": "owner", "call": 2}, True),
+        ]
+        for name, record, accepted in rows:
+            with self.subTest(name):
+                d = self.full_checks_at(1, rnd=2)
+                path = d.folder / "execution.json"
+                path.write_text(json.dumps({**json.loads(path.read_text()), "calls": 2}))
+                self.run_ok(d, "checks", "--plan", PLAN_REL)
+                if record:
+                    answer = {"matter": "task-1-stopped", "task": 1, "question": "Q?", "option": 0, "label": label,
+                              "text": None, **record}
+                    path.write_text(json.dumps({**json.loads(path.read_text()), "answers": [answer]}))
+                if not accepted:
+                    self.refused(d, accept, "task answer --accept 1: the full checks failed, and the state of the "
+                                            "execution stage holds no later answer of the owner that accepts this")
+                    continue
+                self.assertEqual(values(self.run_ok(d, *accept), "action"), ["run"])
+                self.assert_pushed(d, self.run_ok(d, "checks", "--plan", PLAN_REL), ["full"])
+
+    def test_the_plan_checks_know_the_task_except_the_last_one(self):
+        checks = "**Checks:** `printf '%s|%s' \"${TASK_BASE-unset}\" \"${TASK_TESTS-unset}\" > ../vars`\n\n### Task 1:"
+        files = "- Create: `a.txt`\n- Test: `tests/a.py:3`\n- Test: `tests/b.py`"
+        for name, text, last in (("an earlier task", PLAN_TEXT, False), ("the last task", ONE_TASK_PLAN, True)):
+            with self.subTest(name):
+                d = self.make(text.replace("### Task 1:", checks).replace("- Create: `a.txt`", files))
+                d.env["TASK_BASE"] = "outer"
+                (self.tmp(d) / "done-code").write_text("0\n")
+                self.checks_at(d)
+                base = state(d)["tasks"]["1"]["base"]
+                self.run_ok(d, "checks", "--plan", PLAN_REL)
+                self.assertEqual((self.tmp(d) / "vars").read_text(),
+                                 "unset|unset" if last else f"{base}|tests/a.py\ntests/b.py")
 
     def test_empty_fix_round_after_failed_checks(self):
         checks = ("checks", "--plan", PLAN_REL, "--")

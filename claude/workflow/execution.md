@@ -80,10 +80,11 @@ the progress ledger and the findings log.
   logs it with the deferred id and prints the next action.
 - When the driver prints
   `python3 ~/.claude/tools/stage.py task answer --plan <plan> --accept <N>`,
-  the stage offers this accept option in the questions file, translated into
-  the owner's language: "Accept the stop: the task counts as done, its cause
-  stays open and is listed in the end-of-cycle message, the stage goes on with
-  the next task. No later question asks about it." The option stands only in a
+  the stage offers this accept option in the questions file: "Accept the stop:
+  the task counts as done, its cause stays open and is listed in the
+  end-of-cycle message, the stage goes on with the next task. No later question
+  asks about it." The label is this English text, because the driver reads it;
+  the main session translates it for the owner. The option stands only in a
   question that goes to the owner, and it is never the recommended one. The
   command logs the stop with the Status "accepted by the owner", completes the
   task and prints the next action. After the answer "Keep the file closed and go
@@ -94,11 +95,15 @@ the progress ledger and the findings log.
   accept can be logged as accepted: the owner loses the end-of-cycle question
   for it and the log names the owner falsely. The end-of-cycle message still
   lists the entry with "check it before the merge", and the owner still
-  decides the merge. After a second `action: wait` in a row of `task checks` for
+  decides the merge. In a plan with a line `Full checks:`, the last task runs this
+  command also after an accepted stop and after `--cap`; see "The full checks"
+  below. After a second `action: wait` in a row of `task checks` for
   the same task the stage writes a question with the options "Wait and run the
   checks again" (recommended) and "Stop the cycle", and `stage.py` decides who
   answers. When the checks wait again after that answer, the question goes to
-  the owner, with the accept option between these two.
+  the owner, with the accept option between these two. A wait whose cause says that
+  another run holds a shared resource needs no question: run the printed command
+  again.
 - A task gets one new dispatch on the fallback model of its agent (the role
   `<agent>-fallback` in `models.json`) before it blocks. The driver issues it
   for the second returned report of a phase, for the implementer status
@@ -112,6 +117,31 @@ the progress ledger and the findings log.
 - `stage.py task accept` appends one line per report to
   `~/.claude/state/node-outcomes.jsonl`: the agent, its model, the phase and
   the outcome. `cycle-stats.py close` shows the shares per agent and model.
+
+### The full checks
+
+The last task of a plan runs the line `Full checks:` of the plan head in place of
+`Checks:`. The push and the pull request follow only after it passed.
+
+- Run `stage.py task checks` with Bash `run_in_background` and
+  `timeout: 7200000`, and wait for its exit notice before you end the turn: the
+  command can run longer than a Bash call in the foreground.
+- `action: wait` with the cause "another run holds a shared resource" (exit code
+  75): run the same command again, each time that it prints this, with no question.
+- A failure starts a fix round, at most two. After the second one, for a task with
+  `Model: orchestrator` and after an accepted stop, the driver prints `action: ask`
+  with the failed command, and the task stays open. Write a question with the
+  options "Run the full checks again" (recommended) and "Stop the work", and
+  `stage.py` decides who answers. When the checks fail again after that answer, the
+  question goes to the owner, with the accept option between these two.
+- "Stop the work" ends the stage with the status `blocked`, and the summary names
+  the failed command. A later `stage.py start execution` runs the full checks again.
+- The driver takes `--accept <N>` for failed full checks only when the owner chose
+  the accept option after this failure. The next `stage.py task checks` then pushes
+  the branch without the full checks.
+
+`stage.py` takes the status `done` of the execution stage only when each task of
+the plan is complete.
 
 ### Decisions the stage settles
 
@@ -391,8 +421,9 @@ has an `- Owner answer:` line or a `- Stage answer:` line. An entry with a
 
 - One branch per plan. `stage.py task checks` pushes it and opens one draft
   pull request into the target repo's default branch once, at the last plan
-  task. At an earlier task it runs the `Checks:` command of the plan head and
-  pushes nothing. Do not push the branch between tasks.
+  task, after the command of `Full checks:` (`Checks:` when the plan head has no
+  such line) passed. At an earlier task it runs the `Checks:` command of the plan
+  head and pushes nothing. Do not push the branch between tasks.
 - The user authorizes the push of the plan branch and the draft pull request
   for every cycle. Never merge, and never mark the pull request ready, without
   a user decision in the current cycle.

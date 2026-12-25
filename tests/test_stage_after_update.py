@@ -6,6 +6,7 @@ import subprocess
 import unittest
 
 from tests import test_plan_update as updates
+from tests import test_stage_answers as answers
 from tests.stage_helpers import PLAN_REL, SPEC_REL, run_stage
 from tests.test_plan_update import BEFORE, FIVE, driver, plan, task
 from tests.test_stage_resume import CONTINUE_PROMPT, DEAD_PID, GRANT_LINE, ResumeCase
@@ -19,6 +20,8 @@ START = f"{CMD} start execution --plan {PLAN_REL}"
 START_REVIEW = f"{CMD} start final-review --plan {PLAN_REL}"
 DEAD = {"status": "running", "runner_pid": DEAD_PID, "claude_pid": DEAD_PID}
 MESSAGE = f"{STAGE_DIR}/final-review-message.md"
+EXECUTION_ENDS = {"write": {**writes("execution", "result", result_file("execution")),
+                            f"{STAGE_DIR}/driver.json": driver(6, "complete")}}
 
 
 class AfterUpdateCase(ResumeCase):
@@ -26,6 +29,7 @@ class AfterUpdateCase(ResumeCase):
     change_spec = updates.UpdateStageTest.change_spec
     finished_plan = updates.UpdateStageTest.finished_plan
     put_driver = updates.UpdateStageTest.put_driver
+    ends = answers.AnswersCase.ends
     steps = updates.UpdateStageTest.steps
     refused = updates.UpdateStageTest.refused
 
@@ -65,12 +69,7 @@ class AfterUpdateCase(ResumeCase):
                               PLAN_REL: after}})
         done = self.start("plan", "--update")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.steps(self.ends("execution"))
-
-    def ends(self, stage: str) -> dict:
-        if stage == "execution":
-            return {"write": writes(stage, "result", result_file(stage))}
-        return {"write": {**writes(stage, "result", result_file(stage, artifacts=[MESSAGE])), MESSAGE: "Done.\n"}}
+        self.steps(EXECUTION_ENDS)
 
     def cycle_next(self) -> str:
         done = run_stage(["cycle", "next", "--spec", SPEC_REL], self.repo, self.home, self.env)
@@ -104,7 +103,7 @@ class ExecutionAfterUpdateTest(AfterUpdateCase):
                                  else "--session-id")
                 self.assertEqual(self.state("execution")["docs"], self.documents())
                 self.interrupt("execution")
-                self.steps(self.ends("execution"))
+                self.steps(EXECUTION_ENDS)
                 self.assertNotIn(SPEC_CHANGED.strip(), self.ran(self.start("execution"))[-1])
 
 

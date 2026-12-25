@@ -15,6 +15,8 @@ OPEN_DRIVER = {
     "issued": {"kind": "resume", "agent": "implementer", "agent_id": "a1"},
     "running": {"task": 4, "agent": "implementer", "kind": "resume", "agent_id": "a1"},
 }
+# A session that ends the stage while a task of the plan is open.
+BLOCKED = writes("execution", "result", result_file("execution", status="blocked"))
 
 
 class SessionPerTaskTest(ResumeCase):
@@ -32,10 +34,10 @@ class SessionPerTaskTest(ResumeCase):
         for grant in (False, True):
             with self.subTest(grant=grant):
                 self.setUp()
-                self.install({"write": {DRIVER: {"task": 2, "session_end": True}}},
-                             {"write": writes("execution", "result", result_file("execution"))})
+                self.install({"write": {DRIVER: {"task": 2, "session_end": True, "tasks": {}}}},
+                             {"write": BLOCKED})
                 done = self.start("execution", *(["--grant-config"] if grant else []))
-                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(done.returncode, 3, done.stderr)
                 first, second = self.calls()
                 old, new = first["argv"][first["argv"].index("--session-id") + 1], self.state("execution")["session_id"]
                 self.assertNotEqual(old, new)
@@ -52,15 +54,15 @@ class SessionPerTaskTest(ResumeCase):
 
     def test_open_task_end_restarts_the_session_once(self):
         self.install({"write": {DRIVER: OPEN_DRIVER}},
-                     {"write": writes("execution", "result", result_file("execution"))})
+                     {"write": BLOCKED})
         done = self.start("execution")
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.returncode, 3, done.stderr)
         first, second = self.calls()
         self.assertEqual(second["argv"][1], "--session-id")
         self.assertNotEqual(second["argv"][2], first["argv"][2])
         self.assertIn(FIRST_PROMPT, second["argv"][-1])
         self.assertIn(f"stage.py task reset --plan {PLAN_REL}", second["argv"][-1])
-        self.assertEqual(self.state("execution")["status"], "done")
+        self.assertEqual(self.state("execution")["status"], "blocked")
         (line,) = self.restart_lines()
         self.assertEqual((line["restart"], line["task"], line["session_id"]), (1, 4, second["argv"][2]))
 
@@ -79,10 +81,10 @@ class SessionPerTaskTest(ResumeCase):
     def test_interrupted_hand_over_starts_the_new_session(self):
         self.put_state("execution", status="running", session_id="sess-old", runner_pid=DEAD_PID,
                        claude_pid=DEAD_PID)
-        (self.folder / "driver.json").write_text(json.dumps({"task": 2, "session_end": True}))
-        self.install({"write": writes("execution", "result", result_file("execution"))})
+        (self.folder / "driver.json").write_text(json.dumps({"task": 2, "session_end": True, "tasks": {}}))
+        self.install({"write": BLOCKED})
         done = self.start("execution")
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.returncode, 3, done.stderr)
         (call,) = self.calls()
         self.assertEqual(call["argv"][1], "--session-id")
         self.assertNotEqual(call["argv"][2], "sess-old")

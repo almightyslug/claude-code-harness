@@ -112,6 +112,16 @@ def owner_kept_closed(state: dict, path: str, task: int | None) -> bool:
     return record is not None and (record["by"], record["label"]) == ("owner", KEEP_CLOSED)
 
 
+def owner_accepted_stop(state: dict, task: int, since: int) -> bool:
+    """Tell whether the owner accepted the stop of the task in an answer from call number since or a later one.
+
+    state is the state of the execution stage.
+    """
+    record = find_answer(state.get("answers", []), stop_matter(task), task)
+    return (record is not None and record["by"] == "owner" and record["call"] >= since
+            and one_line(record["label"] or "").startswith(ACCEPT_STOP))
+
+
 def check_questions(data: object, scene: Scene) -> str | None:
     """Return None for a valid questions file of the stage, else the defect text."""
     if not isinstance(data, dict) or set(data) != {"stage", "questions"}:
