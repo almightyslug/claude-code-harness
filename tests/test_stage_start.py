@@ -144,13 +144,14 @@ class TestApproval(StartCase):
 
     def test_no_stage_goes_on_without_the_approval_of_the_present_spec(self):
         self.install({})
-        rows = [("never approved, start", 7, "start", None), ("changed after the approval, start again", 8, "start", "running"),
-                ("changed after the approval, resume", 8, "resume", "questions")]
+        rows = [("never approved, start", 6, "start", None), ("changed after the approval, start again", 7, "start", "running"),
+                ("changed after the approval, resume", 7, "resume", "questions")]
         for name, closed, verb, status in rows:
             with self.subTest(name):
                 clear_stage_files(self.folder)
                 build_spec_cycle(self.repo, closed)
-                if closed == 8:
+                document = SPEC_REL if closed == 7 else CONTRACT_REL
+                if closed == 7:
                     spec = self.repo / SPEC_REL
                     spec.write_bytes(spec.read_bytes() + b"x")
                 self.put_state("plan", status="done")
@@ -161,7 +162,7 @@ class TestApproval(StartCase):
                     (self.folder / "execution-answers.json").write_text(json.dumps(answers))
                 before = self.snapshot()
                 refused = run_stage([verb, "execution", "--plan", PLAN_REL], self.repo, self.home, self.env)
-                self.assertEqual((refused.returncode, refused.stdout, refused.stderr), (4, "", self.refusal(SPEC_REL)))
+                self.assertEqual((refused.returncode, refused.stdout, refused.stderr), (4, "", self.refusal(document)))
                 self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.calls(), [])
 
@@ -172,7 +173,7 @@ class TestApproval(StartCase):
         self.install({})
         refused = self.start("plan")
         self.assertEqual(refused.returncode, 4)
-        self.assertIn("step 4 (spec format) is open", refused.stderr)
+        self.assertIn("step 3 (spec format) is open", refused.stderr)
         self.put_state("plan", status="done")
         self.install({"write": writes("execution", "result", result_file("execution"))})
         self.assertEqual(self.start("execution").returncode, 0)

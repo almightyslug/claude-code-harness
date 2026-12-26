@@ -103,17 +103,12 @@ _SHORT_PATH_UNREAD = (
     + " The hook could not read the change. Decline, and ask the agent to run short-path.py again."
 )
 _SPEC_APPROVE_TEXTS = {
-    "contract": "this records your approval of the contract of {name}: {count} items. Declining records nothing.",
     "coverage": (
         "this records that the plan stage of {name} may start although Jev returned {count} errors. "
         "Declining records nothing."
     ),
-    "logic-review": (
-        "this records that you decided the findings that are open after round 2 of the logic review "
-        "of {name}. Declining records nothing."
-    ),
     "spec": (
-        "this approves the finished spec of {name}. {change} After this, the plan, the code and the final review "
+        "this approves the contract and the finished spec of {name}. {change} After this, the plan, the code and the final review "
         "follow each other without your approval. They wait for you only when a question comes back, when a "
         "protected file is needed, or when a dangerous security finding needs your decision. If the plan edits "
         "~/.claude, you are asked for that permission at the start of the code and of the final review. "
@@ -933,11 +928,7 @@ def _spec_approve_reason(kind: str, spec_arg: str, cwd: str) -> str:
     name = base[: -len("-design.md")] if base.endswith("-design.md") else base
     shown: object = "?"
     change = plan = ""
-    if kind == "contract":
-        items = _json_object(os.path.join(os.path.dirname(spec), f"{name}-contract.json")).get("items")
-        if isinstance(items, list):
-            shown = len(items)
-    elif kind == "coverage":
+    if kind == "coverage":
         repo = main_repo_root(cwd)
         jev = _json_object(os.path.join(repo, ".superpowers", "stages", name, "spec.json")).get("jev") if repo else None
         errors = jev.get("errors") if isinstance(jev, dict) else None

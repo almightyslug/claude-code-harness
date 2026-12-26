@@ -34,7 +34,7 @@ def stage_repo(path: Path) -> Path:
         target = path / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
-    build_spec_cycle(path, 8)
+    build_spec_cycle(path, 7)
     env = {**os.environ, **GIT_ENV}
     # The owner's global git ignore holds docs/superpowers/.
     subprocess.run(["git", "add", "-f", "docs"], cwd=path, env=env, check=True, capture_output=True)
@@ -197,7 +197,7 @@ def fake_node(folder: Path, stdout: str, stderr: str = "", code: int = 0) -> dic
 
 SPEC_FILES = {
     "spec.json", "spec.lock", "spec-logic-review-1.md", "spec-logic-review-2.md", "spec-ux-review.md",
-    "spec-approved.md",
+    "spec-approved.md", "design-approved.md",
 }
 APPROVAL_TIME = "2026-10-19T10:00:00Z"
 SPEC_BODY = (
@@ -248,7 +248,7 @@ def build_spec_cycle(repo: Path, closed: int, spec_rel: str = SPEC_REL) -> None:
     elif closed == 1:
         commit_profile(repo)
     spec.parent.mkdir(parents=True, exist_ok=True)
-    spec.write_text(SPEC_TEXT if closed >= 7 else SPEC_FOR_THE_USER if closed >= 4 else SPEC_WITHOUT_CHANGE_LINE)
+    spec.write_text(SPEC_TEXT if closed >= 6 else SPEC_FOR_THE_USER if closed >= 3 else SPEC_WITHOUT_CHANGE_LINE)
     contract_data = {"spec": spec_rel, "request": "print X", "items": [APPROVED_ITEM]}
     write_or_remove(contract, json.dumps(contract_data, indent=2) if closed >= 2 else None)
     if not folder.exists():
@@ -256,30 +256,31 @@ def build_spec_cycle(repo: Path, closed: int, spec_rel: str = SPEC_REL) -> None:
         subprocess.run([str(TOOLS / "repo-local-ignore.sh"), ".superpowers/"], cwd=repo, check=True, capture_output=True)
     approvals: dict = {}
     record: dict = {"approvals": approvals}
-    if closed >= 3:
-        approvals["contract"] = {"time": APPROVAL_TIME, "items_sha256": items_hash([APPROVED_ITEM]), "items": [APPROVED_ITEM]}
-    if closed >= 5:
+    write_or_remove(folder / "design-approved.md", "# Design\n" if closed >= 2 else None)
+    if closed >= 4:
         record["jev"] = {
             "spec_sha256": hashlib.sha256(spec.read_bytes()).hexdigest(),
             "contract_sha256": hashlib.sha256(contract.read_bytes()).hexdigest(),
             "missing": 0, "added": 0, "errors": 0,
         }
-    write_or_remove(folder / "spec-logic-review-1.md", "# Review\n\nVerdict: Approve\n" if closed >= 6 else None)
+    write_or_remove(folder / "spec-logic-review-1.md", "# Review\n\nVerdict: Approve\n" if closed >= 5 else None)
     write_or_remove(folder / "spec-logic-review-2.md", None)
     write_or_remove(folder / "spec-ux-review.md", None)
     write_or_remove(folder / "spec-approved.md", None)
     write_or_remove(folder / "spec-of-plan.md", None)
     (folder / "spec.json").write_text(json.dumps(record, indent=2))
-    if closed >= 8:
+    if closed >= 7:
         approve_spec(repo, spec_rel)
 
 
 def approve_spec(repo: Path, spec_rel: str = SPEC_REL) -> None:
-    """Record the approval of the present spec and copy the spec to spec-approved.md."""
+    """Record the approval of the present contract and spec and copy the spec to spec-approved.md."""
     spec = repo / spec_rel
     folder = repo / ".superpowers" / "stages" / spec.name[: -len("-design.md")]
     record = json.loads((folder / "spec.json").read_text())
     spec_hash = hashlib.sha256(spec.read_bytes()).hexdigest()
+    items = json.loads(spec.with_name(spec.name.replace("-design.md", "-contract.json")).read_text())["items"]
+    record["approvals"]["contract"] = {"time": APPROVAL_TIME, "items_sha256": items_hash(items), "items": items}
     record["approvals"]["spec"] = {"time": APPROVAL_TIME, "spec_sha256": spec_hash}
     (folder / "spec.json").write_text(json.dumps(record, indent=2))
     (folder / "spec-approved.md").write_bytes(spec.read_bytes())

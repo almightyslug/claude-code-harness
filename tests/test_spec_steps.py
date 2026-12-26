@@ -27,7 +27,7 @@ FOLDER = f".superpowers/stages/{NAME}"
 PASS = "covered 3, missing 0, added 0, errors 0\n"
 MISSING = "covered 2, missing 1, added 0, errors 0\n"
 STEP_NAMES = (
-    "profile", "contract", "contract approval", "spec format", "coverage", "logic review", "UX review", "spec approval",
+    "profile", "contract", "spec format", "coverage", "logic review", "UX review", "contract approval",
 )
 
 
@@ -46,7 +46,7 @@ def sha256(path: Path) -> str:
 
 
 def header(step: int) -> str:
-    return f"spec step {step} of 8: {STEP_NAMES[step - 1]}"
+    return f"spec step {step} of 7: {STEP_NAMES[step - 1]}"
 
 
 class SpecNextTest(unittest.TestCase):
@@ -77,11 +77,10 @@ class SpecNextTest(unittest.TestCase):
 
     def test_each_step_open_alone(self):
         self.set_jev(MISSING)
-        approvals = {3: "contract", 8: "spec"}
-        for closed in range(8):
+        for closed in range(7):
             with self.subTest(closed=closed):
                 build_spec_cycle(self.repo, closed)
-                if closed == 3:  # The spec is written after the approval of the contract.
+                if closed == 2:  # The spec is written after the contract.
                     self.spec.unlink()
                 step = closed + 1
                 result = self.next()
@@ -89,27 +88,27 @@ class SpecNextTest(unittest.TestCase):
                 lines = out(result)
                 self.assertEqual(lines[0], header(step))
                 self.assertTrue(lines[-1].startswith("action: "), lines[-1])
-                if step in approvals:
-                    self.assertIn(f"stage.py spec approve {approvals[step]} --spec {SPEC_REL} ", lines[-1])
+                if step == 7:
+                    self.assertIn(f"stage.py spec approve spec --spec {SPEC_REL} ", lines[-1])
                 self.assertEqual(self.record()["step"], step)
 
     def test_all_closed(self):
-        build_spec_cycle(self.repo, 8)
+        build_spec_cycle(self.repo, 7)
         result = self.next()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, (
-            "spec stage: all 8 steps are closed\n"
+            "spec stage: all 7 steps are closed\n"
             "action: read ~/.claude/workflow/stages.md, then run: "
             "python3 ~/.claude/tools/stage.py start plan --spec docs/superpowers/specs/2026-10-19-x-design.md\n"
         ))
-        self.assertEqual(self.record()["step"], 9)
+        self.assertEqual(self.record()["step"], 8)
         self.assertFalse((self.fake / "jev-calls.jsonl").exists())
 
     def test_malformed_files(self):
         rows = [
             (1, CONTRACT_REL, "{"),
-            (5, f"{FOLDER}/spec-logic-review-1.md", "# Review\n\nNo issues.\n"),
-            (6, f"{FOLDER}/spec-ux-review.md", "# UX review\n"),
+            (4, f"{FOLDER}/spec-logic-review-1.md", "# Review\n\nNo issues.\n"),
+            (5, f"{FOLDER}/spec-ux-review.md", "# UX review\n"),
         ]
         for closed, rel, content in rows:
             with self.subTest(file=rel):
@@ -119,26 +118,39 @@ class SpecNextTest(unittest.TestCase):
                 self.assertEqual(lines[0], header(closed + 1))
                 self.assertTrue(lines[1].startswith(f"defect: {Path(rel).name}: "), lines[1])
 
-    def test_approved_item_change(self):
-        build_spec_cycle(self.repo, 8)
+    def test_the_contract_waits_for_the_approved_design(self):
+        build_spec_cycle(self.repo, 2)
+        (self.folder / "design-approved.md").unlink()
+        self.assertEqual(out(self.next())[0], header(2))
+
+    def test_an_approved_cycle_of_an_earlier_version_needs_no_design_file(self):
+        build_spec_cycle(self.repo, 7)
+        (self.folder / "design-approved.md").unlink()
+        self.assertEqual(out(self.next())[0], "spec stage: all 7 steps are closed")
+
+    def test_a_changed_contract_item_waits_for_the_one_approval(self):
+        build_spec_cycle(self.repo, 7)
         contract = json.loads(self.contract.read_text())
         contract["items"][0]["check"] = "the tool prints Z"
         self.contract.write_text(json.dumps(contract))
-        self.assertEqual(out(self.next())[:2], [header(3), "item: R1 changed"])
+        self.assertEqual(out(self.next())[:2], [header(7), "item: R1 changed"])
+        approved = run_stage(["spec", "approve", "spec", "--spec", SPEC_REL], self.repo, self.home, self.env)
+        self.assertEqual(approved.returncode, 0, approved.stderr)
+        self.assertEqual(out(self.next())[0], "spec stage: all 7 steps are closed")
 
     def test_coverage_outputs(self):
         flag = "R9 added 0.91 the tool logs Y"
         rows = [
-            ("added", f"{flag}\ncovered 3, missing 0, added 2, errors 0\n", "", 0, False, 6, flag, (0, 2, 0)),
-            ("missing", MISSING, "", 0, False, 5, MISSING.strip(), (1, 0, 0)),
-            ("errors approved", "covered 1, missing 0, added 0, errors 2\n", "", 0, True, 6, None, (0, 0, 2)),
-            ("skip", "jev-check skipped: no key\n", "", 0, False, 5, None, None),
-            ("exit 64", "", "jev-check: item R1 has no check\n", 64, False, 5,
+            ("added", f"{flag}\ncovered 3, missing 0, added 2, errors 0\n", "", 0, False, 5, flag, (0, 2, 0)),
+            ("missing", MISSING, "", 0, False, 4, MISSING.strip(), (1, 0, 0)),
+            ("errors approved", "covered 1, missing 0, added 0, errors 2\n", "", 0, True, 5, None, (0, 0, 2)),
+            ("skip", "jev-check skipped: no key\n", "", 0, False, 4, None, None),
+            ("exit 64", "", "jev-check: item R1 has no check\n", 64, False, 4,
              "defect: jev-check.mjs: item R1 has no check", None),
         ]
         for label, stdout, stderr, code, approved, step, shown, counts in rows:
             with self.subTest(label):
-                build_spec_cycle(self.repo, 4)
+                build_spec_cycle(self.repo, 3)
                 self.set_jev(stdout, stderr, code)
                 hashes = {"spec_sha256": sha256(self.spec), "contract_sha256": sha256(self.contract)}
                 if approved:
@@ -151,35 +163,44 @@ class SpecNextTest(unittest.TestCase):
                 self.assertEqual(self.record().get("jev"), stored)
 
     def test_a_changed_byte_opens_the_coverage_and_then_the_approval(self):
-        build_spec_cycle(self.repo, 8)
+        build_spec_cycle(self.repo, 7)
         self.set_jev(MISSING)
         self.spec.write_bytes(self.spec.read_bytes() + b"x")
-        self.assertEqual(out(self.next())[0], header(5))
+        self.assertEqual(out(self.next())[0], header(4))
         self.set_jev(PASS)
-        self.assertEqual(out(self.next())[0], header(8))
+        self.assertEqual(out(self.next())[0], header(7))
 
     def test_logic_review_rounds(self):
         minor = "## Minor\n\n- N1. A name.\n\nVerdict: Approve with fixes"
         rows = [
-            ("round 1 approves", "Verdict: Approve", None, False, 7),
-            ("round 2 needed", "Verdict: Revise", None, False, 6),
-            ("round 2 revises", "Verdict: Approve with fixes", "Verdict: Revise", False, 6),
-            ("round 2 decided", "Verdict: Revise", "Verdict: Revise", True, 7),
-            ("minor findings only", "Verdict: Revise", minor, False, 7),
-            ("an Important finding", "Verdict: Revise", f"## Important\n\nI1. A gap.\n\n{minor}", False, 6),
+            ("round 1 approves", "Verdict: Approve", None, 6),
+            ("round 2 needed", "Verdict: Revise", None, 5),
+            ("round 2 approves", "Verdict: Revise", "Verdict: Approve", 6),
+            ("minor findings only", "Verdict: Revise", minor, 6),
         ]
-        for label, first, second, approved, step in rows:
+        for label, first, second, step in rows:
             with self.subTest(label):
-                build_spec_cycle(self.repo, 5)
-                for number, text in ((1, first), (2, second)):
-                    if text is not None:
-                        (self.folder / f"spec-logic-review-{number}.md").write_text(f"# Review\n\n{text}\n")
-                if approved:
-                    self.approve("logic-review")
+                build_spec_cycle(self.repo, 4)
+                self.write_reviews(first, second)
                 self.assertEqual(out(self.next())[0], header(step))
 
+    def test_a_finding_open_after_round_2_waits_for_the_owner_at_the_approval(self):
+        build_spec_cycle(self.repo, 6)
+        for second in ("## Important\n\nI1. A gap.\n\nVerdict: Approve with fixes",
+                       "## Important\n\n### I1 - A gap\n\nVerdict: Revise"):
+            with self.subTest(second):
+                self.write_reviews("Verdict: Revise", second)
+                lines = out(self.next())
+                self.assertEqual(lines[0], header(7))
+                self.assertIn(f"open: {FOLDER}/spec-logic-review-2.md", lines)
+
+    def write_reviews(self, first: str, second: str | None) -> None:
+        for number, text in ((1, first), (2, second)):
+            if text is not None:
+                (self.folder / f"spec-logic-review-{number}.md").write_text(f"# Review\n\n{text}\n")
+
     def test_an_approval_waits_for_a_run_that_holds_the_record(self):
-        build_spec_cycle(self.repo, 7)
+        build_spec_cycle(self.repo, 6)
         fd = os.open(self.folder / "spec.lock", os.O_CREAT | os.O_RDWR, 0o600)
         fcntl.flock(fd, fcntl.LOCK_EX)
         holder = threading.Timer(1, os.close, [fd])

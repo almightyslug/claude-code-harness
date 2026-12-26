@@ -50,7 +50,7 @@ def approve(kind: str, spec: str = SPEC_REL) -> str:
 
 def spec_prompt(change: str, plan: str = "") -> str:
     return (
-        f"this approves the finished spec of 2026-10-19-x. {change} After this, the plan, the code and the final "
+        f"this approves the contract and the finished spec of 2026-10-19-x. {change} After this, the plan, the code and the final "
         "review follow each other without your approval. They wait for you only when a question comes back, when a "
         "protected file is needed, or when a dangerous security finding needs your decision. If the plan edits "
         "~/.claude, you are asked for that permission at the start of the code and of the final review. "
@@ -61,7 +61,7 @@ def spec_prompt(change: str, plan: str = "") -> str:
 class BashGuardSpecApproveTest(HookCase):
     def setUp(self):
         super().setUp()
-        build_spec_cycle(self.repo, 5)
+        build_spec_cycle(self.repo, 4)
 
     def call(self, command: str) -> dict:
         return bash_guard_output(command, self.repo, self.home)
@@ -85,14 +85,12 @@ class BashGuardSpecApproveTest(HookCase):
             "this records that the plan stage of 2026-10-19-x may start although Jev returned "
             "2 errors." + TAIL
         )
-        self.assert_asks(approve("contract"),
-                         "this records your approval of the contract of 2026-10-19-x: 1 items." + TAIL)
         self.assert_asks(approve("coverage"), coverage)
 
     def test_a_spec_approval_in_another_form_is_denied(self):
         spec = approve("spec")
         for command in (
-            f"{approve('logic-review')} && {spec}",
+            f"{approve('coverage')} && {spec}",
             f'{STAGE} {APPROVE} spec --spec "$SPEC"',
             f'bash -c "{spec}"',
             approve(f'"$({spec} >/dev/null; echo coverage)"'),
