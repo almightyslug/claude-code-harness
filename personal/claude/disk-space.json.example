@@ -4,6 +4,10 @@
     "removable": [
       { "path": "/tmp/example-app-tests/t_*", "unchanged_hours": 1 },
       { "path": "~/repos/example-app/target", "unchanged_hours": 24 }
-    ]
+    ],
+    "docker": {
+      "images": [{ "name": "example-app-tests", "unchanged_hours": 48 }],
+      "build_cache_hours": 24
+    }
   }
 }

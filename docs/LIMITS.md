@@ -8,20 +8,20 @@ This register lists the numbers that a change added or changed since 2026-12-13.
 - Changed by: nobody
 - Value: 10 steps of `nice` below the priority of the caller - the default step of the command `nice`; the lowest priority is 20 (source: judgement)
 - Shares: none
-- Where: claude/tools/stage.py:134
+- Where: claude/tools/stage.py:137
 - Review: 2026-12-25-stage-priority - not reviewed - the short cycle of this change had no review of its numbers
 
 ### Hours without a change
 - Was: new
 - Exact answer: no tool says whether somebody still needs a folder. The time of the newest change is the only sign that each folder has
 - Caused by: a test or a build that uses the folder now
-- Controls: how long a folder of the list of the owner stays after its last change
+- Controls: how long a folder of the list of the owner stays after its last change, an image after its last build or tag, and the build cache after its last use
 - Changed by: user
-- Default: 24 hours for build folders and 1 hour for test folders in the file of the owner; the field is required, so the code has no default (source: judgement)
+- Default: 24 hours for build folders and the build cache, 48 hours for images and 1 hour for test folders in the file of the owner; the field is required, so the code has no default (source: judgement)
 - Minimum: 1 hour - a shorter time can reach the folder of a test that still runs (source: judgement)
 - Maximum: 720 hours - after 30 days a longer time keeps folders that no work uses (source: judgement)
 - Shares: none
-- Where: claude/tools/_disk_space.py:19
+- Where: claude/tools/_disk_space.py:21
 - Review: 2026-12-25-disk-space - not reviewed - the short cycle of this change had no review of its numbers
 
 ### Levels that count for the age of a folder
@@ -32,7 +32,7 @@ This register lists the numbers that a change added or changed since 2026-12-13.
 - Changed by: nobody
 - Value: 2 levels - the builds of Rust on the machine of the owner change folders on the second level, and a deeper look reads tens of thousands of folders. A run that only reads a build folder, and a build that writes only deeper, such as in `target/<triple>/debug/deps`, do not count as a change (source: measurement)
 - Shares: none
-- Where: claude/tools/_disk_space.py:16
+- Where: claude/tools/_disk_space.py:18
 - Review: 2026-12-25-disk-space - not reviewed - the short cycle of this change had no review of its numbers
 
 ### Lines of a medium fix
@@ -59,15 +59,15 @@ This register lists the numbers that a change added or changed since 2026-12-13.
 
 ### Percent of the disk that must be free
 - Was: new
-- Exact answer: a project can name the point where its tests fail, and the removal must start before that point; no exact distance exists
+- Exact answer: a project can name the point where its tests fail, and a stage must stop before that point; no exact distance exists
 - Caused by: tests and builds that fill the disk
-- Controls: the free part of the disk at which stage.py starts to remove folders and below which no stage session starts
+- Controls: the free part of the disk below which no stage session starts
 - Changed by: user
 - Default: 15 percent in the file of the owner, five points above the limit of 10 percent at which the builds of one project stop; the field is required, so the code has no default (source: judgement)
 - Minimum: 1 percent - below it the check stops nothing (source: judgement)
 - Maximum: 50 percent - a larger value stops each stage on a disk in usual use (source: judgement)
 - Shares: a limit of the project itself on the same disk; the larger value of the two acts first
-- Where: claude/tools/_disk_space.py:18
+- Where: claude/tools/_disk_space.py:20
 - Review: 2026-12-25-disk-space - not reviewed - the short cycle of this change had no review of its numbers
 
 ### Probability of a hint
@@ -91,6 +91,17 @@ This register lists the numbers that a change added or changed since 2026-12-13.
 - Shares: none
 - Where: claude/tools/_progress.py:9
 - Review: 2026-12-21-finding-assessment - accepted - the value of cycle-stats.py stays, and both commands now share one constant
+
+### Seconds for one command of Docker
+- Was: new
+- Exact answer: Docker does not say in advance how long a removal takes
+- Caused by: a Docker that hangs, or a very large build cache
+- Controls: how long the clean-up waits for one command of Docker before the stage goes on without it
+- Changed by: nobody
+- Value: 120 seconds - the removal of 7 GB of build cache on the machine of the owner took less, and a longer wait holds back the stage (source: judgement)
+- Shares: none
+- Where: claude/tools/_disk_space.py:24
+- Review: 2026-12-26-clean-after-each-step - not reviewed - the short cycle of this change had no review of its numbers
 
 ### Tries after a refused proposal
 - Was: new

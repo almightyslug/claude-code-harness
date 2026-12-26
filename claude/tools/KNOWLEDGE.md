@@ -9,7 +9,8 @@
 - the update of a plan after a changed spec: the tasks that stay and the comparison: `claude/tools/_plan_update.py`
 - the sign of progress of a slow command: `claude/tools/_progress.py`
 - the files of a described fix: the start of its round, the proposals, the package of the reviewer and the answers: `claude/tools/_proposals.py`
-- the free disk space before a stage session: the format of the list of the owner, the removal and the text of a stop: `claude/tools/_disk_space.py`
+- the own folder of a stage for temporary files, its path, its life and its removal: `claude/tools/stage.py`
+- the clean-up before, between and after stage sessions: the format of the list of the owner, the removal of old folders, images and build cache of Docker, and the text of a stop for a full disk: `claude/tools/_disk_space.py`
 - explanation of a sandbox permission error on the config folder: `claude/tools/_sandbox_hint.py`
 - the lock and the file helpers of the state files of a cycle folder: `claude/tools/_state.py`
 - the items of a report that the stage settles, their records in the driver state, the log and the focus: `claude/tools/_settled.py`

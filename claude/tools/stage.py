@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -48,7 +51,7 @@ from spec_steps import (  # noqa: E402
     spec_next,
     unapproved,
 )
-from _disk_space import make_room, read_rule  # noqa: E402
+from _disk_space import clean_up, read_rule, shortage  # noqa: E402
 from _assessment import ACCEPT, FIX, LEAVE, RECORD  # noqa: E402
 from _findings_log import (  # noqa: E402
     CLOSED, FIXED, OPEN_AFTER_CAP, OWNER_DECIDED, OWNER_KEPT, OWNER_QUESTION, SECURITY_QUESTION, STAGE_DECIDED,
@@ -352,9 +355,15 @@ def state_label(state: dict | None) -> str:
 
 def runs_stage(cycle: Cycle, copy: Path) -> bool:
     """Tell whether a stage of the repository of a working copy runs; the repository of the cycle always counts."""
-    root = copy if (copy / ".git").is_dir() else Path(main_repo_root(str(copy)) or copy)
-    if root == cycle.root:
-        return True
+    root = repo_of(copy)
+    return root == cycle.root or has_running_stage(root)
+
+
+def repo_of(copy: Path) -> Path:
+    return copy if (copy / ".git").is_dir() else Path(main_repo_root(str(copy)) or copy)
+
+
+def has_running_stage(root: Path) -> bool:
     states = [load_json(path)[0] for stage in STAGES
               for path in (root / ".superpowers" / "stages").glob(f"*/{stage}.json")]
     return any(not isinstance(state, dict) or state_label(state) == "running" for state in states)
@@ -1006,17 +1015,57 @@ def log_record(cycle: Cycle, stage: str, record: dict) -> None:
 
 
 def check_disk(cycle: Cycle, stage: str) -> None:
-    """Free space from the list of the owner; raise Refusal when the disk stays too full or the list has a defect."""
+    """Remove what the list of the owner names; raise Refusal when the disk is too full or the list has a defect."""
     try:
-        rule = read_rule(home_dir() / ".claude" / "disk-space.json", cycle.root)
+        rule = read_rule(disk_list(), cycle.root)
     except ValueError as error:
         raise Refusal(str(error)) from error
     if rule is None:
         return
-    shortage = make_room(rule, cycle.root, lambda copy: runs_stage(cycle, copy),
-                         lambda record: log_record(cycle, stage, record))
-    if shortage:
-        raise Refusal(shortage)
+    left = clean_up(rule, cycle.root, lambda copy: runs_stage(cycle, copy),
+                    lambda record: log_record(cycle, stage, record))
+    text = shortage(rule, cycle.root, left)
+    if text:
+        raise Refusal(text)
+
+
+def clean_after(cycle: Cycle, stage: str) -> None:
+    """Remove what the list of the owner names after a stage; a failure leaves the result of the stage as it is."""
+    try:
+        rule = read_rule(disk_list(), cycle.root)
+        if rule is not None:
+            clean_up(rule, cycle.root, lambda copy: has_running_stage(repo_of(copy)),
+                     lambda record: log_record(cycle, stage, record))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"stage.py: the clean-up after the stage did not finish: {error}", file=sys.stderr)
+
+
+def disk_list() -> Path:
+    return home_dir() / ".claude" / "disk-space.json"
+
+
+def temp_folder(cycle: Cycle, stage: str) -> Path:
+    """Return the folder for the temporary files of a stage; its path is short, because it holds Unix sockets."""
+    name = hashlib.sha256(f"{cycle.folder}/{stage}".encode()).hexdigest()[:8]
+    return Path(os.path.realpath("/tmp")) / "claude" / name
+
+
+def make_temp_folder(cycle: Cycle, stage: str) -> Path:
+    folder = temp_folder(cycle, stage)
+    folder.parent.mkdir(exist_ok=True)
+    with suppress(FileExistsError):
+        folder.mkdir(mode=0o700)
+    found = folder.lstat()
+    if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
+        raise PermissionError(f"{folder} is not a folder of this user")
+    return folder
+
+
+def remove_temp_folder(cycle: Cycle, stage: str) -> None:
+    folder = temp_folder(cycle, stage)
+    shutil.rmtree(folder, ignore_errors=True)
+    if os.path.lexists(folder):
+        print(f"stage.py: some temporary files stay in {folder}", file=sys.stderr)
 
 
 def home_dir() -> Path:
@@ -1073,10 +1122,11 @@ def run_claude(
     code: int | None = None
     with open(out_path, "wb") as out, open(err_path, "wb") as err:
         try:
+            temp = str(make_temp_folder(cycle, stage))
             proc = subprocess.Popen(
                 command, cwd=cycle.root, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
                 pass_fds=(lock_fd,), start_new_session=True,
-                env={**os.environ, STAGE_SESSION_VAR: state["session_id"]},
+                env={**os.environ, STAGE_SESSION_VAR: state["session_id"], "CLAUDE_CODE_TMPDIR": temp, "TMPDIR": temp},
             )
         except OSError as error:
             err.write(f"{START_FAILED}claude did not start: {error}".encode())
@@ -1170,6 +1220,8 @@ def settle(cycle: Cycle, stage: str, state: dict, status: str, reason: str | Non
     state.pop("runner_pid", None)
     state.pop("claude_pid", None)
     write_state(cycle, stage, state)
+    if status != "questions":  # the same session goes on after the answers
+        remove_temp_folder(cycle, stage)
     print(report(cycle, stage), end="")
     return EXIT_CODES[status]
 
@@ -1377,7 +1429,13 @@ def malformed_request(cycle: Cycle, stage: str, reason: str | None) -> str:
 
 
 def run_call(cycle: Cycle, stage: str, state: dict, prompt: str, lock_fd: int, resume: bool) -> int:
-    """Run the calls of a session until the stage settles and return the exit code of the command."""
+    """Run the calls of a session until the stage settles, clean up, and return the exit code of the command."""
+    code = run_calls(cycle, stage, state, prompt, lock_fd, resume)
+    clean_after(cycle, stage)
+    return code
+
+
+def run_calls(cycle: Cycle, stage: str, state: dict, prompt: str, lock_fd: int, resume: bool) -> int:
     error_retried = False
     restarts = 0
     while True:
@@ -1391,6 +1449,7 @@ def run_call(cycle: Cycle, stage: str, state: dict, prompt: str, lock_fd: int, r
         if not error:
             state["limit_waits"] = 0
         if ends_session(cycle, stage):
+            remove_temp_folder(cycle, stage)
             try:
                 check_disk(cycle, stage)
             except Refusal as shortage:
@@ -1436,6 +1495,7 @@ def continue_interrupted(cycle: Cycle, stage: str, state: dict, lock_fd: int, ne
     news starts the first message after a change of the documents; an output from before the change does not count.
     """
     if ends_session(cycle, stage):
+        remove_temp_folder(cycle, stage)
         return run_call(cycle, stage, state, news + next_task_session(cycle, stage, state), lock_fd, resume=False)
     settles = has_output(cycle, stage) and not news
     text = conclude(cycle, stage, state) if settles else with_answers(state, CONTINUE_PROMPT)
@@ -1487,6 +1547,7 @@ def start(cycle: Cycle, stage: str, grant_config: bool, restart: bool, update: b
             return continue_interrupted(cycle, stage, previous, lock_fd, news)
         if update:
             prepare_update(cycle, previous)
+        remove_temp_folder(cycle, stage)
         prompt = news + build_prompt(cycle, stage, grant_config, update)
         state = new_state(cycle, grant_config, previous, not (restart or begins), update)
         step = first_step(cycle, stage)
@@ -1607,6 +1668,7 @@ def stop(cycle: Cycle, stage: str) -> int:
         state.pop("runner_pid", None)
         state.pop("claude_pid", None)
         write_state(cycle, stage, state)
+        remove_temp_folder(cycle, stage)
         print(report(cycle, stage), end="")
         return 0
     finally:

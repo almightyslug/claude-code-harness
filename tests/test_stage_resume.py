@@ -140,6 +140,17 @@ class TestResume(ResumeCase):
         self.assertEqual(self.state("plan")["status"], "done")
         self.assertEqual(self.state("plan")["calls"], 2)
 
+    def test_the_temporary_files_stay_until_the_owner_answered(self):
+        self.install({"write": writes("plan", "questions", questions_file("plan"))},
+                     {"write": writes("plan", "result", result_file("plan"))})
+        self.waiting(answers=[earlier_answer()])
+        for status, files in (("questions", []), ("done", ["left-0"])):
+            self.answer(json.dumps({"answers": {"date-format": {"option": 1}}}))
+            done = self.resume()
+            self.assertEqual(self.state("plan")["status"], status, done.stderr)
+            self.assertEqual(self.calls()[-1]["temp_files"], files)
+        self.assertFalse(Path(self.calls()[-1]["temp"]).exists())
+
     def test_resume_refusals(self):
         self.install({})
         (first,) = questions_file("plan")["questions"]
@@ -343,6 +354,7 @@ class TestStop(ResumeCase):
         self.assertEqual(state["status"], "failed")
         self.assertEqual(state["reason"], "stopped by the owner")
         self.assertTrue(state["ended"])
+        self.assertFalse(Path(self.calls()[0]["temp"]).exists())
 
     def test_stop_refuses_when_the_lock_is_free(self):
         self.install({})
