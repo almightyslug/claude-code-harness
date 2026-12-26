@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from pathlib import Path
 
 from tests.stage_helpers import PLAN_REL
 from tests.test_stage_resume import DEAD_PID, ResumeCase
@@ -44,6 +45,8 @@ class SessionPerTaskTest(ResumeCase):
                 self.assertEqual(second["argv"][second["argv"].index("--session-id") + 1], new)
                 self.assertIn(FIRST_PROMPT, second["argv"][-1])
                 self.assertEqual((second["stage_session"], self.state("execution")["calls"]), (new, 2))
+                self.assertEqual((second["temp"], second["claude_temp"], second["temp_files"]), (first["temp"],) * 2 + ([],))
+                self.assertFalse(Path(second["temp"]).exists())
                 self.assertFalse(self.driver()["session_end"])
                 self.assertEqual(self.grant(new).exists(), grant)
                 self.assertEqual("--add-dir" in second["argv"], grant)

@@ -1,4 +1,4 @@
-"""Tests for the disk check of stage.py: what it removes, what stays and when no session starts."""
+"""Tests for the clean-up of stage.py: what it removes, what stays and when no session starts."""
 from __future__ import annotations
 
 import json
@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from tests.helpers import TOOLS, git_repo
@@ -14,17 +15,33 @@ from tests.stage_helpers import PLAN_REL, SPEC_REL, stage_env
 from tests.test_stage_start import STAGE_DIR, StartCase, result_file, tmp_dir, writes
 
 HOUR = 3600
-# A disk of 1000 GB with 50 percent free, less the percent of each path of FAKE_DISK that exists.
+# A disk of 1000 GB with 50 percent free, less the percent of each path of FAKE_DISK that exists; null breaks the disk.
 RUN_WITH_FAKE_DISK = """
 import json, os, runpy, shutil, sys
 from types import SimpleNamespace
 taken = json.loads(os.environ["FAKE_DISK"])
 def disk_usage(path):
-    used = 50 + sum(percent for name, percent in taken.items() if os.path.lexists(name))
+    parts = [percent for name, percent in taken.items() if os.path.lexists(name)]
+    if None in parts:
+        raise OSError("No space left on device")
+    used = 50 + sum(parts)
     return SimpleNamespace(total=10**12, used=used * 10**10, free=(100 - used) * 10**10)
 shutil.disk_usage = disk_usage
 sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+FAKE_DOCKER = """#!{python}
+import json, os, sys
+folder = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(folder, "docker-calls"), "a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
+if os.path.exists(os.path.join(folder, "docker-is-down")):
+    sys.exit("Cannot connect to the Docker daemon")
+images = json.load(open(os.path.join(folder, "docker-images")))
+if sys.argv[1:3] == ["image", "ls"]:
+    print("\\n".join(images))
+if sys.argv[1:3] == ["image", "inspect"]:
+    print(json.dumps(images[sys.argv[-1]]))
 """
 
 
@@ -77,12 +94,53 @@ class DiskSpaceTest(StartCase):
             self.assertTrue(path.exists(), path)
         self.assertEqual(len(self.calls()), 1)
 
-    def test_removal_ends_at_the_limit(self):
-        older, newer = self.folder_of(self.disk / "t_a", 5, 20), self.folder_of(self.disk / "t_b", 3, 20)
-        later = self.folder_of(self.disk / "later", 9)
-        self.allow((f"{self.disk}/t_*", 1), (str(later), 1))
+    def test_an_old_folder_goes_also_when_much_space_is_free(self):
+        old = self.folder_of(self.disk / "t_old", 3)
+        self.allow((f"{self.disk}/t_*", 1))
         self.assertEqual(self.start("plan").returncode, 0)
-        self.assertEqual([path.exists() for path in (older, newer, later)], [False, True, True])
+        self.assertFalse(old.exists())
+
+    def docker(self, **images: tuple[float, float]) -> Path:
+        """Put a docker on the path; an image of `tools` has the hours since its creation and since its last tag."""
+        folder = tmp_dir(self)
+        program = folder / "docker"
+        program.write_text(FAKE_DOCKER.format(python=sys.executable))
+        program.chmod(0o755)
+        now = datetime.now().astimezone()
+        (folder / "docker-images").write_text(json.dumps(
+            {f"tools:{tag}": [(now - timedelta(hours=age)).isoformat() for age in ages] for tag, ages in images.items()}))
+        self.env["PATH"] = f"{folder}:{self.env.get('PATH', os.environ['PATH'])}"
+        return folder / "docker-calls"
+
+    def test_old_images_and_the_old_build_cache_go_before_and_after_the_stage(self):
+        calls = self.docker(old=(90, 49), new=(47, 47), built_again=(90, 1))
+        self.allow(docker={"images": [{"name": "tools", "unchanged_hours": 48}], "build_cache_hours": 24})
+        done = self.start("plan")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        removals = [line for line in calls.read_text().splitlines() if not line.startswith(("image ls", "image inspect"))]
+        self.assertEqual(removals, ["image rm tools:old", "builder prune --all --force --filter until=24h"] * 2)
+
+    def test_an_old_build_folder_of_the_own_repository_goes_after_the_stage(self):
+        built = self.folder_of(self.repo / "target", 30)
+        self.allow((str(built), 24))
+        self.assertEqual(self.start("plan").returncode, 0)
+        self.assertFalse(built.exists())
+
+    def test_a_failed_clean_up_after_the_stage_leaves_its_result(self):
+        self.taken[str(self.repo / "broken")] = None
+        self.install({"write": {**writes("plan", "result", result_file("plan")), "broken": "x"}})
+        self.allow((f"{self.disk}/t_*", 1))
+        done = self.start("plan")
+        self.assertEqual((done.returncode, self.state("plan")["status"]), (0, "done"), done.stderr)
+        self.assertIn("did not finish: No space left on device", done.stderr)
+
+    def test_a_docker_that_does_not_answer_stops_no_stage(self):
+        calls = self.docker()
+        (calls.parent / "docker-is-down").touch()
+        self.allow(docker={"images": [{"name": "tools", "unchanged_hours": 48}], "build_cache_hours": 24})
+        done = self.start("plan")
+        self.assertEqual((done.returncode, len(self.calls())), (0, 1), done.stderr)
+        self.assertIn("Cannot connect to the Docker daemon", (self.folder / "plan.log").read_text())
 
     def test_full_disk_refuses_the_start_and_names_what_stays(self):
         self.install({})
@@ -140,7 +198,8 @@ class DiskSpaceTest(StartCase):
 
     def test_defect_in_the_list_stops_the_command_and_removes_nothing(self):
         old = self.folder_of(self.disk / "t_old", 3, 40)
-        for field, value in (("max_age", 3), ("min_free_percent", 51)):
+        for field, value in (("max_age", 3), ("min_free_percent", 51),
+                             ("docker", {"images": [{"name": "--force", "unchanged_hours": 1}], "build_cache_hours": 1})):
             with self.subTest(field=field):
                 self.allow((f"{self.disk}/t_*", 1), **{field: value})
                 refused = self.start("plan")

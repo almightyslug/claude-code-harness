@@ -103,6 +103,11 @@ class StartCase(unittest.TestCase):
         self.work = tmp_dir(self)
         self.folder = self.repo / STAGE_DIR
         self.env: dict = {}
+        self.addCleanup(self.remove_temp_folders)
+
+    def remove_temp_folders(self) -> None:
+        for call in self.calls():
+            shutil.rmtree(call["temp"], ignore_errors=True)
 
     def install(self, *steps: dict) -> None:
         self.env = fake_claude(self.work, list(steps))

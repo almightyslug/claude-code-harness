@@ -42,7 +42,7 @@ After each exit, run `stage.py show <stage> (--spec <spec> | --plan <plan>)`. `s
 
 ## The disk is full
 
-Before a session starts, `stage.py` frees disk space from the list of the owner in `~/.claude/disk-space.json`. When this is not enough, `start` and `resume` exit with `4`, and an execution stage ends `blocked` after a plan task. The text starts with "Only <n> percent of the disk is free" and names what takes the space.
+Each stage has its own folder for temporary files below `/tmp/claude`, in `$TMPDIR` of its session. `stage.py` removes this folder after each plan task and at the end of the stage; it stays while the stage waits for an answer of the owner. Before each session and at the end of a stage, `stage.py` also removes the old folders, images and build cache that the owner lists in `~/.claude/disk-space.json`. When the disk is still too full before a session, `start` and `resume` exit with `4`, and an execution stage ends `blocked` after a plan task. The text starts with "Only <n> percent of the disk is free" and names what takes the space.
 
 1. Give the owner the whole text, in the language of the owner.
 2. Ask the owner before you delete anything: `stage.py` already removed what the list permits.

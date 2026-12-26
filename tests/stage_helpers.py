@@ -93,10 +93,14 @@ record = {{
     "stdin_devnull": os.path.samestat(os.fstat(0), os.stat(os.devnull)),
     "stage_session": os.environ.get("HARNESS_STAGE_SESSION"),
     "pgid": os.getpgid(0),
+    "temp": os.environ["TMPDIR"],
+    "claude_temp": os.environ["CLAUDE_CODE_TMPDIR"],
+    "temp_files": sorted(os.listdir(os.environ["TMPDIR"])),
     "files": {{p: os.path.exists(p) for p in step.get("expect_files", [])}},
 }}
 with open(calls, "a") as handle:
     handle.write(json.dumps(record) + "\\n")
+os.makedirs(os.path.join(os.environ["TMPDIR"], f"left-{{n}}", "deep"), exist_ok=True)
 
 if step.get("transcript", True):
     for flag in ("--session-id", "--resume"):
