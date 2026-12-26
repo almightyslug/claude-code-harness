@@ -14,7 +14,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { installSandboxHint } from "./_sandbox_hint.mjs";
 
-const ID_PATTERNS = { requirement: /^R\d+$/, decision: /^D\d+$/ };
+const ID_PATTERNS = { requirement: /^R\d+$/, decision: /^D\d+$/, addition: /^A\d+$/ };
 
 /** A bad command line or an invalid input file. The CLI exits 64. */
 class UsageError extends Error {}
@@ -232,7 +232,7 @@ function firstLine(sectionText) {
 
 /** Ask Jev one coverage question per contract item and one addition question per spec section. */
 export async function checkSpec({ specText, contract, ask, maxTokens = MAX_TOKENS }) {
-	const decisions = contract.items.filter((item) => item.kind === "decision").map((item) => item.check);
+	const decisions = contract.items.filter((item) => item.kind !== "requirement").map((item) => item.check);
 	const fixedAdditionTokens = estimateTokens(
 		JSON.stringify({ request: contract.request, decisions, section: "" }) + ADDITION_INSTRUCTIONS,
 	);

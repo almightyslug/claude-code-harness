@@ -138,13 +138,16 @@ test("checkSpec flags missing items below 0.3 and added sections at 0.5", async 
 		[isAddition("## Extras"), 0.5],
 		[isAddition("## Delivery"), 0.49],
 	]);
-	const result = await checkSpec({ specText: SPEC, contract: CONTRACT, ask });
+	const added = { id: "A1", kind: "addition", source: "s", check: "The document specifies an email." };
+	const contract = { ...CONTRACT, items: [...CONTRACT.items, added] };
+	const result = await checkSpec({ specText: SPEC, contract, ask });
 	assert.deepEqual(
 		result.coverage.map((row) => [row.id, row.flag]),
 		[
 			["R1", "covered"],
 			["R2", "missing"],
 			["D1", "covered"],
+			["A1", "missing"],
 		],
 	);
 	assert.deepEqual(
@@ -158,7 +161,7 @@ test("checkSpec flags missing items below 0.3 and added sections at 0.5", async 
 	assert.equal(result.additions[2].firstLine, "The tool also sends an email.");
 	const addition = ask.calls.find((call) => call.instructions === ADDITION_INSTRUCTIONS);
 	assert.equal(addition.state.request, CONTRACT.request);
-	assert.deepEqual(addition.state.decisions, ["The document specifies that the check never blocks."]);
+	assert.deepEqual(addition.state.decisions, ["The document specifies that the check never blocks.", added.check]);
 });
 
 test("checkSpec checks coverage per section over the limit and keeps the maximum", async () => {

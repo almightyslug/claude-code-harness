@@ -18,7 +18,7 @@ sys.path.insert(0, str(TOOLS.parent / "hooks"))
 from _paths import main_repo_root  # noqa: E402
 
 STEP_NAMES = (
-    "profile", "contract", "contract approval", "spec format", "coverage", "logic review", "UX review", "spec approval",
+    "profile", "contract", "spec format", "coverage", "logic review", "UX review", "contract approval",
 )
 ALL_CLOSED = len(STEP_NAMES) + 1
 SPEC_SUFFIX = "-design.md"
@@ -26,16 +26,18 @@ RECORD_NAME = "spec.json"
 LOCK_NAME = "spec.lock"
 REVIEW_1, REVIEW_2 = "spec-logic-review-1.md", "spec-logic-review-2.md"
 UX_REPORT = "spec-ux-review.md"
+DESIGN_APPROVED = "design-approved.md"
 APPROVE = "Verdict: Approve"
 APPROVE_WITH_FIXES = "Verdict: Approve with fixes"
-VERDICTS = (APPROVE, APPROVE_WITH_FIXES, "Verdict: Revise")
+REVISE = "Verdict: Revise"
+VERDICTS = (APPROVE, APPROVE_WITH_FIXES, REVISE)
 OPEN_SECTION = re.compile(r"^#+\s*(Critical|Important)\b")
 CHANGE_LABEL = re.compile(r"^User-visible change:.*$", re.M)
 CHANGE_LINE = re.compile(r"^User-visible change: (yes|no)\s*$", re.M)
 COUNTS_LINE = re.compile(r"^covered (\d+), missing (\d+), added (\d+), errors (\d+)$")
 SKIP_PREFIX = "jev-check skipped:"
 JEV_ERROR_PREFIX = "jev-check: "
-APPROVAL_KINDS = ("contract", "coverage", "logic-review", "spec")
+APPROVAL_KINDS = ("coverage", "spec")
 SPEC_APPROVED = "spec-approved.md"
 SPEC_OF_PLAN = "spec-of-plan.md"
 ADDED_NOTE = 'note: act on each added flag as the contract skill says, section "4. Act on each flag"'
@@ -45,17 +47,9 @@ ACTION_PROFILE = (
     "run the project-profile skill."
 )
 ACTION_CONTRACT = (
-    "After the owner approves the design, run the contract skill, step 1: write {name}-contract.json."
-)
-ACTION_CONTRACT_FIRST = (
-    "Show the owner the contract items, then run: "
-    "python3 ~/.claude/tools/stage.py spec approve contract --spec {spec} "
-    "The native prompt of that command is the owner's approval; ask no choice form about the contract."
-)
-ACTION_CONTRACT_LATER = (
-    "Show the owner only the items listed above, then run: "
-    "python3 ~/.claude/tools/stage.py spec approve contract --spec {spec} "
-    "The native prompt of that command is the owner's approval; ask no choice form about the contract."
+    "After the owner approves the design, save the text that the owner approved word for word as "
+    "{folder}/" + DESIGN_APPROVED + ". Then run the contract skill, step 1: write {name}-contract.json. "
+    "The owner approves the contract after the reviews of the spec."
 )
 ACTION_SPEC_FORMAT = "Write or fix the spec. Defects of spec-check.py are listed above."
 ACTION_COVERAGE_MISSING = (
@@ -71,39 +65,44 @@ ACTION_COVERAGE_SKIP = (
     "that Jev is unavailable and that the plan stage waits for the coverage check. Run this command again later."
 )
 ACTION_JEV_FAILED = "Fix the cause that the defect line names, then run this command again."
+TAKE_FINDINGS = (
+    "Ask the owner nothing: take the proposed fix of each finding, as the contract skill says, "
+    'section "6. Take the findings".'
+)
 ACTION_REVIEW_1 = (
     "Dispatch subagent_type spec-logic-reviewer with model opus; the prompt gives the spec path and the "
-    "contract path. Save its report as {folder}/spec-logic-review-1.md. Tell the owner each finding and "
-    "its fix in plain words; fix each Minor finding in the spec without a question."
+    "contract path. Save its report as {folder}/spec-logic-review-1.md. " + TAKE_FINDINGS
 )
 ACTION_REVIEW_2 = (
     "Fix every Critical and Important finding of round 1 in the spec, then dispatch the reviewer again and "
-    "save its report as {folder}/spec-logic-review-2.md. Tell the owner each finding and its fix in plain "
-    "words; fix each Minor finding in the spec without a question."
-)
-ACTION_REVIEW_DECISION = (
-    "Ask the owner about each open Critical and Important finding with the question tool. "
-    "Then run: python3 ~/.claude/tools/stage.py spec approve logic-review --spec {spec}"
+    "save its report as {folder}/spec-logic-review-2.md. Ask the owner nothing: fix each Minor finding of round 2 "
+    "in the spec, and keep each Critical and Important one for the first group of the message to the owner, "
+    'as the contract skill says, section "7. Show the contract to the user".'
 )
 ACTION_UX_YES = (
     "Dispatch subagent_type spec-ux-reviewer with model opus; the prompt gives the spec path, the repo path "
-    "and the report path {folder}/spec-ux-review.md. Show the findings to the owner with the question tool. "
-    "Write each accepted finding into the spec and into the contract as a decision."
+    "and the report path {folder}/spec-ux-review.md. " + TAKE_FINDINGS
 )
 PLAN_EXISTS = (
     "A plan for the earlier version exists. After this approval only the tasks that the change affects "
     "are written again. The finished tasks stay."
 )
 ACTION_SPEC_CHANGED = (
-    "The spec changed after your approval. Show the owner what is different from {folder}/" + SPEC_APPROVED + ". "
+    "The contract or the spec changed after the approval of the owner. "
+    "In one message, show the owner only the items listed above and what is different from "
+    "{folder}/" + SPEC_APPROVED + ". "
 )
 ACTION_PLAN_EXISTS = f'In the message, also say: "{PLAN_EXISTS}" '
 ACTION_SPEC_APPROVAL = (
-    "In one message, tell the owner in plain words what the spec changes, list each decision of the spec that "
-    "the contract does not hold, and name the path of the spec: {spec} End the message with: "
+    "In one message, show the owner the whole contract as the contract skill says, section "
+    '"7. Show the contract to the user". '
+)
+ACTION_ASK_APPROVAL = (
+    "Name the path of the spec: {spec} End the message with: "
     '"Read it and ask what you want. Say when I may open the approval prompt." '
     "After the reply of the owner, run: "
     "python3 ~/.claude/tools/stage.py spec approve spec --spec {spec} "
+    "It records the approval of the contract and of the spec. "
     "The native prompt of that command is the owner's approval; ask no choice form about it. "
     "When the owner declines the prompt, ask in the chat what to change, and run spec next after the change. "
     "With no change, wait at this step."
@@ -347,7 +346,7 @@ def jev_failure(proc: subprocess.CompletedProcess) -> str:
 
 
 class Steps:
-    """The checks of the eight steps; each returns None for a closed step."""
+    """The checks of the steps; each returns None for a closed step."""
 
     def __init__(self, cycle: SpecCycle, record: dict, run_jev: bool):
         self.cycle = cycle
@@ -360,7 +359,7 @@ class Steps:
         return text.format(name=cycle.name, spec=cycle.spec_arg, folder=f".superpowers/stages/{cycle.name}", **extra)
 
     def profile(self) -> OpenStep | None:
-        if self.contract() is None:
+        if read_listing(self.cycle.contract, "items")[0] is not None:
             return None
         profile = str(self.cycle.root / "project-profile.yaml")
         check = [sys.executable, str(TOOLS / "edge-questions.py"), "validate", profile]
@@ -370,20 +369,11 @@ class Steps:
 
     def contract(self) -> OpenStep | None:
         contract, defect = read_listing(self.cycle.contract, "items")
-        if contract is not None:
+        has_design = (self.cycle.folder / DESIGN_APPROVED).is_file()
+        # A contract that the owner approved needs no comparison with the first design.
+        if contract is not None and (has_design or approval_of(self.record, "contract")):
             return None
         return OpenStep(file_defects(self.cycle.contract, defect), self.fill(ACTION_CONTRACT))
-
-    def contract_approval(self) -> OpenStep | None:
-        contract, _ = read_listing(self.cycle.contract, "items")
-        items = contract["items"]
-        approval = approval_of(self.record, "contract")
-        if approval.get("items_sha256") == items_sha256(items):
-            return None
-        if not approval:
-            return OpenStep([], self.fill(ACTION_CONTRACT_FIRST))
-        self.info += item_changes(approval.get("items"), items)
-        return OpenStep([], self.fill(ACTION_CONTRACT_LATER))
 
     def spec_format(self) -> OpenStep | None:
         proc = run_tool([sys.executable, str(TOOLS / "spec-check.py"), str(self.cycle.spec)], self.cycle.root)
@@ -439,11 +429,9 @@ class Steps:
         second, defect = read_verdict(folder / REVIEW_2)
         if second is None:
             return OpenStep(file_defects(folder / REVIEW_2, defect), self.fill(ACTION_REVIEW_2))
-        if second == APPROVE or "logic-review" in as_dict(self.record.get("approvals")):
-            return None
-        if second == APPROVE_WITH_FIXES and not has_open_findings(folder / REVIEW_2):
-            return None
-        return OpenStep([], self.fill(ACTION_REVIEW_DECISION))
+        if second == REVISE or (second == APPROVE_WITH_FIXES and has_open_findings(folder / REVIEW_2)):
+            self.info.append(self.fill("open: {folder}/" + REVIEW_2))
+        return None
 
     def ux_review(self) -> OpenStep | None:
         if user_visible_change(self.cycle.spec) == "no":
@@ -457,21 +445,25 @@ class Steps:
         return OpenStep([f"{UX_REPORT}: {line}" for line in text_lines(proc.stdout)], self.fill(ACTION_UX_YES))
 
     def spec_approval(self) -> OpenStep | None:
-        approved = approved_spec(self.record)
-        if approved == file_sha256(self.cycle.spec):
+        if unapproved(self.cycle, self.record) is None:
             return None
-        action = ACTION_SPEC_CHANGED if approved else ""
+        contract, _ = read_listing(self.cycle.contract, "items")
+        approval = approval_of(self.record, "contract")
+        if approval:
+            self.info += item_changes(approval.get("items"), contract["items"])
+        approved = approved_spec(self.record)
+        action = ACTION_SPEC_CHANGED if approved else ACTION_SPEC_APPROVAL
         if has_earlier_plan(self.cycle.folder, self.cycle.spec):
             action += ACTION_PLAN_EXISTS
-        return OpenStep([], self.fill(action + ACTION_SPEC_APPROVAL))
+        return OpenStep([], self.fill(action + ACTION_ASK_APPROVAL))
 
 
 def evaluate(cycle: SpecCycle, record: dict, run_jev: bool) -> Evaluation:
     """Return the first open step; with run_jev True a Jev run updates record["jev"] in place."""
     steps = Steps(cycle, record, run_jev)
     checks = (
-        steps.profile, steps.contract, steps.contract_approval, steps.spec_format,
-        steps.coverage, steps.logic_review, steps.ux_review, steps.spec_approval,
+        steps.profile, steps.contract, steps.spec_format, steps.coverage,
+        steps.logic_review, steps.ux_review, steps.spec_approval,
     )
     for number, check in enumerate(checks, 1):
         found = check()
@@ -530,10 +522,7 @@ def count(jev: dict, key: str) -> int | None:
 
 def refuse_approval(cycle: SpecCycle, record: dict, kind: str) -> None:
     """Raise Refusal when the condition of the approval does not hold."""
-    if kind == "contract":
-        if evaluate(cycle, record, run_jev=False).step <= STEP_NAMES.index("contract approval"):
-            raise Refusal("no contract to approve")
-    elif kind == "coverage":
+    if kind == "coverage":
         jev = as_dict(record.get("jev"))
         try:
             current = jev.get("spec_sha256") == file_sha256(cycle.spec) and jev.get("contract_sha256") == file_sha256(cycle.contract)
@@ -541,14 +530,10 @@ def refuse_approval(cycle: SpecCycle, record: dict, kind: str) -> None:
             current = False
         if not (current and count(jev, "missing") == 0 and (count(jev, "errors") or 0) > 0):
             raise Refusal("the coverage check has no open error")
-    elif kind == "spec":
+    else:
         result = evaluate(cycle, record, run_jev=False)
         if result.step < len(STEP_NAMES):
             raise Refusal(open_step_line(result))
-    else:
-        verdict, _ = read_verdict(cycle.folder / REVIEW_2)
-        if verdict is None or verdict == APPROVE:
-            raise Refusal("round 2 of the logic review has no open verdict")
 
 
 def keep_approved_spec(cycle: SpecCycle, record: dict) -> str:
@@ -575,15 +560,14 @@ def approve(kind: str, spec_arg: str, cwd: Path) -> int:
         record, _ = read_record(cycle)
         refuse_approval(cycle, record, kind)
         entry: dict = {"time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
-        if kind == "contract":
+        approvals = as_dict(record.get("approvals"))
+        if kind == "coverage":
+            entry.update(spec_sha256=file_sha256(cycle.spec), contract_sha256=file_sha256(cycle.contract))
+        else:
             contract, _ = read_listing(cycle.contract, "items")
             items = contract["items"]
-            entry.update(items_sha256=items_sha256(items), items=items)
-        elif kind == "coverage":
-            entry.update(spec_sha256=file_sha256(cycle.spec), contract_sha256=file_sha256(cycle.contract))
-        elif kind == "spec":
+            approvals["contract"] = {**entry, "items_sha256": items_sha256(items), "items": items}
             entry.update(spec_sha256=keep_approved_spec(cycle, record))
-        approvals = as_dict(record.get("approvals"))
         approvals[kind] = entry
         record["approvals"] = approvals
         write_record(cycle, record)

@@ -29,13 +29,13 @@ class TestSegmentTable(unittest.TestCase):
         ledger.write_text("Task 1 done\nnote\nTask 2 started\n")
         running = {"status": "running"}
         rows = [
-            ({"spec.json": {"step": 3}}, "spec 3/8 contract approval"),
+            ({"spec.json": {"step": 3}}, "spec 3/7 spec format"),
             ({"plan.json": {**running, "step": "review"}}, "plan review"),
             ({"plan.json": {"status": "questions"}}, Y + "plan questions" + O),
             ({"plan.json": {"status": "failed"}}, R + "plan failed" + O),
             ({"execution.json": {**running, "docs": [{"path": PLAN_REL}]}}, "execution 2/3"),
             ({"final-review.json": {"status": "done"}}, ""),
-            ({"spec.json": {"step": 9}, "plan.json": {**running, "step": "fix"}}, "plan fix"),
+            ({"spec.json": {"step": 8}, "plan.json": {**running, "step": "fix"}}, "plan fix"),
         ]
         for files, expected in rows:
             with self.subTest(files=files):

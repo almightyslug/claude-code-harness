@@ -19,24 +19,24 @@ Never commit it.
   "request": "<the user's request, verbatim>",
   "items": [
     { "id": "R1", "kind": "requirement", "source": "<verbatim quote from the request>", "check": "The document specifies that ..." },
-    { "id": "D1", "kind": "decision", "source": "<verbatim quote of the user's answer>", "check": "The document specifies that ..." }
+    { "id": "D1", "kind": "decision", "source": "<verbatim quote of the user's answer>", "check": "The document specifies that ..." },
+    { "id": "A1", "kind": "addition", "source": "<verbatim quote of the finding or of the spec>", "check": "The document specifies that ..." }
   ]
 }
 ```
 
 - `requirement` (`R<n>`): a thing the request asks for.
 - `decision` (`D<n>`): a choice the user made in the discussion.
-- `source`: a verbatim quote. An item with no quote is a question to the user.
+- `addition` (`A<n>`): a thing that a review or the writer of the spec added
+  after the design approval. The user sees it for the first time in step 7.
+- `source`: a verbatim quote. A requirement or a decision with no quote is a
+  question to the user.
 - `check`: one statement that is true of a document that covers the item.
 
-## 2. Get the user's approval
+## 2. Write the spec
 
-Show the items in chat as a numbered list in the user's language: the item and
-its source. Then run
-`python3 ~/.claude/tools/stage.py spec approve contract --spec <spec>`. The
-native prompt of that command is the owner's approval; ask no choice form
-about the contract. When the owner declines the prompt or asks for a change,
-change the file and show the changed items again.
+The user approves the contract in step 7, after the reviews. Go on with the
+spec.
 
 ## 3. Check the spec (after the spec is written)
 
@@ -51,9 +51,9 @@ node ~/.claude/tools/jev-check.mjs spec <spec.md> --contract <contract.json>
 ## 4. Act on each flag
 
 - `missing`: add the item to the spec, then run the check again.
-- `added`: ask the user with the question tool. "Keep" adds a `decision` item
-  with the user's answer as the source. "Remove" deletes the text from the spec.
-  Run the check again.
+- `added`: keep the text only when the approved design or a finding needs it,
+  and add an `addition` item for it. Else delete the text from the spec. Run
+  the check again.
 - `error`: run the check again once. If the error stays, tell the user.
 
 Show the user the final counts line.
@@ -69,11 +69,46 @@ those. Both checks are required; neither replaces the other.
    of the role `spec-logic-reviewer` in `~/.claude/workflow/models.json`.
    The agent carries the review text of `logic-review.md` (this directory).
    The dispatch prompt gives the spec path and the contract path.
-2. Fix every Critical and Important finding in the spec.
+2. Fix every Critical and Important finding in the spec, as step 6 says.
 3. Run step 3 again: a fix can drop or add a contract item.
 4. If round 1 had Critical or Important findings, run a second round on the
    fixed spec. There is no third round. A Critical or Important finding that is
-   open after round 2 goes to the user with the question tool.
-5. Tell the user, in plain words, each finding and its fix. Fix each Minor
-   finding in the spec without a question and list these fixes in one line
-   each.
+   open after round 2 goes to the user in step 7.
+5. Fix each Minor finding in the spec.
+
+## 6. Take the findings (logic review and UX review)
+
+Ask the user nothing about a finding: the user judges the result in step 7.
+The rules below hold for each finding of round 1 of the logic review, for each
+Minor finding of round 2 and for each finding of the UX review. A Critical or
+Important finding of round 2 stays out of the spec and goes into the first group
+of step 7.
+
+- Write the proposed fix into the spec. When the fix changes what a contract
+  item says, change its `check` and keep its `source`. When the fix adds a
+  behaviour, add an `addition` item with the finding as the source.
+- A fix that reverses a decision of the user in `design-approved.md` stays out
+  of the spec. Record the finding for the first group of step 7, with your
+  recommendation. Do the same with a finding that has no fix, such as a
+  question about the language of the interface.
+
+## 7. Show the contract to the user (after the UX review, before the plan)
+
+Compare the contract with `design-approved.md` in the cycle folder. Write one
+message in the user's language and in plain words, with every item of the
+contract. Leave out an empty group:
+
+1. **Needs your decision:** each finding that reverses a decision of the user,
+   and each finding that is open after round 2, with what happens today, the
+   recommended answer and its cost.
+2. **Changed after your design:** what it was, what it is now, and the finding
+   that caused it.
+3. **Added:** each `addition` item and why it is there.
+4. **Dropped:** each point of the approved design that no contract item holds,
+   and why.
+5. **As you approved it:** every other item.
+
+After a change that the user asks for, correct the spec and the contract, run
+`stage.py spec next`, and show only the items that changed since this message.
+`stage.py spec approve spec` records the approval of the contract and of the
+spec.
