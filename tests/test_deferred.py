@@ -16,7 +16,7 @@ REMINDER = (
     "Waiting for a decision: {n} deferred operations. "
     "List: python3 ~/.claude/tools/deferred.py list"
 )
-DESTRUCTIVE_HEAD = "bash_guard: destructive command (git-force-push). "
+DESTRUCTIVE_HEAD = "bash_guard: destructive command (git.push-force). "
 DESTRUCTIVE_TAIL = " Approve to run it now."
 
 
@@ -83,7 +83,7 @@ class DeferredTest(HookCase):
         self.assertIn("#1", reason)
         self.assertIn("do not retry", reason)
         [entry] = self.stored()
-        self.assertEqual((entry["id"], entry["status"], entry["rule"]), (1, "deferred", "git-force-push"))
+        self.assertEqual((entry["id"], entry["status"], entry["rule"]), (1, "deferred", "git.push-force"))
         self.assertEqual((entry["cwd"], entry["command"], entry["session_id"]),
                          (str(self.repo), "git push --force", "A"))
 
@@ -115,7 +115,7 @@ class DeferredTest(HookCase):
         self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
         key = self.store_key()
         out = self.tool("list", "--all", cwd=elsewhere).stdout
-        self.assertIn(f"{key} #1 deferred git-force-push: cd '{self.repo}' && git push --force", out)
+        self.assertIn(f"{key} #1 deferred git.push-force: cd '{self.repo}' && git push --force", out)
         self.assertEqual(self.tool("release", "--repo", key, "1", cwd=elsewhere).returncode, 0)
         self.assertEqual(self.tool("drop", "--repo", key, "2", cwd=elsewhere).returncode, 0)
         self.assertEqual([e["status"] for e in self.stored()], ["released", "dropped"])

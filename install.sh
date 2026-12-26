@@ -73,7 +73,7 @@ if [ "$LINK_ONLY" -eq 0 ]; then
   fi
   # `rtk gain` exists only in rtk-ai/rtk; another tool named rtk (Rust Type Kit) fails here.
   [ "${HARNESS_SKIP_DEPS:-0}" = 1 ] || rtk gain >/dev/null 2>&1 || { echo "install.sh: '$(command -v rtk)' is not rtk-ai/rtk ('rtk gain' failed). Remove it, run 'brew install rtk', then run ./install.sh again." >&2; exit 1; }
-  [ "${HARNESS_SKIP_DEPS:-0}" = 1 ] || command -v node >/dev/null || warn "node is not installed: the tools in ~/.claude/tools/*.mjs need it."
+  [ "${HARNESS_SKIP_DEPS:-0}" = 1 ] || command -v node >/dev/null || warn "node is not installed: without it the Bash guard asks about each command, and the tools in ~/.claude/tools/*.mjs do not run. Install node 22 or later."
   [ "${HARNESS_SKIP_DEPS:-0}" = 1 ] || inline_python -c "import yaml" 2>/dev/null || warn "PyYAML is not installed: ~/.claude/tools/edge-questions.py needs it. Install it: python3 -m pip install pyyaml"
   [ "${HARNESS_SKIP_DEPS:-0}" = 1 ] || inline_python -c "import jsonschema" 2>/dev/null || warn "jsonschema is not installed: ~/.claude/tools/profile_check.py needs it. Install it: python3 -m pip install jsonschema"
 

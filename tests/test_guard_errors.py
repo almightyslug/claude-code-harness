@@ -20,9 +20,11 @@ def ask_reason(hook: str, error: str) -> str:
     return f"{hook}: internal error, the check did not run: {error}" + ASK_TAIL.format(hook=hook)
 
 
-def run_home_hook(name: str, payload: dict, home: Path) -> subprocess.CompletedProcess:
+def run_home_hook(
+    name: str, payload: dict, home: Path, env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess:
     """Run the hook that sits in the hooks folder of the temp home, so a broken helper there is loaded."""
-    full_env = {**os.environ, **GIT_ENV, "HOME": str(home)}
+    full_env = {**os.environ, **GIT_ENV, "HOME": str(home), **(env or {})}
     return subprocess.run(
         [sys.executable, str(home / ".claude" / "hooks" / name)],
         input=json.dumps(payload), capture_output=True, text=True, env=full_env, timeout=60,
@@ -52,7 +54,7 @@ class GuardErrorTest(HookCase):
         return spec["permissionDecision"], spec["permissionDecisionReason"]
 
     def test_broken_helper_asks(self):
-        self.break_helper("_destructive.py")
+        self.break_helper("_danger.py")
         cp = run_home_hook("bash_guard.py", self.bash_payload("ls"), self.home)
         self.assertEqual(self.decision(cp), ("ask", ask_reason("bash_guard", "RuntimeError: boom")))
         self.break_helper("_paths.py")
@@ -63,6 +65,17 @@ class GuardErrorTest(HookCase):
         self.assertEqual((cp.stdout, cp.returncode), ("", 0))
         cp = run_home_hook("config_gate.py", self.write_payload(str(self.home / ".claude" / "x")), self.home)
         self.assertEqual((cp.stdout, cp.returncode), ("", 0))
+
+    def test_no_decision_of_cc_safety_net_asks(self):
+        # /usr/bin and /bin hold git and no node.
+        cp = run_home_hook("bash_guard.py", self.bash_payload("ls"), self.home, {"PATH": "/usr/bin:/bin"})
+        error = "FileNotFoundError: [Errno 2] No such file or directory: 'node'"
+        self.assertEqual(self.decision(cp), ("ask", ask_reason("bash_guard", error)))
+        rules = self.home / ".claude/hooks/cc-safety-net/config/rules/harness/rulebook.json"
+        rules.write_text("{")
+        cp = run_home_hook("bash_guard.py", self.bash_payload("ls"), self.home)
+        error = "RuntimeError: cc-safety-net gave no decision: Error: the rulebook of the harness did not load"
+        self.assertEqual(self.decision(cp), ("ask", ask_reason("bash_guard", error)))
 
     def test_brace_expansion_over_cap_denies(self):
         command = "echo x > x" + "{a,b}" * 22 + "; touch ~/.claude/harness.o''ff"

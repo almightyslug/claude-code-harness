@@ -49,7 +49,7 @@ flows:
   hook-events:        { from: claude-code, to: hooks, writes: [harness-state, repo-files] }
   skill-start:        { from: claude-code, to: skill-context, writes: [harness-state] }
   run-tools:          { from: developer, to: tools, writes: [harness-state, repo-files] }
-  hooks-run-tools:    { from: hooks, to: tools, description: "bash_guard.py runs short-path.py and text-lint.mjs as a subprocess. They read the git state and the files of the project repository." }
+  hooks-run-tools:    { from: hooks, to: tools, description: "bash_guard.py runs cc-safety-net, short-path.py and text-lint.mjs as a subprocess. cc-safety-net reads the text of the command, and the others read the git state and the files of the project repository." }
   tools-github:       { from: tools, to: github, auth: token }
   tools-jev:          { from: tools, to: jev, auth: token, carries: [api-keys, unfixed-findings], description: "The comparison script sends the title, the text and the harm of the findings and the residual of a proposed fix. It sends no project name and no place in the code as a field." }
   run-profile-check:  { from: developer, to: profile-check, writes: [repo-files] }

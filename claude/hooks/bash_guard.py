@@ -4,8 +4,10 @@
 PreToolUse: before every other check, a command whose text names the kill switch
 or an approval mark folder is denied, and so is a command that writes to one of
 them, to a folder that holds one, or to a path in any folder with a part of one
-of their names. Then a class 2 command is denied with the reason of its rule. A
-class 3 command of a stage session is recorded in the deferred store and denied
+of their names. Then cc-safety-net and the own checks of _danger.py decide whether the
+command is dangerous; without a decision of cc-safety-net the command asks. A command
+that an agent never runs is denied with the reason of its rule. Each other dangerous
+command of a stage session is recorded in the deferred store and denied
 (a released entry asks); in any other session it asks. A write into the project
 outside the focus of the session is denied. Then the first write of each guard file of
 config_gate.py in a session and project asks, a parallel write of the same file
@@ -20,8 +22,8 @@ for other configuration; PostToolUseFailure marks a released or deferred entry f
 and removes the "prompt shown" marks. A target that does not resolve asks only when
 the raw command names a protected path. An internal error in PreToolUse asks the
 owner and names the error; the kill switch denials run before any helper beyond
-_protect, _shell, _destructive and _paths is needed, a command on which the
-protected path match fails is denied, and a class 3 command of a stage session is
+_protect, _shell, _danger, _git and _paths is needed, a command on which the
+protected path match fails is denied, and a dangerous command of a stage session is
 denied when the deferred store fails. PostToolUse and PostToolUseFailure print
 nothing on an error.
 
@@ -50,14 +52,17 @@ try:
 except Exception as _exc:
     _IMPORT_ERRORS.append(_exc)
 try:
-    from _destructive import _SHELLS, Verdict, _shell_args, classify  # noqa: E402
+    from _danger import Verdict, own_verdict, program_verdict  # noqa: E402
+    from _git import git_call, git_output  # noqa: E402
     from _paths import (  # noqa: E402
         FOLDER_TEXT, GUARD_TEXT, HOME, REPEAT_TEXT, SEPARATE_TEXT, STAGE_SESSION_VAR, STATE_DIR, TOOLS_DIR,
         approve_guards, cleanup, focus_allows, focus_denial, focus_file, guard_asks, guard_hits, has_grant,
         is_protected, load_focus, main_repo_root, marker_path, marker_root, plain_word, release_prompt,
         ungranted_guards, unreadable_focus,
     )
-    from _shell import TMP_MARKER, ParseError, Segment, command_word, expand, parse, substitutions  # noqa: E402
+    from _shell import (  # noqa: E402
+        SHELLS, TMP_MARKER, ParseError, Segment, command_word, expand, parse, shell_args, substitutions,
+    )
     _PARSER_READY = True
 except Exception as _exc:
     _IMPORT_ERRORS.append(_exc)
@@ -68,7 +73,6 @@ try:
 except Exception as _exc:
     _IMPORT_ERRORS.append(_exc)
 
-_GIT_OPTIONS_WITH_ARG = {"-c", "--git-dir", "--work-tree", "--namespace"}
 _HEREDOC_MESSAGE = re.compile(r"\$\(\s*cat\s*<<-?\s*(['\"]?)(\w+)\1[ \t]*\n(.*?)\n[ \t]*\2[ \t]*\n?\s*\)", re.S)
 _SHORT_MESSAGE_FLAGS = re.compile(r"-[a-zA-Z]*m")
 _SPEC_APPROVE = re.compile(r"""spec[\s'"\\,]+approve\b""")
@@ -284,9 +288,9 @@ def _track_assigns(seg: Segment, env: dict) -> None:
 
 
 def _shell_text(argv: list[str], stdin_text: str | None) -> list[str]:
-    if os.path.basename(argv[0]) not in _SHELLS:
+    if os.path.basename(argv[0]) not in SHELLS:
         return []
-    command, reads_stdin = _shell_args(argv[1:])
+    command, reads_stdin = shell_args(argv[1:])
     if command is None and reads_stdin:
         command = stdin_text
     return [] if command is None else [command]
@@ -477,24 +481,6 @@ def _code_targets(texts: list[str]) -> tuple[list[str], bool]:
     return targets, unknown
 
 
-def _git(cwd: str, *args: str) -> str:
-    try:
-        cp = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=5)
-    except Exception:
-        return ""
-    return cp.stdout.strip() if cp.returncode == 0 else ""
-
-
-def _default_branch(cwd: str) -> str | None:
-    head = _git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    if head:
-        return head[len("origin/"):] if head.startswith("origin/") else head
-    for name in ("main", "master"):
-        if _git(cwd, "rev-parse", "--verify", "--quiet", "refs/heads/" + name):
-            return name
-    return None
-
-
 def _resolved_targets(command: str, cwd: str) -> tuple[list[str], list[str], bool, list[str]]:
     """Return the real path and the word of each write target, whether a target did not resolve, and the names."""
     try:
@@ -649,7 +635,7 @@ def _installer_reasons(visits: list[_Visit]) -> list[str]:
         hit = named
         if name in _READERS:
             hit = None
-        elif hit is None and name in _STDIN_SHELLS and _shell_args(argv[1:]) == (None, True):
+        elif hit is None and name in _STDIN_SHELLS and shell_args(argv[1:]) == (None, True):
             hit = previous
         previous = named
         if hit is None:
@@ -663,21 +649,6 @@ def _installer_reasons(visits: list[_Visit]) -> list[str]:
         else:
             reasons.append("this command replaces the guards in ~/.claude with the files of the repository")
     return list(dict.fromkeys(reasons))
-
-
-def _git_call(argv: list[str], cwd: str) -> tuple[str, list[str], str] | None:
-    """Return (subcommand, its arguments, working directory) of a git command, or None."""
-    if not argv or os.path.basename(argv[0]) != "git":
-        return None
-    directory = cwd
-    i = 1
-    while i < len(argv) and argv[i].startswith("-"):
-        if argv[i] == "-C" and i + 1 < len(argv):
-            directory = os.path.join(directory, argv[i + 1])
-            i += 2
-        else:
-            i += 2 if argv[i] in _GIT_OPTIONS_WITH_ARG else 1
-    return (argv[i], argv[i + 1:], directory) if i < len(argv) else None
 
 
 def _commit_message(args: list[str], directory: str) -> str:
@@ -744,7 +715,7 @@ def _git_commits(command: str, cwd: str) -> list[tuple[str, list[str], list[list
         if target is not None:
             folder = os.path.join(folder, target)
             continue
-        call = _git_call(argv, folder)
+        call = git_call(argv, folder)
         if call is not None and call[0] == "add":
             adds.append((call[2], call[1]))
         elif call is not None and call[0] == "commit":
@@ -1011,20 +982,30 @@ def _short_path_reason(folder: str, change_type: str | None) -> str:
     return lead + (counts + _SHORT_PATH_TAIL if counts else _SHORT_PATH_UNREAD)
 
 
-def _pre_tool_use(command: str, cwd: str, git_root: str | None, root: str, session_id: str | None) -> dict | None:
+def _own_verdict(visits: list[_Visit], guards: bool) -> Verdict | None:
+    """Return the first verdict of the own checks on the commands that run, or None."""
+    for visit in visits:
+        argv = command_word(visit.seg)
+        stripped = len(visit.seg.argv) - len(argv)
+        words = _words(visit)[stripped:] if visit.seg.argv[stripped:] == argv else argv
+        verdict = own_verdict(words, visit.seg.heredoc or "", visit.cwd, guards) if words else None
+        if verdict is not None:
+            return verdict
+    return None
+
+
+def _pre_tool_use(command: str, cwd: str, root: str, session_id: str | None) -> dict | None:
     targets, words, unknown, _ = _resolved_targets(command, cwd)
-    current = default = None
-    if git_root:
-        current = _git(cwd, "branch", "--show-current") or None
-        default = _default_branch(cwd)
-    verdict = classify(command, cwd, git_root, default, current)
-    if verdict.cls == 2:
+    visits = _visits(command, cwd)
+    ungranted = not has_grant(session_id or "no-session")
+    verdict = program_verdict(command, cwd) or _own_verdict(visits, ungranted)
+    if verdict and verdict.rejected:
         return _decision("deny", verdict.reason)
     excluded = excluded_denial(command)
     if excluded:
         return _decision("deny", excluded)
     once: list[str] = []
-    if verdict.cls == 3:
+    if verdict:
         kind, deferred_reason = _deferred_decision(command, cwd, verdict, session_id)
         if kind == "deny":
             return _decision("deny", deferred_reason)
@@ -1038,7 +1019,6 @@ def _pre_tool_use(command: str, cwd: str, git_root: str | None, root: str, sessi
     denial = _focus_denial(targets, words, root, session_id)
     if denial:
         return denial
-    visits = _visits(command, cwd)
     once += _grant_reasons(command, visits)
     for approval in (_spec_approval(command, cwd, visits), _short_path_approval(command, cwd, visits)):
         if approval is None:
@@ -1047,7 +1027,7 @@ def _pre_tool_use(command: str, cwd: str, git_root: str | None, root: str, sessi
         if kind == "deny":
             return _decision("deny", text)
         once.append(text)
-    if not has_grant(session_id or "no-session"):
+    if ungranted:
         once += _installer_reasons(visits)
     guards, label = _config_targets(command, targets, unknown, cwd, root)
     files: list[str] = []
@@ -1118,11 +1098,10 @@ def main() -> None:
     try:
         if _IMPORT_ERRORS:
             raise _IMPORT_ERRORS[0]
-        git_root = _git(cwd, "rev-parse", "--show-toplevel") or None
-        root = os.path.realpath(git_root or cwd)
+        root = os.path.realpath(git_output(cwd, "rev-parse", "--show-toplevel") or cwd)
         session_id = payload.get("session_id")
         if event == "PreToolUse":
-            output = _pre_tool_use(command, cwd, git_root, root, session_id)
+            output = _pre_tool_use(command, cwd, root, session_id)
             if output:
                 print(json.dumps(output))
         elif event == "PostToolUse":

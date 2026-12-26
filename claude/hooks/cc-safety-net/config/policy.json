@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "safety": {
+    "level": "standard",
+    "overrides": {}
+  },
+  "workflow": {
+    "worktree_mode": false
+  },
+  "destructive_command_protection": {
+    "enabled": true,
+    "overrides": {
+      "rm.recursive-force-dynamic-target": "on",
+      "git.restore-unstaged": "off"
+    },
+    "allow_paths": []
+  },
+  "secret_protection": {
+    "enabled": true,
+    "overrides": {},
+    "deny_paths": [],
+    "allow_paths": []
+  },
+  "audit": {
+    "retention_days": 30
+  }
+}
