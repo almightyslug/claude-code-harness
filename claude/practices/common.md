@@ -149,6 +149,44 @@ The writes of one change succeed together or not at all.
    Bad: `with conn.transaction(): orders.insert(order); queue.publish("order.created", order.id)`
    Good: `with conn.transaction(): orders.insert(order); outbox.insert("order.created", order.id)`, and a relay that sends each outbox row after the commit and marks it sent
 
+## Database schema
+
+For a change of a table, a key, a view or a right of a database:
+
+1. Each thing with its own owner, state or life has its own table, and other tables point to it by its key.
+   Bad: the text column `builds.app_name` as the only record of an app
+   Good: a table `apps (id, owner_id, name)` and the column `builds.app_id`
+2. Each reference to a row of another table is a foreign key.
+   Bad: `build_id bigint NOT NULL`
+   Good: `build_id bigint NOT NULL REFERENCES builds (id) ON DELETE CASCADE`
+3. Each foreign key names its delete rule: `RESTRICT`, `CASCADE` or `SET NULL`. Decide it from what must stay after the delete.
+   Bad: `CASCADE` from a build to its spend, so a delete of the build resets the monthly limit
+   Good: `CASCADE` from a build to its log lines, and `RESTRICT` or a separate record for the spend
+4. Each table has a primary key.
+   Bad: `CREATE TABLE findings (build_id bigint, text text)`
+   Good: `CREATE TABLE findings (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, build_id bigint, text text)`
+5. Each rule "only one" has a unique index, also when the code takes a lock.
+   Bad: a check in the code that a job has no open run
+   Good: `CREATE UNIQUE INDEX one_open_run ON runs (job_id) WHERE ended_at IS NULL`
+6. Columns that are right only together have a check.
+   Bad: `approved_at timestamptz, approved_by bigint`
+   Good: the same columns with `CHECK ((approved_at IS NULL) = (approved_by IS NULL))`
+7. A closed list of values has a check or an enum type.
+   Bad: `severity text NOT NULL`
+   Good: `severity text NOT NULL CHECK (severity IN ('low', 'medium', 'high', 'critical'))`
+8. A fact stands in one place. A copy that must stay has its reason in a comment of the migration.
+   Bad: the name of a person in `people` and in `settings.changed_by_name`
+   Good: `settings.changed_by` with a reference to `people`
+9. Each table that grows has a named end of its rows, or the statement that they stay for ever.
+   Bad: one audit row for each run of a job, with no word about their end
+   Good: a scheduled delete of the rows older than the stated time
+10. A point in time has a time zone.
+    Bad: `created_at timestamp`
+    Good: `created_at timestamptz`
+11. A migration runs on a database with rows of each state before the merge. The spec or the pull request names its locks and their time on a large table.
+    Bad: a run of the migration on an empty database only
+    Good: a run on rows of each state, with the counts before and after
+
 ## Tenant isolation
 
 For code that stores the data of more than one tenant or owner:
