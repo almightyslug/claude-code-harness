@@ -9,12 +9,10 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import sys
 
-from bash_guard import _git_commits
+from bash_guard import _default_branch, _git, _git_commits
 
-GIT_TIMEOUT = 10
 FIX = re.compile(r"fix(\([^)]*\))?!?: ")
 FILE = re.compile(r"\+\+\+ b/(.*)")
 HUNK = re.compile(r"@@ [^@]* @@ (.+)")
@@ -22,7 +20,6 @@ MIGRATION = re.compile(r"(^|/)migrations?/|\.sql$")
 NOT_CODE = re.compile(r"(^|/)tests?/|(^|/)test_|[._]test\.|\.(md|json|ya?ml|toml|lock|txt|css)$")
 IMPORT = re.compile(r"(import|from|use) ")
 NAME_END = re.compile(r"[(={:<]")
-MAIN_BRANCHES = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
 
 STOP = """The commit {commit} is the second fix of the same place in this branch:
 {places}
@@ -41,13 +38,6 @@ Before its push, compare it with "Database schema" in ~/.claude/practices/common
 reviewer the same list. Name each rule that it breaks to the owner."""
 
 
-def _git(folder: str, *args: str) -> str:
-    done = subprocess.run(
-        ["git", "-C", folder, *args], capture_output=True, text=True, errors="replace", timeout=GIT_TIMEOUT, check=False
-    )
-    return done.stdout if done.returncode == 0 else ""
-
-
 def fixed_places(folder: str, commit: str) -> set[tuple[str, str]]:
     """Return the file and the function of each code hunk of the commit."""
     places = set()
@@ -62,12 +52,12 @@ def fixed_places(folder: str, commit: str) -> set[tuple[str, str]]:
 
 
 def _earlier_fixes(folder: str) -> list[str]:
-    for branch in MAIN_BRANCHES:
-        base = _git(folder, "merge-base", "HEAD", branch).strip()
-        if base:
-            log = _git(folder, "log", "--no-merges", "--format=%h %s", f"{base}..HEAD~1")
-            return [line.split(" ", 1)[0] for line in log.splitlines() if FIX.match(line.split(" ", 1)[1])]
-    return []
+    main = _default_branch(folder)
+    base = main and (_git(folder, "merge-base", "HEAD", f"origin/{main}") or _git(folder, "merge-base", "HEAD", main))
+    if not base:
+        return []
+    log = [line.partition(" ") for line in _git(folder, "log", "--format=%h %s", f"{base}..HEAD~1").splitlines()]
+    return [commit for commit, _, subject in log if FIX.match(subject)]
 
 
 def needs_of(folder: str) -> tuple[bool, str]:
