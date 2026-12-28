@@ -62,6 +62,12 @@ class AfterCommitTest(unittest.TestCase):
         self.commit("fix: two", "files.py", code(first=2))
         self.assertEqual("block", self.answer()["decision"])
 
+    def test_two_fixes_that_each_add_a_test_next_to_the_other_go_on(self) -> None:
+        tests = "\n#[cfg(test)]\nmod tests {\n    fn first() {}\n"
+        self.commit("fix: one", "lib.rs", "fn a() {}\n" + tests)
+        self.commit("fix: two", "lib.rs", "fn a() {}\n" + tests + "    fn second() {}\n")
+        self.assertNotIn("decision", self.answer())
+
     def test_a_fix_of_another_method_of_the_class_goes_on(self) -> None:
         self.commit("fix: one", "files.py", code(first=1))
         self.commit("fix: two", "files.py", code(first=1, second=1))

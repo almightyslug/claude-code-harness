@@ -1,34 +1,38 @@
 #!/usr/bin/env python3
 """PostToolUse hook on Bash: after a git commit, say which check the commit still needs.
 
-A fix that changes the lines of an earlier fix of the branch, or lines next to them, blocks with the order to close
-the class. Each other fix asks for an independent review with two questions. A commit with a migration names the
-rules for a database schema.
+A fix that changes lines at most NEAR_LINES away from the lines of an earlier fix of the branch blocks with the order
+to close the class. Each other fix asks for an independent review with two questions. A commit with a migration names
+the rules for a database schema.
 
-What passes: a repair that is no `fix` commit, a repair of the same defect in another place, and an agent that
-ignores the message.
+What passes the stop: a fix that only adds lines, such as one more item of a list; a fix after one that only removed
+lines; a repair of the same defect in another place; a repair that is no `fix` commit. The review covers the first
+three. A command that fails soon after a commit repeats its message.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
 import sys
 import time
+from pathlib import Path
+from types import ModuleType
 
 from bash_guard import _default_branch, _git, _git_commits
 
 FIX = re.compile(r"fix(\([^)]*\))?!?: ")
-FILE = re.compile(r"--- (?:a/(.*)|/dev/null)")
-HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? .*")
+HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? ", re.MULTILINE)
 BLAMED = re.compile(r"^([0-9a-f]{40}) \d+ \d+", re.MULTILINE)
 NEAR_LINES = 3
 # A command that made no commit leaves an old one as the last commit.
 NEW_COMMIT_SECONDS = 600
 MIGRATION = re.compile(r"(^|/)migrations?/|\.sql$")
-NO_REVIEW = re.compile(r"(^|/)tests?(/|\.)|(^|/)test_|[._]test\.|\.(md|txt|lock)$")
+REVIEWED_KINDS = ("code", "markup")
+SHORT_PATH = Path(__file__).resolve().parent.parent / "tools" / "short-path.py"
 
-STOP = """The commit {commit} is a fix of lines that an earlier fix of this branch wrote, or of lines next to them:
+STOP = """The commit {commit} changes lines that an earlier fix of this branch wrote, or lines next to them:
 {places}
 Stop the repairs of single cases. Do these steps before the next edit of this place:
 1. Decide whether the project must protect this at all. Name who does the harm and what they reach.
@@ -45,19 +49,26 @@ Before its push, compare it with "Database schema" in ~/.claude/practices/common
 reviewer the same list. Name each rule that it breaks to the owner."""
 
 
-def _touched(root: str, commit: str) -> dict[str, list[str]]:
-    """Return the line ranges of the parent commit that the commit changes, with the lines near them, per file."""
-    diff = _git(root, "-c", "core.quotePath=false", "show", "--format=", "--unified=0", "--no-ext-diff", "--no-color",
-                "--src-prefix=a/", "--dst-prefix=b/", commit)
-    ranges: dict[str, list[str]] = {}
-    path = ""
-    for line in diff.splitlines():
-        if found := FILE.fullmatch(line):
-            path = found[1] or ""
-        elif path and not NO_REVIEW.search(path) and (found := HUNK.fullmatch(line)):
-            first, count = int(found[1]), int(found[2] or 1)
-            ranges.setdefault(path, []).append(f"-L{max(1, first - NEAR_LINES)},{first + count + NEAR_LINES}")
-    return ranges
+def _short_path() -> ModuleType:
+    sys.path.insert(0, str(SHORT_PATH.parent))
+    spec = importlib.util.spec_from_file_location("short_path", SHORT_PATH)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _reviewed(paths: list[str]) -> list[str]:
+    short_path = _short_path()
+    config = short_path.load_config(short_path.CONFIG_PATH)
+    return [path for path in paths if short_path.base_kind(path, config, set()) in REVIEWED_KINDS]
+
+
+def _changed_ranges(root: str, path: str) -> list[str]:
+    """Return the line ranges of the parent commit that the last commit replaces or removes, with the lines near them."""
+    diff = _git(root, "show", "--format=", "--unified=0", "--no-ext-diff", "--no-color", "HEAD", "--", path)
+    hunks = [(int(first), int(count or 1)) for first, count in HUNK.findall(diff)]
+    return [f"-L{max(1, first - NEAR_LINES)},{first + count - 1 + NEAR_LINES}" for first, count in hunks if count]
 
 
 def _earlier_fixes(root: str) -> dict[str, str]:
@@ -69,13 +80,12 @@ def _earlier_fixes(root: str) -> dict[str, str]:
     return {commit: subject for commit, _, subject in log if FIX.match(subject)}
 
 
-def _repeated(root: str) -> list[str]:
+def _repeated(root: str, paths: list[str]) -> list[str]:
     fixes = _earlier_fixes(root)
-    if not fixes:
-        return []
     return [
         f"- {path}: {commit[:7]} {fixes[commit]}"
-        for path, ranges in _touched(root, "HEAD").items()
+        for path in paths
+        if fixes and (ranges := _changed_ranges(root, path))
         for commit in sorted(set(BLAMED.findall(_git(root, "blame", "--porcelain", *ranges, "HEAD~1", "--", path))))
         if commit in fixes
     ]
@@ -87,13 +97,12 @@ def needs_of(folder: str) -> tuple[bool, str]:
     made, commit, subject = [*_git(folder, "log", "-1", "--format=%ct %h %s").split(" ", 2), "", "", ""][:3]
     if not commit or time.time() - int(made) > NEW_COMMIT_SECONDS:
         return False, ""
-    changed = _git(root, "show", "--format=", "--name-only", "HEAD").splitlines()
+    changed = [path for path in _git(root, "show", "--format=", "--name-only", "-z", "HEAD").split("\0") if path]
     texts = []
-    again = _repeated(root) if FIX.match(subject) else []
-    if again:
-        texts.append(STOP.format(commit=commit, places="\n".join(again)))
-    elif FIX.match(subject) and not all(NO_REVIEW.search(path) for path in changed):
-        texts.append(REVIEW.format(commit=commit))
+    again = []
+    if FIX.match(subject) and (reviewed := _reviewed(changed)):
+        again = _repeated(root, reviewed)
+        texts.append(STOP.format(commit=commit, places="\n".join(again)) if again else REVIEW.format(commit=commit))
     if files := [path for path in changed if MIGRATION.search(path)]:
         texts.append(SCHEMA.format(commit=commit, files=", ".join(files)))
     return bool(again), "\n\n".join(texts)
