@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """PostToolUse hook on Bash: after a git commit, say which check the commit still needs.
 
-A second fix of one function in a branch blocks with the order to close the class. The first one asks for an
-independent review with two questions. A commit with a migration names the rules for a database schema.
+A fix that changes the lines of an earlier fix of the branch, or lines next to them, blocks with the order to close
+the class. Each other fix asks for an independent review with two questions. A commit with a migration names the
+rules for a database schema.
+
+What passes: a repair that is no `fix` commit, a repair of the same defect in another place, and an agent that
+ignores the message.
 """
 from __future__ import annotations
 
@@ -10,18 +14,21 @@ import json
 import os
 import re
 import sys
+import time
 
 from bash_guard import _default_branch, _git, _git_commits
 
 FIX = re.compile(r"fix(\([^)]*\))?!?: ")
-FILE = re.compile(r"\+\+\+ b/(.*)")
-HUNK = re.compile(r"@@ [^@]* @@ (.+)")
+FILE = re.compile(r"--- (?:a/(.*)|/dev/null)")
+HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? .*")
+BLAMED = re.compile(r"^([0-9a-f]{40}) \d+ \d+", re.MULTILINE)
+NEAR_LINES = 3
+# A command that made no commit leaves an old one as the last commit.
+NEW_COMMIT_SECONDS = 600
 MIGRATION = re.compile(r"(^|/)migrations?/|\.sql$")
-NOT_CODE = re.compile(r"(^|/)tests?/|(^|/)test_|[._]test\.|\.(md|json|ya?ml|toml|lock|txt|css)$")
-IMPORT = re.compile(r"(import|from|use) ")
-NAME_END = re.compile(r"[(={:<]")
+NO_REVIEW = re.compile(r"(^|/)tests?(/|\.)|(^|/)test_|[._]test\.|\.(md|txt|lock)$")
 
-STOP = """The commit {commit} is the second fix of the same place in this branch:
+STOP = """The commit {commit} is a fix of lines that an earlier fix of this branch wrote, or of lines next to them:
 {places}
 Stop the repairs of single cases. Do these steps before the next edit of this place:
 1. Decide whether the project must protect this at all. Name who does the harm and what they reach.
@@ -38,47 +45,58 @@ Before its push, compare it with "Database schema" in ~/.claude/practices/common
 reviewer the same list. Name each rule that it breaks to the owner."""
 
 
-def fixed_places(folder: str, commit: str) -> set[tuple[str, str]]:
-    """Return the file and the function of each code hunk of the commit."""
-    places = set()
+def _touched(root: str, commit: str) -> dict[str, list[str]]:
+    """Return the line ranges of the parent commit that the commit changes, with the lines near them, per file."""
+    diff = _git(root, "-c", "core.quotePath=false", "show", "--format=", "--unified=0", "--no-ext-diff", "--no-color",
+                "--src-prefix=a/", "--dst-prefix=b/", commit)
+    ranges: dict[str, list[str]] = {}
     path = ""
-    for line in _git(folder, "show", "--format=", "--unified=0", "--no-ext-diff", "--no-color", commit).splitlines():
+    for line in diff.splitlines():
         if found := FILE.fullmatch(line):
-            path = found[1]
-        elif (found := HUNK.fullmatch(line)) and not NOT_CODE.search(path) and not IMPORT.match(found[1]):
-            # A fix can change the arguments of the function, so only the text before them counts.
-            places.add((path, NAME_END.split(found[1], maxsplit=1)[0].strip()))
-    return places
+            path = found[1] or ""
+        elif path and not NO_REVIEW.search(path) and (found := HUNK.fullmatch(line)):
+            first, count = int(found[1]), int(found[2] or 1)
+            ranges.setdefault(path, []).append(f"-L{max(1, first - NEAR_LINES)},{first + count + NEAR_LINES}")
+    return ranges
 
 
-def _earlier_fixes(folder: str) -> list[str]:
-    main = _default_branch(folder)
-    base = main and (_git(folder, "merge-base", "HEAD", f"origin/{main}") or _git(folder, "merge-base", "HEAD", main))
+def _earlier_fixes(root: str) -> dict[str, str]:
+    main = _default_branch(root)
+    base = main and (_git(root, "merge-base", "HEAD", f"origin/{main}") or _git(root, "merge-base", "HEAD", main))
     if not base:
+        return {}
+    log = [line.partition(" ") for line in _git(root, "log", "--format=%H %s", f"{base}..HEAD~1").splitlines()]
+    return {commit: subject for commit, _, subject in log if FIX.match(subject)}
+
+
+def _repeated(root: str) -> list[str]:
+    fixes = _earlier_fixes(root)
+    if not fixes:
         return []
-    log = [line.partition(" ") for line in _git(folder, "log", "--format=%h %s", f"{base}..HEAD~1").splitlines()]
-    return [commit for commit, _, subject in log if FIX.match(subject)]
+    return [
+        f"- {path}: {commit[:7]} {fixes[commit]}"
+        for path, ranges in _touched(root, "HEAD").items()
+        for commit in sorted(set(BLAMED.findall(_git(root, "blame", "--porcelain", *ranges, "HEAD~1", "--", path))))
+        if commit in fixes
+    ]
 
 
 def needs_of(folder: str) -> tuple[bool, str]:
     """Return whether the last commit of the folder stops the work, and the text about what it needs."""
-    commit, _, subject = _git(folder, "log", "-1", "--format=%h %s").strip().partition(" ")
-    if not commit:
+    root = _git(folder, "rev-parse", "--show-toplevel")
+    made, commit, subject = [*_git(folder, "log", "-1", "--format=%ct %h %s").split(" ", 2), "", "", ""][:3]
+    if not commit or time.time() - int(made) > NEW_COMMIT_SECONDS:
         return False, ""
+    changed = _git(root, "show", "--format=", "--name-only", "HEAD").splitlines()
     texts = []
-    stops = False
-    if FIX.match(subject) and (places := fixed_places(folder, commit)):
-        again = sorted(
-            f"- {path}: {function} (first fix: {earlier})"
-            for earlier in _earlier_fixes(folder)
-            for path, function in places & fixed_places(folder, earlier)
-        )
-        stops = bool(again)
-        texts.append(STOP.format(commit=commit, places="\n".join(again)) if again else REVIEW.format(commit=commit))
-    changed = _git(folder, "show", "--format=", "--name-only", commit).splitlines()
+    again = _repeated(root) if FIX.match(subject) else []
+    if again:
+        texts.append(STOP.format(commit=commit, places="\n".join(again)))
+    elif FIX.match(subject) and not all(NO_REVIEW.search(path) for path in changed):
+        texts.append(REVIEW.format(commit=commit))
     if files := [path for path in changed if MIGRATION.search(path)]:
         texts.append(SCHEMA.format(commit=commit, files=", ".join(files)))
-    return stops, "\n\n".join(texts)
+    return bool(again), "\n\n".join(texts)
 
 
 def main() -> int:
@@ -90,10 +108,11 @@ def main() -> int:
     folders = dict.fromkeys(folder for folder, *_ in _git_commits(command, payload.get("cwd") or os.getcwd()))
     needs = [needs_of(folder) for folder in folders]
     text = "\n\n".join(text for _, text in needs if text)
-    if any(stops for stops, _ in needs):
+    event = payload.get("hook_event_name", "PostToolUse")
+    if event == "PostToolUse" and any(stops for stops, _ in needs):
         print(json.dumps({"decision": "block", "reason": text}))
     elif text:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}))
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
     return 0
 
 

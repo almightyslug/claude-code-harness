@@ -11,11 +11,19 @@ from pathlib import Path
 
 from tests.helpers import GIT_ENV, run_hook, temp_home
 
-CODE = "def is_office({arguments}):\n    return {first}\n\n\ndef is_picture(data):\n    return {second}\n"
+CODE = """class Files:
+    def is_office(self):
+        kinds = {first}
+        return kinds
+
+    def is_picture(self):
+        kinds = {second}
+        return kinds
+"""
 
 
-def code(first: int = 0, second: int = 0, arguments: str = "data") -> str:
-    return CODE.format(first=first, second=second, arguments=arguments)
+def code(first: int = 0, second: int = 0) -> str:
+    return CODE.format(first=first, second=second)
 
 
 class AfterCommitTest(unittest.TestCase):
@@ -47,14 +55,14 @@ class AfterCommitTest(unittest.TestCase):
     def context(self) -> str:
         return self.answer()["hookSpecificOutput"]["additionalContext"]
 
-    def test_a_second_fix_of_one_function_stops_the_work(self) -> None:
+    def test_a_fix_of_the_lines_of_an_earlier_fix_stops_the_work(self) -> None:
         self.commit("fix(files): one", "files.py", code(first=1))
         self.assertIn("independent task-reviewer", self.context())
-        self.commit("refactor: more arguments", "files.py", code(first=1, arguments="data, limit"))
-        self.commit("fix: two", "files.py", code(first=2, arguments="data, limit"))
+        self.commit("refactor: other lines", "other.py", "x = 1\n")
+        self.commit("fix: two", "files.py", code(first=2))
         self.assertEqual("block", self.answer()["decision"])
 
-    def test_a_fix_of_another_function_goes_on(self) -> None:
+    def test_a_fix_of_another_method_of_the_class_goes_on(self) -> None:
         self.commit("fix: one", "files.py", code(first=1))
         self.commit("fix: two", "files.py", code(first=1, second=1))
         self.assertNotIn("decision", self.answer())

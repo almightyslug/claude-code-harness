@@ -8,4 +8,4 @@
 - shared report schemas, validator and injection scan, and the record of refused reports: `claude/hooks/_reports.py`
 - secret and personal text scan of the lines of a git commit: `claude/hooks/_secrets.py`
 - shell command parser for the Bash guard: `claude/hooks/_shell.py`
-- what a git commit still needs after it is made (a second fix of one function in a branch, the review of a fix, the rules for a database schema): `claude/hooks/after_commit.py`
+- what a git commit still needs after it is made (a fix of the lines of an earlier fix, the review of a fix, the rules for a database schema): `claude/hooks/after_commit.py`
