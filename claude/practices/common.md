@@ -183,7 +183,13 @@ For a change of a table, a key, a view or a right of a database:
 10. A point in time has a time zone.
     Bad: `created_at timestamp`
     Good: `created_at timestamptz`
-11. A migration runs on a database with rows of each state before the merge. The spec or the pull request names its locks and their time on a large table.
+11. The key of a table is `id`, and a reference to it is `<thing>_id`.
+    Bad: the key `builds.number`, which people read as a count
+    Good: `builds.id`, and `findings.build_id`
+12. Each service has only the rights that its code uses, and reads the tables of another service only through a view.
+    Bad: `GRANT ALL ON ALL TABLES IN SCHEMA public TO gateway`
+    Good: `GRANT SELECT ON gateway_entries TO gateway`, where `gateway_entries` is a view with `security_barrier`
+13. A migration runs on a database with rows of each state before the merge. The spec or the pull request names its locks and their time on a large table, and says whether the older version of the program still starts after it.
     Bad: a run of the migration on an empty database only
     Good: a run on rows of each state, with the counts before and after
 
