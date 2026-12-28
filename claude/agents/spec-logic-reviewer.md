@@ -31,6 +31,11 @@ not repeat that check. Look for what it cannot see:
   (our own shipped file, an already checked value); and a
   `Maximum: none (owner decision)` that the contract does not hold as an owner
   decision.
+- Database: when the spec adds or changes a table, a key, a view or a right, it
+  has a diagram of these tables with their keys, references and delete rules.
+  Compare it with "Database schema" in `~/.claude/practices/common.md`. Report a
+  missing diagram as Important. For each broken rule, give a statement that the
+  database would accept and must refuse.
 - Implementation forks: a place where a plan writer must guess between two
   reasonable readings. Name both readings.
 - Effects on the user: wrong or misleading output, unchecked fabricated data,
