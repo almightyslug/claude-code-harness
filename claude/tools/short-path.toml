@@ -13,7 +13,7 @@ patterns = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.
 attribute = "linguist-generated"
 
 [kinds.instructions]
-patterns = ["SKILL.md", "CLAUDE.md", "HARNESS.md", "AGENTS.md", "RULES.md", "STYLE.md", "RTK.md",
+patterns = ["SKILL.md", "CLAUDE.md", "HARNESS.md", "AGENTS.md", "RULES.md", "STYLE.md",
             "WORKFLOW.md", "LANGUAGES.md", "**/agents/*.md", "**/commands/*.md", "**/workflow/*.md", "**/skills/**/*.md",
             "**/practices/*.md"]
 

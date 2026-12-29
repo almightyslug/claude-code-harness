@@ -39,11 +39,11 @@ install, or take only the parts that you need.
 
 ## Requirements
 
-- macOS, Homebrew, `python3` 3.11 or later, `perl`, `node` and Claude Code.
+- macOS, `python3` 3.11 or later, `perl`, `node` and Claude Code.
 - The `superpowers` plugin; `install.sh` installs it with the other plugins.
 - `personal/claude/LANGUAGES.md` with one line such as
   `The owner's language: English.`
-- Optional: `rtk` (`install.sh` installs it), `gitleaks` for the push scan, and
+- Optional: `gitleaks` for the push scan, and
   a Jev key for the spec coverage check: `JEV_API_KEY`, or a file that
   `JEV_KEY_FILE` names with the line `JEV_API_KEY=<value>`.
 

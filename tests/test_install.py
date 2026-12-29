@@ -12,7 +12,7 @@ from pathlib import Path
 from tests.helpers import MANAGED_REL, install_repo, matching_root_prefix
 
 LINKED = [
-    "CLAUDE.md", "HARNESS.md", "RTK.md", "RULES.md", "STYLE.md", "WORKFLOW.md", "workflow",
+    "CLAUDE.md", "HARNESS.md", "RULES.md", "STYLE.md", "WORKFLOW.md", "workflow",
     "settings.json", "hooks", "tools", "skills", "agents", "harness", "gates", "plugins",
     "practices",
 ]

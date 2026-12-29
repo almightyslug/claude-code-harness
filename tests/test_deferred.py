@@ -123,7 +123,7 @@ class DeferredTest(HookCase):
         self.assertEqual(cp.returncode, 1)
         self.assertIn("unknown-key", cp.stderr)
 
-    def test_post_tool_use_marks_done_after_rtk_rewrite(self):
+    def test_post_tool_use_marks_done_with_an_rtk_prefix(self):
         self.hook("git push --force")
         self.tool("release", "1")
         self.assertEqual(self.decision(self.hook("rtk git push --force"))[0], "ask")

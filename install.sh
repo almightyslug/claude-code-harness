@@ -3,7 +3,7 @@
 # Files that the restore overwrites are first saved to ~/.claude/backups/pre-restore-<time>.tar.gz.
 # Usage: ./install.sh [--no-plugins] [--link <dir>]...
 #        ./install.sh --link-only --link <dir>...   (only links; changes no existing file under ~/.claude)
-# HARNESS_SKIP_DEPS=1 skips the rtk install and the dependency checks.
+# HARNESS_SKIP_DEPS=1 skips the dependency checks.
 # Ends with install-root.sh --check: exit 3 when the root-owned sandbox files are stale.
 set -euo pipefail
 
@@ -58,21 +58,12 @@ case "$lock_status" in
   *) echo "install.sh: could not lock $DST/.install.lock with python3. Check python3, then run install.sh again." >&2; exit 1 ;;
 esac
 
-LINKED_ENTRIES=(CLAUDE.md HARNESS.md RTK.md RULES.md STYLE.md WORKFLOW.md workflow settings.json hooks tools skills
+LINKED_ENTRIES=(CLAUDE.md HARNESS.md RULES.md STYLE.md WORKFLOW.md workflow settings.json hooks tools skills
   agents harness gates plugins practices)
 GLOBAL_IGNORE_LINES=(PARKED.md .claude/focus/ docs/superpowers/)
 
 stamp="$(date +%Y%m%d-%H%M%S)"
 if [ "$LINK_ONLY" -eq 0 ]; then
-  if [ "${HARNESS_SKIP_DEPS:-0}" = 1 ]; then
-    :
-  elif ! command -v rtk >/dev/null; then
-    command -v brew >/dev/null || { echo "install.sh: rtk is required for the Bash hook and Homebrew is not installed. Install rtk from https://www.rtk-ai.app/, then run ./install.sh again." >&2; exit 1; }
-    echo "Installing rtk with Homebrew"
-    brew install rtk 9>&-
-  fi
-  # `rtk gain` exists only in rtk-ai/rtk; another tool named rtk (Rust Type Kit) fails here.
-  [ "${HARNESS_SKIP_DEPS:-0}" = 1 ] || rtk gain >/dev/null 2>&1 || { echo "install.sh: '$(command -v rtk)' is not rtk-ai/rtk ('rtk gain' failed). Remove it, run 'brew install rtk', then run ./install.sh again." >&2; exit 1; }
   [ "${HARNESS_SKIP_DEPS:-0}" = 1 ] || command -v node >/dev/null || warn "node is not installed: the tools in ~/.claude/tools/*.mjs need it."
   [ "${HARNESS_SKIP_DEPS:-0}" = 1 ] || inline_python -c "import yaml" 2>/dev/null || warn "PyYAML is not installed: ~/.claude/tools/edge-questions.py needs it. Install it: python3 -m pip install pyyaml"
   [ "${HARNESS_SKIP_DEPS:-0}" = 1 ] || inline_python -c "import jsonschema" 2>/dev/null || warn "jsonschema is not installed: ~/.claude/tools/profile_check.py needs it. Install it: python3 -m pip install jsonschema"

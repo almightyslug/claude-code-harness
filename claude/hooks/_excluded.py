@@ -53,7 +53,6 @@ def excluded_denial(command: str) -> str | None:
         pattern = next((p for p in patterns if _matches(words, p)), None)
         if pattern is None:
             continue
-        # The rtk hook can add an rtk prefix to a single command before this check sees it.
         plain = words == seg.argv or seg.argv[:1] == ["rtk"]
         if len(segments) == 1 and not seg.assigns and plain:
             return None

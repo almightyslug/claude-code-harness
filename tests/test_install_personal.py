@@ -112,10 +112,10 @@ class InstallPersonalTest(unittest.TestCase):
 
     def test_personal_file_overrides_harness_file(self):
         self.ok(self.run_install())
-        self.personal("claude/RTK.md", "mine\n")
+        self.personal("claude/STYLE.md", "mine\n")
         self.ok(self.run_install())
-        self.assertEqual((self.target / "RTK.md").read_text(), "mine\n")
-        self.assertEqual(self.last_archive()["RTK.md"], (self.repo / "claude" / "RTK.md").read_bytes())
+        self.assertEqual((self.target / "STYLE.md").read_text(), "mine\n")
+        self.assertEqual(self.last_archive()["STYLE.md"], (self.repo / "claude" / "STYLE.md").read_bytes())
         self.assertIn("settings.json", self.last_archive())
 
     def test_every_example_installs(self):
@@ -191,12 +191,12 @@ class InstallPersonalTest(unittest.TestCase):
 
     def test_cleanup(self):
         with self.subTest("a removed personal copy of a harness file"):
-            self.personal("claude/RTK.md", "mine\n")
+            self.personal("claude/STYLE.md", "mine\n")
             self.ok(self.run_install())
-            self.unpersonal("claude/RTK.md")
+            self.unpersonal("claude/STYLE.md")
             r = self.run_install()
             self.ok(r)
-            self.assertEqual((self.target / "RTK.md").read_bytes(), (self.repo / "claude" / "RTK.md").read_bytes())
+            self.assertEqual((self.target / "STYLE.md").read_bytes(), (self.repo / "claude" / "STYLE.md").read_bytes())
             self.assertNotIn("Removed", r.stdout)
         with self.subTest("a removed personal file"):
             self.use_folder(self.root / "personal file")
@@ -341,7 +341,6 @@ class InstallPersonalTest(unittest.TestCase):
         cwd.mkdir()
         for name in ("json", "fcntl"):
             (cwd / f"{name}.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
-        self.fake(self.bin / "rtk", "#!/bin/sh\nexit 0\n")
         self.fake(self.bin / "claude", "#!/bin/sh\nexit 0\n")
         r = self.run_install(plugins=True, skip_deps=False, path=str(self.bin), cwd=cwd)
         self.ok(r)
