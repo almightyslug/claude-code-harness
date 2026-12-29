@@ -8,7 +8,8 @@ committed (RULES.md, "Keeping work out of the commit history").
 ## Orchestrator
 
 - One orchestrator per cycle. It runs on the most capable generally available
-  model at effort `high`. Today: Opus 5.5, the account's default model; `modelSettings` in `~/.claude/settings.json` sets its effort.
+  Opus model at effort `high`. `modelSettings` in `~/.claude/settings.json` sets the effort and needs an entry for
+  each new model: for Opus 5.5 and later, Claude Code ignores the top-level `effortLevel` of that file.
 - The orchestrator plans, dispatches and verifies. It does not edit project
   files, write code or fix findings, except in a plan task with `Model: orchestrator`, which it does itself. It may read, run verification commands,
   keep the ledger and the findings log, and run git branch, push and `gh pr`

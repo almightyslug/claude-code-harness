@@ -61,7 +61,7 @@ A repo's own CLAUDE.md wins on conflict.
    or item, as `~/.claude/practices/common.md` says.
 3. Plan check: run `node ~/.claude/tools/plan-check.mjs check <plan>` first.
    Fix every reported defect and read every `No test:` reason. When the check
-   exits 0, dispatch `subagent_type: plan-reviewer` on Opus 5.5 (opus)
+   exits 0, dispatch `subagent_type: plan-reviewer` on the model `opus`
    before Task 1. It reads the plan against the spec. Save its JSON report and run
    `report.py route` with `--round 0` and without `--task` (see "Reports and
    checks" in `~/.claude/workflow/common.md`). Amend the plan from `plan-fix-round.md`; a second round, at most,

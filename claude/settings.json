@@ -1,7 +1,6 @@
 {
   "env": {
-    "SUPERPOWERS_DISABLE_TELEMETRY": "1",
-    "CLAUDE_CODE_SUBAGENT_MODEL": "claude-opus-5"
+    "SUPERPOWERS_DISABLE_TELEMETRY": "1"
   },
   "permissions": {
     "allow": [

@@ -67,7 +67,7 @@ those. Both checks are required; neither replaces the other.
 
 1. Dispatch one reviewer: `subagent_type: spec-logic-reviewer`, with the model
    of the role `spec-logic-reviewer` in `~/.claude/workflow/models.json`.
-   The agent carries the review text of `logic-review.md` (this directory).
+   The agent file `~/.claude/agents/spec-logic-reviewer.md` holds the review text.
    The dispatch prompt gives the spec path and the contract path.
 2. Fix every Critical and Important finding in the spec, as step 6 says.
 3. Run step 3 again: a fix can drop or add a contract item.
