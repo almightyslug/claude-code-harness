@@ -5,6 +5,7 @@ import os
 import subprocess
 import hashlib
 import tarfile
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,6 +41,7 @@ class InstallTest(unittest.TestCase):
         return subprocess.run(["bash", str(self.repo / "install.sh"), *args],
                               capture_output=True, text=True, env=env)
 
+    @unittest.skipUnless(sys.platform == "darwin", "install-root.sh checks on macOS only")
     def test_stale_sandbox_files_exit_3(self):
         (self.repo / "personal" / "root" / "managed-settings.json").write_text('{"sandbox": {"enabled": true}}\n')
         installed = self.prefix / MANAGED_REL

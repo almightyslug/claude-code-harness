@@ -5,7 +5,7 @@ on:
   pull_request:
 jobs:
   test:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -21,6 +21,9 @@ jobs:
           python3 -m pip install --require-hashes -r requirements-copy-check.txt
           npm ci
       - name: Python tests
+        env:
+          # The command guard treats /tmp as safe, so test repositories must be outside it.
+          TMPDIR: ${{ runner.temp }}
         run: python3 -m pytest tests -q -p no:cacheprovider -n auto
       - name: Node tests
         run: node --test tests/ claude/tools/
