@@ -1,20 +1,16 @@
 {
   "aliases": [
     {
-      "alias": "sonnet",
-      "model": "claude-sonnet-5-5"
+      "alias": "sonnet"
     },
     {
-      "alias": "haiku",
-      "model": "claude-haiku-5-5"
+      "alias": "haiku"
     },
     {
-      "alias": "opus",
-      "model": "claude-opus-5-5"
+      "alias": "opus"
     },
     {
-      "alias": "fable",
-      "model": "claude-fable-5-2"
+      "alias": "fable"
     }
   ],
   "roles": [

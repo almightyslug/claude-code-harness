@@ -173,11 +173,9 @@ class StallWatchTest(unittest.TestCase):
 
     def test_loop_keeps_running_without_session_folder(self):
         proc = self.loop_process(session="missing")
-        time.sleep(1)
+        for _ in range(2):
+            self.assertIn("session folder not found: 'missing'", proc.stderr.readline())
         self.assertIsNone(proc.poll())
-        proc.kill()
-        _, err = proc.communicate()
-        self.assertGreaterEqual(err.count("session folder not found: 'missing'"), 2, err)
 
 
 if __name__ == "__main__":

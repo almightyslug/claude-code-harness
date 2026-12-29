@@ -8,7 +8,8 @@ committed (RULES.md, "Keeping work out of the commit history").
 ## Orchestrator
 
 - One orchestrator per cycle. It runs on the most capable generally available
-  model at effort `high`. Today: Opus 5.5, the account's default model; `modelSettings` in `~/.claude/settings.json` sets its effort.
+  Opus model at effort `high`. `modelSettings` in `~/.claude/settings.json` sets the effort and needs an entry for
+  each new model: for Opus 5.5 and later, Claude Code ignores the top-level `effortLevel` of that file.
 - The orchestrator plans, dispatches and verifies. It does not edit project
   files, write code or fix findings, except in a plan task with `Model: orchestrator`, which it does itself. It may read, run verification commands,
   keep the ledger and the findings log, and run git branch, push and `gh pr`
@@ -53,7 +54,7 @@ The `SubagentStart` hook (`~/.claude/hooks/subagent_context.py`) injects the
 standing rules into every sub-agent: the language rule (English in reports,
 files, commit messages and pull request text; a verbatim quote keeps its own
 language; a product text is in the interface language that the spec states),
-commands through rtk, the failing test of a task first, task scope only, no
+the failing test of a task first, task scope only, no
 delegation, no push and no pull request. Agents of a type with a report schema get the report
 rule of that schema. `spec-logic-reviewer` and `spec-ux-reviewer` keep the
 output format of their agent files. Any other agent type gets the compressed report style.

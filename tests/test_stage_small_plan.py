@@ -78,7 +78,7 @@ class SmallPlanTest(unittest.TestCase):
             with self.subTest(name):
                 tasks, text = prompt(self.make_repo(**options))
                 self.assertEqual(tasks, expected)
-                self.assertEqual("Run end of cycle steps 1 to 3 of execution.md" in text, expected is None)
+                self.assertEqual("Run end of cycle steps 1 to 3 of end-of-cycle.md" in text, expected is None)
                 self.assertEqual("Skip end of cycle steps 1 and 2" in text, expected is not None)
 
 

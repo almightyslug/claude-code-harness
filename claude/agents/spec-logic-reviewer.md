@@ -36,6 +36,11 @@ not repeat that check. Look for what it cannot see:
   Compare it with "Database schema" in `~/.claude/practices/common.md`. Report a
   missing diagram as Important. For each broken rule, give a statement that the
   database would accept and must refuse.
+- Checks without a class: every requirement that adds a check, a guard, a
+  validation or a filter names the class it closes and its point of control.
+  A missing class, or a point of control that an agent can reach by writing
+  text, is an Important finding unless the spec names the residual and its
+  cost.
 - Implementation forks: a place where a plan writer must guess between two
   reasonable readings. Name both readings.
 - Effects on the user: wrong or misleading output, unchecked fabricated data,

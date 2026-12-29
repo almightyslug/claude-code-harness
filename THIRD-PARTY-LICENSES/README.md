@@ -13,7 +13,6 @@ dependencies are installed from their own sources and are not copied.
 | `security-audit` | https://github.com/cloudflare/security-audit-skill | Copied to `claude/skills/security-audit` | MIT | `security-audit-skill.txt` |
 | `test-audit` | https://github.com/openclaw/openclaw/tree/main/.agents/skills/test-audit | Copied to `claude/skills/test-audit` | MIT | `test-audit-skill.txt` |
 | `superpowers` | https://github.com/obra/superpowers | Claude Code plugin | MIT | |
-| `rtk` | https://github.com/rtk-ai/rtk | Installed by `install.sh` with Homebrew | Apache-2.0 | |
 | `jscpd` | https://www.npmjs.com/package/jscpd | npm development dependency of the copy check | MIT | |
 | `tree-sitter` | https://pypi.org/project/tree-sitter/ | PyPI development dependency of the copy check | MIT | |
 | `tree-sitter-python` | https://pypi.org/project/tree-sitter-python/ | PyPI development dependency of the copy check | MIT | |

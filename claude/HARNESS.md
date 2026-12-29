@@ -1,4 +1,3 @@
-@RTK.md
 @RULES.md
 @STYLE.md
 @LANGUAGES.md

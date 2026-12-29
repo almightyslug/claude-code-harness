@@ -108,7 +108,9 @@ def git(cwd: Path, *args: str) -> None:
 
 
 def user_temp() -> str:
-    """Return the macOS per-user temp folder with no final /."""
+    """Return the per-user temp folder of macOS, else the default temp folder, with no final /."""
+    if sys.platform != "darwin":
+        return tempfile.gettempdir()
     return subprocess.run(
         ["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True, check=True, timeout=30
     ).stdout.rstrip("\n").removesuffix("/")

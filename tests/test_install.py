@@ -5,6 +5,7 @@ import os
 import subprocess
 import hashlib
 import tarfile
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,7 +13,7 @@ from pathlib import Path
 from tests.helpers import MANAGED_REL, install_repo, matching_root_prefix
 
 LINKED = [
-    "CLAUDE.md", "HARNESS.md", "RTK.md", "RULES.md", "STYLE.md", "WORKFLOW.md", "workflow",
+    "CLAUDE.md", "HARNESS.md", "RULES.md", "STYLE.md", "WORKFLOW.md", "workflow",
     "settings.json", "hooks", "tools", "skills", "agents", "harness", "gates", "plugins",
     "practices",
 ]
@@ -40,6 +41,7 @@ class InstallTest(unittest.TestCase):
         return subprocess.run(["bash", str(self.repo / "install.sh"), *args],
                               capture_output=True, text=True, env=env)
 
+    @unittest.skipUnless(sys.platform == "darwin", "install-root.sh checks on macOS only")
     def test_stale_sandbox_files_exit_3(self):
         (self.repo / "personal" / "root" / "managed-settings.json").write_text('{"sandbox": {"enabled": true}}\n')
         installed = self.prefix / MANAGED_REL
