@@ -109,6 +109,11 @@ START_POLL = 0.1
 START_FAILED = "the stage session is unavailable: "
 CLAUDE_MODEL = "opus"
 WORKFLOW_DIR = "~/.claude/workflow"
+RULES_FILES = {
+    "plan": ("plan.md", "common.md"),
+    "execution": ("execution.md", "common.md"),
+    "final-review": ("execution.md", "end-of-cycle.md", "common.md"),
+}
 CONTINUE_PROMPT = (
     "The stage was interrupted. Compare the progress ledger with the git commits, "
     "do not repeat finished work, and continue the stage. "
@@ -514,12 +519,12 @@ PROMPT_SCOPE = {
         "these three, the first one recommended, and end the question with \"The branch now does this: <current behaviour>.\" "
         "Ask each entry with the Status \"{open_after_cap}\" and an \"- Earlier ids:\" line or a "
         "\"- Refused proposals:\" line with the options of its Options line in place of these three, as "
-        "\"A class that came back\" of execution.md says. "
+        "\"A class that came back\" of end-of-cycle.md says. "
         "An entry with a \"- Refused proposals:\" line is the second case there, also when it has both lines. "
         "Ask nothing about an entry that has an \"- Owner answer:\" line or a \"- Stage answer:\" line already. "
         "Ask in one batch each entry with the Status \"{security_question}\" and the line "
         "\"- Asked by: final review\", and each entry with the Status \"{open_after_cap}\" and an \"- Assessment:\" line: "
-        "use the form and the option descriptions of end of cycle step 4 of execution.md and the labels of its Options line "
+        "use the form and the option descriptions of end of cycle step 4 of end-of-cycle.md and the labels of its Options line "
         "in place of these three. "
         "After the answers arrive, run python3 ~/.claude/tools/report.py answer --plan {plan} for each answer about an "
         "entry, with --stage-answer for an answer that the message marks with stage and with --owner-answer for one "
@@ -531,7 +536,7 @@ PROMPT_SCOPE = {
         "For an answer about a \"- Refused proposals:\" line, give "
         "--option fix for \"Close the class\" and --option leave for \"Defer to TODO.md\" and \"Accept the gap\". "
         "Dispatch the approved fixes with their re-review. "
-        "For each report of an implementer, do what \"A protected file\" in end of cycle step 2 of execution.md says. "
+        "For each report of an implementer, do what \"A protected file\" in end of cycle step 2 of end-of-cycle.md says. "
         "After the line \"protected file: <path>\", resume the implementer with the instruction to fix the finding "
         "without the file. After the line \"protected file: ask with the id file:<path>\", write a question with this "
         "id, the text \"{protected_question}\" and the options \"{open_label}\", \"{keep_label}\" and \"{stop_label}\", in "
@@ -550,7 +555,7 @@ PROMPT_SCOPE = {
         "\"{owner_kept}\" stands only under \"Decided by you\", with the text \"Not done, because you kept <path> closed: "
         "<what is missing>.\" Each other entry with this Status has the result \"{accepted_result}\". "
         "Write the sections \"Decided without you\", \"Fixed without a question\", \"Decided by you\" and "
-        "\"Recorded, not fixed\" as end of cycle step 3 of execution.md "
+        "\"Recorded, not fixed\" as end of cycle step 3 of end-of-cycle.md "
         "says, with the final state of each entry whose decision led to a change, and the line about a reversal. "
         "Under \"Decided without you\", a question of a plan task has the form \"<n>. The agent asked: <question>. The "
         "stage chose: <choice>, because <why>. If this is wrong: <cost>.\" A question of a stage, which has a "
@@ -591,11 +596,11 @@ FIX_STEP = "Before the first fix, run python3 ~/.claude/tools/stage.py step fixe
 FULL_STEPS = (
     "Before the review of the branch, run python3 ~/.claude/tools/stage.py step branch-review --plan {plan}. "
     "Before the whole-branch review, run python3 ~/.claude/tools/threat_model.py --out <workspace>/threat-model.md. "
-    "Run end of cycle steps 1 to 3 of execution.md and the first part of step 4: "
+    "Run end of cycle steps 1 to 3 of end-of-cycle.md and the first part of step 4: "
 )
 SMALL_STEPS = (
     "The plan is small: it has {tasks} tasks, no task has the line Review: risky, "
-    "and the branch changes no guard path. Skip end of cycle steps 1 and 2 of execution.md. "
+    "and the branch changes no guard path. Skip end of cycle steps 1 and 2 of end-of-cycle.md. "
     "Run step 3 and the first part of step 4: "
 )
 SMALL_MESSAGE = (
@@ -743,7 +748,6 @@ def build_prompt(cycle: Cycle, stage: str, grant_config: bool, update: bool = Fa
 
     Raises Refusal when a file that the prompt needs cannot be read.
     """
-    rules = "execution.md" if stage != "plan" else "plan.md"
     result_example = {"stage": stage, "status": "done", "summary": "<text>", "artifacts": ["<path>"]}
     if stage == "plan":
         result_example["needs"] = {"config": False}
@@ -756,7 +760,7 @@ def build_prompt(cycle: Cycle, stage: str, grant_config: bool, update: bool = Fa
     }
     values = {
         "stage": stage,
-        "rules": f"{WORKFLOW_DIR}/{rules} and {WORKFLOW_DIR}/common.md",
+        "rules": ", ".join(f"{WORKFLOW_DIR}/{name}" for name in RULES_FILES[stage]),
         "docs": ", ".join(repo_path(cycle, path) for path in cycle.docs),
         "folder": str(cycle.folder),
         "config": "yes" if grant_config else "no",

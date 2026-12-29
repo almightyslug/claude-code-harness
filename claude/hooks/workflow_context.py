@@ -19,9 +19,9 @@ STAGE_FILES = {
     "writing-plans": ("plan.md", "common.md"),
     "subagent-driven-development": ("execution.md", "common.md"),
     "executing-plans": ("execution.md", "common.md"),
-    "finishing-a-development-branch": ("execution.md", "common.md"),
+    "finishing-a-development-branch": ("execution.md", "end-of-cycle.md", "common.md"),
 }
-FILE_ORDER = ("spec.md", "plan.md", "execution.md", "common.md")
+FILE_ORDER = ("spec.md", "plan.md", "execution.md", "end-of-cycle.md", "common.md")
 MAX_AGE_SECONDS = 7 * 86400
 
 HOME = os.path.expanduser("~")
