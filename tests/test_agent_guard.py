@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import tempfile
 import unittest
@@ -11,6 +12,15 @@ from tests.helpers import hook_json, install_models, run_hook, temp_home
 NO_MODEL = (
     "agent_guard: the Agent dispatch names no model. Pass model explicitly; "
     "the allowed models of each agent type are in ~/.claude/workflow/models.json."
+)
+
+
+IN_STAGE = {"HARNESS_STAGE_SESSION": SID}
+OUTSIDE_STAGE = (
+    "agent_guard: an implementer works only inside a stage, where a reviewer checks the plan and the described fix "
+    "before the code. Run: python3 ~/.claude/tools/stage.py cycle next --spec <spec>. "
+    "For a correction of the owner after the final review, write the absolute path of its plan into the prompt "
+    "and into each message."
 )
 
 
@@ -27,7 +37,7 @@ class AgentGuardTest(unittest.TestCase):
             "tool_name": "Agent",
             "tool_input": tool_input,
         }
-        return run_hook("agent_guard.py", payload, self.home)
+        return run_hook("agent_guard.py", payload, self.home, env=IN_STAGE)
 
     def test_dispatch_table(self):
         general = {"subagent_type": "general-purpose", "model": "sonnet"}
@@ -101,7 +111,7 @@ class DriverCheckTest(unittest.TestCase):
         return {key: value for key, value in payload.items() if value is not None}
 
     def dispatch(self, d: DriverRepo, payload: dict) -> dict:
-        return hook_json(run_hook("agent_guard.py", payload, d.home, env=d.env))
+        return hook_json(run_hook("agent_guard.py", payload, d.home, env={**d.env, **IN_STAGE}))
 
     def driver_bytes(self, d: DriverRepo) -> bytes:
         return (d.folder / "driver.json").read_bytes()
@@ -143,6 +153,50 @@ class DriverCheckTest(unittest.TestCase):
         self.assertEqual(self.driver_bytes(d), before)
         d = self.make(issue=False)
         self.assertEqual(self.dispatch(d, self.payload(d, tool_input=fork)), {})
+
+
+class ImplementerOutsideStageTest(unittest.TestCase):
+    def setUp(self):
+        self.home = temp_home()
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+        install_models(self.home)
+        for name, status in (("open", "running"), ("reviewed", "done")):
+            folder = self.home / "repo/.superpowers/stages" / name
+            folder.mkdir(parents=True)
+            (folder / "final-review.json").write_text(json.dumps({"status": status}))
+        agents = self.home / "session/subagents"
+        agents.mkdir(parents=True)
+        for agent_id, kind in (("a1", "implementer"), ("a2", "task-reviewer"), ("a3", "task-reviewer")):
+            meta = {"agentType": kind, "name": "name-" + agent_id.replace("3", "1")}
+            (agents / f"agent-{agent_id}.meta.json").write_text(json.dumps(meta))
+        (agents / "agent-a0.meta.json").write_text("")
+
+    def reason(self, tool: str, tool_input: dict, env: dict | None = None) -> str | None:
+        payload = {
+            "tool_name": tool,
+            "tool_input": tool_input,
+            "cwd": str(self.home),
+            "transcript_path": str(self.home / "session.jsonl"),
+        }
+        out = hook_json(run_hook("agent_guard.py", payload, self.home, env=env))
+        return deny_reason(out) if out else None
+
+    def test_start_and_message_need_a_stage_or_a_plan_after_its_final_review(self):
+        plan = (str(self.home / "repo") + "/docs/superpowers/plans/{}.md").format
+        start = {"subagent_type": "implementer", "model": "opus"}
+        rows = [
+            ("start", "Agent", {**start, "prompt": "Write it."}, OUTSIDE_STAGE),
+            ("start with a plan before its final review", "Agent", {**start, "prompt": plan("open")}, OUTSIDE_STAGE),
+            ("correction after the final review", "Agent", {**start, "prompt": f"Fix `{plan('reviewed')}`."}, None),
+            ("message by id", "SendMessage", {"to": "a1", "message": "Fix F1."}, OUTSIDE_STAGE),
+            ("message by a name that a reviewer has too", "SendMessage", {"to": "Name-a1 [3fa9c1]", "message": "Fix F1."}, OUTSIDE_STAGE),
+            ("message to a reviewer", "SendMessage", {"to": "a2", "message": "Read it again."}, None),
+            ("message to another session", "SendMessage", {"to": "other", "message": "Hello."}, None),
+        ]
+        for name, tool, tool_input, expected in rows:
+            with self.subTest(name):
+                self.assertEqual(self.reason(tool, tool_input), expected)
+                self.assertIsNone(self.reason(tool, tool_input, IN_STAGE))
 
 
 if __name__ == "__main__":
