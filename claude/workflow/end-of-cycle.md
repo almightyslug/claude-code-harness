@@ -131,6 +131,9 @@ stands under the paragraphs of the first part of the message.
    `python3 ~/.claude/tools/report.py record-debt --plan <plan>`, then
    `python3 ~/.claude/tools/threat_model.py --out <workspace>/threat-model.md`,
    so that the threat model holds a limit that an answer added.
+   The workspace stays until the main session removes the worktree, because the
+   main session compares the description of the pull request with its files
+   `task-<n>-body.md`.
 
    **The message** holds, in this order:
 
