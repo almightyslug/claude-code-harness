@@ -23,6 +23,7 @@ from tests.stage_helpers import (
     build_spec_cycle,
     clear_stage_files,
     fake_claude,
+    fake_node,
     run_stage,
     stage_env,
     stage_repo,
@@ -166,6 +167,23 @@ class TestApproval(StartCase):
                 self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.calls(), [])
 
+    def test_an_approved_spec_keeps_the_format_rules_of_its_approval(self):
+        spec, record_file = self.repo / SPEC_REL, self.folder / "spec.json"
+        lines = spec.read_text().splitlines(keepends=True)
+        spec.write_text("".join(line for line in lines if not line.startswith("- Unknown input:")))
+        approve_spec(self.repo)
+        record = json.loads(record_file.read_text())
+        record["jev"]["spec_sha256"] = sha256(spec)
+        record_file.write_text(json.dumps(record))
+        self.install({"write": writes("plan", "result", result_file("plan"))})
+        started = self.start("plan")
+        self.assertEqual(started.returncode, 0, started.stderr)
+
+        spec.write_bytes(spec.read_bytes() + b"x")
+        env = fake_node(self.work, "covered 1, missing 0, added 0, errors 0\n")
+        changed = run_stage(["spec", "next", "--spec", SPEC_REL], self.repo, self.home, env)
+        self.assertIn("spec step 3 of 7: spec format", changed.stdout)
+
     def test_execution_needs_only_the_two_approvals(self):
         message = f"{STAGE_DIR}/final-review-message.md"
         (self.repo / SPEC_REL).write_text("# Spec with a format defect\n")
@@ -173,7 +191,7 @@ class TestApproval(StartCase):
         self.install({})
         refused = self.start("plan")
         self.assertEqual(refused.returncode, 4)
-        self.assertIn("step 3 (spec format) is open", refused.stderr)
+        self.assertIn("step 4 (coverage) is open", refused.stderr)
         self.put_state("plan", status="done")
         self.install({"write": writes("execution", "result", result_file("execution"))})
         self.assertEqual(self.start("execution").returncode, 0)
