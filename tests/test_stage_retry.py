@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import os
@@ -139,6 +140,12 @@ class TestRetry(RetryCase):
                 self.assertEqual(len(self.calls()), 2)
                 self.assertEqual(self.state("plan")["status"], "failed")
                 self.assertIn("boom", out)
+
+    def test_killpg_eperm_after_the_call_ended(self):
+        self.install(VALID)
+        with mock.patch.object(os, "killpg", side_effect=PermissionError(errno.EPERM, "Operation not permitted")):
+            code, _ = self.run_main()
+        self.assertEqual((code, self.state("plan")["status"]), (0, "done"))
 
     def test_malformed_output_one_retry(self):
         both = {**writes("plan", "result", result_file("plan")), **writes("plan", "questions", {"stage": "plan"})}
