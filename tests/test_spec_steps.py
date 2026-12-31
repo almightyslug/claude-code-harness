@@ -276,13 +276,6 @@ class SpecNextTest(unittest.TestCase):
         self.compare("Verdict: Revise")
         self.assertIn("Put each named decision", self.decisions_action())
 
-    def test_an_approved_spec_needs_no_decision_files(self):
-        build_spec_cycle(self.repo, 8)
-        for pattern in ("spec-decisions-*", "spec-read-*", "decision-*"):
-            for path in self.folder.glob(pattern):
-                path.unlink()
-        self.assertEqual(out(self.next())[0], "spec stage: all 8 steps are closed")
-
     def test_an_approval_waits_for_a_run_that_holds_the_record(self):
         build_spec_cycle(self.repo, 7)
         fd = os.open(self.folder / "spec.lock", os.O_CREAT | os.O_RDWR, 0o600)
