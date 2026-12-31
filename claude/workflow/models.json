@@ -69,6 +69,12 @@
       "use": "Spec UX review"
     },
     {
+      "role": "spec-decision-reader",
+      "agent": "spec-decision-reader",
+      "model": "opus",
+      "use": "Second reader of the decisions of a spec"
+    },
+    {
       "role": "plan-reviewer",
       "agent": "plan-reviewer",
       "model": "opus",

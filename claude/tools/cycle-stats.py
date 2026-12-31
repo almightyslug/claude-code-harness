@@ -33,6 +33,7 @@ GAP_LIMIT_SECONDS = 15 * 60
 REVIEWER_TYPES = {
     "task-reviewer", "re-reviewer", "branch-reviewer",
     "plan-reviewer", "proposal-reviewer", "spec-logic-reviewer", "spec-ux-reviewer",
+    "spec-decision-reader",
 }
 DISPATCH_TOOLS = ("Agent", "Task")
 HOOK_REFUSAL = "PreToolUse:"
