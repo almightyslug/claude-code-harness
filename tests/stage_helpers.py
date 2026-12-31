@@ -204,6 +204,7 @@ SPEC_BODY = (
     "## 1. Intent\n\nToday the owner sees X. After this change the owner sees Y.\n\n"
     "## Added or changed numbers\n\nnone\n\n"
     "## 2. Changes\n\n### 2.1 One\n\n- Class: c.\n- Point of control: p.\n- Residual: r.\n"
+    "- Unknown input: refused - the tool prints X.\n"
 )
 SPEC_TEXT = "# Spec\n\nUser-visible change: no\n\n" + SPEC_BODY
 SPEC_FOR_THE_USER = "# Spec\n\nUser-visible change: yes\n\n" + SPEC_BODY

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from tests.helpers import TOOLS
 
+ANSWER = "- Unknown input: refused - the command exits 1."
 PASSING = "\n".join([
     "# X", "",
     "User-visible change: no", "",
@@ -20,7 +21,8 @@ PASSING = "\n".join([
     "### 2.1 One", "",
     "- Class: c.",
     "- Point of control: p.",
-    "- Residual: r.", "",
+    "- Residual: r.",
+    ANSWER, "",
     "## 3. Out of scope", "",
     "- a.",
 ]) + "\n"
@@ -49,6 +51,12 @@ CONSTANT = """### MAX_SEND_ATTEMPTS
 - Value: 3 - a temporary refusal clears (source: judgement)
 - Shares: none
 """
+FORMS = (
+    'write one of "- Unknown input: refused - <what the person sees>", '
+    '"- Unknown input: limited - <the other place that limits the consequences, and what it still permits>", '
+    '"- Unknown input: passes - <what this costs>", '
+    '"- Unknown input: not applicable - <why the change reads and checks no input>"'
+)
 
 
 def with_numbers(body: str) -> str:
@@ -80,6 +88,14 @@ class SpecCheckTest(unittest.TestCase):
             (PASSING.replace("## Added or changed numbers\n\nnone\n\n", ""),
              'no "## Added or changed numbers" section; add it with the body "none" when the change adds or changes '
              'no number, else with one ### subsection per number ' + FORMAT),
+            (PASSING.replace(ANSWER + "\n", ""),
+             '### 2.1 One: no line that starts with "- Unknown input:"; ' + FORMS),
+            (PASSING.replace(ANSWER, ANSWER + "\n" + ANSWER),
+             '### 2.1 One: more than one line that starts with "- Unknown input:"; ' + FORMS),
+            (PASSING.replace(ANSWER, "- Unknown input: refused, the command exits 2"),
+             '### 2.1 One: "Unknown input: refused, the command exits 2" has none of the four forms; ' + FORMS),
+            (PASSING.replace(ANSWER, "- Unknown input: passes - "),
+             '### 2.1 One: "Unknown input: passes -" has none of the four forms; ' + FORMS),
         ]
         for content, line in rows:
             with self.subTest(line):
@@ -95,6 +111,12 @@ class SpecCheckTest(unittest.TestCase):
             ("no maximum by owner decision", with_numbers(SETTING.replace(maximum, "Maximum: none (owner decision)"))),
             ("a wrapped line", with_numbers(SETTING.replace("a one-page scan is", "a one-page scan\n  is"))),
             ("an example of the section in nested fences", with_numbers(SETTING + "\n" + nested_fence)),
+            ("limited", PASSING.replace(ANSWER, "- Unknown input: limited - the sandbox stops the write;\n"
+                                                "  a read stays possible.")),
+            ("passes", PASSING.replace(ANSWER, "- Unknown input: passes - an unknown level is shown as text.")),
+            ("not applicable", PASSING.replace(ANSWER, "- Unknown input: not applicable - the change is a text.")),
+            ("an example of the line in a fence",
+             PASSING.replace(ANSWER, ANSWER + "\n\n```\n- Unknown input: passes - x\n```")),
         ]
         for name, content in rows:
             with self.subTest(name):
