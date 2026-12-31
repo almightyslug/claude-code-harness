@@ -90,7 +90,17 @@ for key in config:
 ```
 
 Bad: `if "rm -rf" not in command: subprocess.run(command, shell=True)` (`rm -r -f` and `find . -delete` pass)
-Good: `subprocess.run(["docker", "run", "--rm", "--network", "none", "--read-only", image, "sh", "-c", command], timeout=limit)` (each command runs, and the container limits what it can write, reach and spend)
+Good:
+```python
+name = f"run-{uuid.uuid4()}"
+limits = ["--network", "none", "--read-only", "--log-driver", "none", "--memory", "512m", "--cpus", "1", "--pids-limit", "100"]
+try:
+    subprocess.run(["docker", "run", "--rm", "--name", name, *limits, image, "sh", "-c", command], timeout=limit)
+except subprocess.TimeoutExpired:
+    subprocess.run(["docker", "rm", "--force", "--volumes", name], check=True, timeout=30)
+    raise
+```
+(each command runs; the container has no network, a read-only root file system, no log file on the host, and a limit on memory, processor and processes; `docker rm --force --volumes` stops it at the time limit and deletes what it wrote, because the timeout of `subprocess.run` stops only the `docker` client; the time limit holds while the Python process lives)
 
 ## Security (OWASP Top 10:2025)
 
