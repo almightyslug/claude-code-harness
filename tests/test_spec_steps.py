@@ -140,6 +140,30 @@ class SpecNextTest(unittest.TestCase):
         self.assertEqual(approved.returncode, 0, approved.stderr)
         self.assertEqual(out(self.next())[0], "spec stage: all 8 steps are closed")
 
+    def test_the_approval_message_follows_what_changed(self):
+        def changed_contract():
+            build_spec_cycle(self.repo, 8)
+            self.contract.write_text(self.contract.read_text().replace("prints X", "prints Z"))
+
+        def changed_spec():
+            build_spec_cycle(self.repo, 7)
+            record = self.record()
+            record["approvals"]["spec"] = {"spec_sha256": "0" * 64}
+            (self.folder / "spec.json").write_text(json.dumps(record))
+
+        rows = [
+            ("first approval", lambda: build_spec_cycle(self.repo, 7),
+             f"Show {FOLDER}/decision-page.md to the owner as written"),
+            ("changed contract", changed_contract, "Only the contract changed"),
+            ("changed spec", changed_spec, 'Start the message with "Changed since your last approval:"'),
+        ]
+        for label, prepare, text in rows:
+            with self.subTest(label):
+                prepare()
+                lines = out(self.next())
+                self.assertEqual(lines[0], header(8))
+                self.assertIn(text, lines[-1])
+
     def test_coverage_outputs(self):
         flag = "R9 added 0.91 the tool logs Y"
         rows = [

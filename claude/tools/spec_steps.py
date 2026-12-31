@@ -45,6 +45,8 @@ SKIP_PREFIX = "jev-check skipped:"
 JEV_ERROR_PREFIX = "jev-check: "
 APPROVAL_KINDS = ("coverage", "spec")
 SPEC_APPROVED = "spec-approved.md"
+PAGE_APPROVED = "decision-page-approved.md"
+COMPARISON_APPROVED = "spec-decisions-approved.md"
 SPEC_OF_PLAN = "spec-of-plan.md"
 ADDED_NOTE = 'note: act on each added flag as the contract skill says, section "4. Act on each flag"'
 
@@ -55,7 +57,7 @@ ACTION_PROFILE = (
 ACTION_CONTRACT = (
     "After the owner approves the design, save the text that the owner approved word for word as "
     "{folder}/" + DESIGN_APPROVED + ". Then run the contract skill, step 1: write {name}-contract.json. "
-    "The owner approves the contract after the reviews of the spec."
+    "The owner approves the contract together with the spec, after the comparison of the decision page."
 )
 ACTION_SPEC_FORMAT = "Write or fix the spec. Defects of spec-check.py are listed above."
 ACTION_COVERAGE_MISSING = (
@@ -82,8 +84,8 @@ ACTION_REVIEW_1 = (
 ACTION_REVIEW_2 = (
     "Fix every Critical and Important finding of round 1 in the spec, then dispatch the reviewer again and "
     "save its report as {folder}/spec-logic-review-2.md. Ask the owner nothing: fix each Minor finding of round 2 "
-    "in the spec, and keep each Critical and Important one for the first group of the message to the owner, "
-    'as the contract skill says, section "7. Show the contract to the user".'
+    "in the spec, and keep each Critical and Important one for part 2 of the decision page, "
+    'as the contract skill says, section "7. Show the decision page to the user".'
 )
 ACTION_UX_YES = (
     "Dispatch subagent_type spec-ux-reviewer with model opus; the prompt gives the spec path, the repo path "
@@ -118,16 +120,20 @@ PLAN_EXISTS = (
     "A plan for the earlier version exists. After this approval only the tasks that the change affects "
     "are written again. The finished tasks stay."
 )
+SHOW_PAGE = 'as the contract skill says, section "7. Show the decision page to the user". '
+ACTION_SPEC_APPROVAL = (
+    "Show {folder}/" + DECISION_PAGE + " to the owner as written, in one message, " + SHOW_PAGE
+)
 ACTION_SPEC_CHANGED = (
-    "The contract or the spec changed after the approval of the owner. "
-    "In one message, show the owner only the items listed above and what is different from "
-    "{folder}/" + SPEC_APPROVED + ". "
+    "The spec changed after the approval of the owner. Start the message with \"Changed since your last approval:\" "
+    "and one line for each difference between the spec and {folder}/" + SPEC_APPROVED + ", also a small one. Then "
+    "show the parts of {folder}/" + DECISION_PAGE + " that differ from {folder}/" + PAGE_APPROVED + ", " + SHOW_PAGE
+)
+ACTION_CONTRACT_CHANGED = (
+    "Only the contract changed after the approval of the owner. In one sentence, say what changed in it and that the "
+    "spec is the same. "
 )
 ACTION_PLAN_EXISTS = f'In the message, also say: "{PLAN_EXISTS}" '
-ACTION_SPEC_APPROVAL = (
-    "In one message, show the owner the whole contract as the contract skill says, section "
-    '"7. Show the contract to the user". '
-)
 ACTION_ASK_APPROVAL = (
     "Name the path of the spec: {spec} End the message with: "
     '"Read it and ask what you want. Say when I may open the approval prompt." '
@@ -580,7 +586,12 @@ class Steps:
         if approval:
             self.info += item_changes(approval.get("items"), contract["items"])
         approved = approved_spec(self.record)
-        action = ACTION_SPEC_CHANGED if approved else ACTION_SPEC_APPROVAL
+        if approved is None:
+            action = ACTION_SPEC_APPROVAL
+        elif approved == file_sha256(self.cycle.spec):
+            action = ACTION_CONTRACT_CHANGED
+        else:
+            action = ACTION_SPEC_CHANGED
         if has_earlier_plan(self.cycle.folder, self.cycle.spec):
             action += ACTION_PLAN_EXISTS
         return OpenStep([], self.fill(action + ACTION_ASK_APPROVAL))
@@ -684,6 +695,19 @@ def keep_approved_spec(cycle: SpecCycle, record: dict) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def keep_decisions(cycle: SpecCycle) -> None:
+    """Keep the approved page, and its comparison report when the verdict is Revise."""
+    page = cycle.folder / DECISION_PAGE
+    if not has_text(page):
+        return
+    replace_file(cycle.folder / PAGE_APPROVED, page.read_bytes())
+    if not has_text(cycle.folder / DECISION_LIST):
+        return
+    report = cycle.folder / comparison_name(cycle)
+    if read_verdict(report)[0] == REVISE:
+        replace_file(cycle.folder / COMPARISON_APPROVED, report.read_bytes())
+
+
 def approve(kind: str, spec_arg: str, cwd: Path) -> int:
     """Record one owner approval in the spec record; raise Refusal when its condition does not hold."""
     cycle = locate(spec_arg, cwd)
@@ -700,6 +724,7 @@ def approve(kind: str, spec_arg: str, cwd: Path) -> int:
             items = contract["items"]
             approvals["contract"] = {**entry, "items_sha256": items_sha256(items), "items": items}
             entry.update(spec_sha256=keep_approved_spec(cycle, record))
+            keep_decisions(cycle)
         approvals[kind] = entry
         record["approvals"] = approvals
         write_record(cycle, record)

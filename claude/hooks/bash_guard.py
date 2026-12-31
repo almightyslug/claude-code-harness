@@ -108,13 +108,20 @@ _SPEC_APPROVE_TEXTS = {
         "Declining records nothing."
     ),
     "spec": (
-        "this approves the contract and the finished spec of {name}. {change} After this, the plan, the code and the final review "
+        "{start} {change} After this, the plan, the code and the final review "
         "follow each other without your approval. They wait for you only when a question comes back, when a "
         "protected file is needed, or when a dangerous security finding needs your decision. If the plan edits "
         "~/.claude, you are asked for that permission at the start of the code and of the final review. "
         "{plan}Declining records nothing."
     ),
 }
+_SPEC_START_WITH_PAGE = (
+    "this approves the decision page and the finished spec of {name}, with the contract that the agents check it against."
+)
+_SPEC_START_WITHOUT_PAGE = (
+    "this approves the finished spec of {name}, with the contract that the agents check it against. "
+    "This cycle has no decision page."
+)
 _SPEC_CHANGE_TEXTS = {
     "yes": "The spec says that it changes what a user sees or does.",
     "no": "The spec says that it changes nothing that a user sees or does, so no UX review ran.",
@@ -876,17 +883,18 @@ def _json_object(path: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _spec_sentences(spec_arg: str, cwd: str) -> tuple[str, str]:
-    """Return the prompt sentences about the user-visible change and about a plan for an earlier version."""
+def _spec_sentences(spec_arg: str, cwd: str) -> tuple[str, str, str]:
+    """Return the sentences about the user-visible change and an earlier plan, and the start of the prompt."""
     sys.path.insert(0, TOOLS_DIR)
     try:
-        from spec_steps import PLAN_EXISTS, has_earlier_plan, locate, user_visible_change
+        from spec_steps import DECISION_PAGE, PLAN_EXISTS, has_earlier_plan, has_text, locate, user_visible_change
         cycle = locate(spec_arg, Path(cwd))
         change = _SPEC_CHANGE_TEXTS[user_visible_change(cycle.spec)]
-        return change, f"{PLAN_EXISTS} " if has_earlier_plan(cycle.folder, cycle.spec) else ""
+        plan = f"{PLAN_EXISTS} " if has_earlier_plan(cycle.folder, cycle.spec) else ""
+        return change, plan, _SPEC_START_WITH_PAGE if has_text(cycle.folder / DECISION_PAGE) else _SPEC_START_WITHOUT_PAGE
     except Exception:
         # The prompt itself tells the owner to decline.
-        return _SPEC_CHANGE_TEXTS[None], ""
+        return _SPEC_CHANGE_TEXTS[None], "", _SPEC_START_WITHOUT_PAGE
 
 
 def _is_literal(raw: str) -> bool:
@@ -927,7 +935,7 @@ def _spec_approve_reason(kind: str, spec_arg: str, cwd: str) -> str:
     base = os.path.basename(spec)
     name = base[: -len("-design.md")] if base.endswith("-design.md") else base
     shown: object = "?"
-    change = plan = ""
+    change = plan = start = ""
     if kind == "coverage":
         repo = main_repo_root(cwd)
         jev = _json_object(os.path.join(repo, ".superpowers", "stages", name, "spec.json")).get("jev") if repo else None
@@ -935,8 +943,9 @@ def _spec_approve_reason(kind: str, spec_arg: str, cwd: str) -> str:
         if isinstance(errors, int) and not isinstance(errors, bool):
             shown = errors
     elif kind == "spec":
-        change, plan = _spec_sentences(spec_arg, cwd)
-    return _SPEC_APPROVE_TEXTS[kind].format(name=name, count=shown, change=change, plan=plan)
+        change, plan, start = _spec_sentences(spec_arg, cwd)
+    texts = {"count": shown, "change": change, "plan": plan, "start": start.format(name=name)}
+    return _SPEC_APPROVE_TEXTS[kind].format(name=name, **texts)
 
 
 def _short_path_counts(folder: str, change_type: list[str]) -> str | None:

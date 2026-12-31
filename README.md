@@ -24,7 +24,7 @@ install, or take only the parts that you need.
   guards catch mistakes; they do not stop an agent that sets out to get around
   them. Only the operating system sandbox closes that.
 - **Development cycle** (`claude/workflow/`, `claude/tools/stage.py`): the
-  owner approves the design, then the contract with the finished spec,
+  owner approves the design, then the decision page with the finished spec,
   reads the final report and merges. Between the spec and the report, the plan,
   the execution and the final review run alone in background sessions. They
   stop for the owner in three cases only: the same question comes up twice, the
