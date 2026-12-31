@@ -20,7 +20,10 @@ A repo's own CLAUDE.md wins on conflict.
    line ``Run: `<command>` `` and, as the next line, `Expected: FAIL ...`: the
    driver runs that command at the base of the task with the new test files
    before the task skips the task review. A task that fixes a class tests
-   the reported example, and one other input when that test passes the gate. The plan head, before the first
+   the reported example, and one other input when that test passes the gate.
+   A task that builds a check, a parser or a filter carries the
+   `- Unknown input:` line of its change in the spec, copied letter by letter.
+   The plan head, before the first
    task, carries one
    line `Checks: <command>`: the short check of the repo, that is, the
    analyzers and the fast tests, which wait for no resource that another run

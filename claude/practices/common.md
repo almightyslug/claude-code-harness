@@ -61,6 +61,37 @@ def create(raw: bytes) -> None:
 Bad: `user = cast(User, json.loads(raw))`
 Good: `user = User.model_validate_json(raw)`
 
+## Unknown input
+
+An unknown input is an input of a form that the author of the check did not name. An allowlist permits the named forms and refuses each other form. A denylist refuses the named forms and passes each other form.
+
+1. For each check, parser and filter, decide what happens with a form that nobody named. The answer is one of these four:
+   - `refused`, with what the person sees;
+   - `limited`, with the other place that limits the consequences and what it still permits;
+   - `passes`, with what this costs;
+   - `not applicable`, with the reason why the change reads and checks no input.
+
+   A form that passes in silence, with no such answer, is a defect.
+2. Use an allowlist when the normal forms can be listed: the project defines them, or a few cover the real data. Examples of such places: the keys of an own configuration file, the states of an order, the permitted hosts, the fields of a request.
+3. When the normal forms cannot be listed (shell commands, code of a user, free text), limit the consequences: what the code can write, reach or spend. A denylist can stand in front of this limit to give an early and clear message. It is never the only protection.
+4. A program that reads a format which another tool also reads accepts only the forms that both understand in the same way, and refuses the others.
+5. A refusal says which part did not match and how to permit it.
+6. Before an allowlist is switched on, run it on the real data of the project. Each correct input that it refuses is a missing entry or a sign that the list stands in the wrong place.
+7. When the list needs a new entry all the time, move the control to the consequences.
+8. The answer stands in the spec, in the line `- Unknown input:` of the change. The plan copies this line into the task that builds the check, so that the implementer and the task reviewer see it. For a change with no spec, the answer stands in the description of the change that the reviewer gets.
+9. These two are Important findings of a review: a form that passes in silence and that no answer of the spec, the task or the description covers; and an allowlist where the normal forms cannot be listed, with the normal input that it refuses. A false answer in a spec is an Important finding. Code that does something else than the answer promises is an Important finding. The finding names an input that a person, a tool or an outside party can really give, the place, and what the code does with it. A file that people or tools change in the repository is a real input. A file that only our own build writes, and that nobody edits, is no source of a finding. An input that passes as an answer `passes` or `limited` says is no finding.
+
+Bad: `timeout = config.get("timeout", 30)` (the key `timeuot` passes in silence, and the program uses 30)
+Good:
+```python
+for key in config:
+    if key not in KEYS:
+        raise ConfigError(f"unknown key {key}; the permitted keys are {', '.join(KEYS)}")
+```
+
+Bad: `if "rm -rf" not in command: subprocess.run(command, shell=True)` (`rm -r -f` and `find . -delete` pass)
+Good: `subprocess.run(["docker", "run", "--rm", "--network", "none", "--read-only", image, "sh", "-c", command], timeout=limit)` (each command runs, and the container limits what it can write, reach and spend)
+
 ## Security (OWASP Top 10:2025)
 
 - A01 Broken Access Control, with server-side request forgery: check access on each object in each request, and refuse by default. A path from input stays in its folder. A URL from input has its scheme and host checked against an allow list, also after each redirect.
@@ -279,7 +310,7 @@ Apply these rules before you choose a value or a range:
 5. A correct input that the number refuses is a defect to fix or an owner decision. A note in a document does not close it.
 6. A guard gets a test only when the test passes the authoring gate of the skill `test-audit`. The cause of rule 2 is the reason to keep a guard that has no test.
 
-A guard is a check that refuses an input or stops a state: a condition that raises, returns early, clamps a value or skips work. Rules 2 and 3 also apply to a guard with no number, for example a check that a file of the shipped image exists, or a branch for a state that an earlier check already excludes. For a guard that the plan task does not require as behavior, the implementer report names the guard and the cause of rule 2.
+A guard is a check that refuses an input or stops a state: a condition that raises, returns early, clamps a value or skips work. Rules 2 and 3 also apply to a guard with no number, for example a check that a file of the shipped image exists, or a branch for a state that an earlier check already excludes. For a guard that the plan task does not require as behavior, the implementer report names the guard and the cause of rule 2. A refusal that an `Unknown input` line of the spec promises is required behaviour and is no guard of this rule, also when it reads an own shipped file.
 
 For each number that a change adds or changes, answer these questions:
 
