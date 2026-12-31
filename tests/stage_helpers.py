@@ -34,7 +34,7 @@ def stage_repo(path: Path) -> Path:
         target = path / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
-    build_spec_cycle(path, 7)
+    build_spec_cycle(path, 8)
     env = {**os.environ, **GIT_ENV}
     # The owner's global git ignore holds docs/superpowers/.
     subprocess.run(["git", "add", "-f", "docs"], cwd=path, env=env, check=True, capture_output=True)
@@ -237,6 +237,23 @@ def commit_profile(repo: Path) -> None:
         subprocess.run(command, cwd=repo, env=env, check=True, capture_output=True)
 
 
+def comparison_file(folder: Path, spec: Path) -> Path:
+    """Return the path of the comparison report for the present spec, page and list."""
+    parts = (spec, folder / "decision-page.md", folder / "decision-list.md")
+    joined = "".join(hashlib.sha256(path.read_bytes()).hexdigest() for path in parts)
+    return folder / f"spec-decisions-{hashlib.sha256(joined.encode()).hexdigest()[:12]}.md"
+
+
+def write_decisions(folder: Path, spec: Path) -> None:
+    """Write the own choice, the page, the list and an approving comparison for the present spec."""
+    key = hashlib.sha256(spec.read_bytes()).hexdigest()[:12]
+    (folder / f"spec-decisions-own-{key}.md").write_text("# Own choice\n")
+    (folder / f"spec-read-{key}.md").write_bytes(spec.read_bytes())
+    (folder / "decision-page.md").write_text("# Page\n")
+    (folder / "decision-list.md").write_text("# List\n")
+    comparison_file(folder, spec).write_text("# Comparison\n\nVerdict: Approve\n")
+
+
 def build_spec_cycle(repo: Path, closed: int, spec_rel: str = SPEC_REL) -> None:
     """Write the cycle files and the spec record so that steps 1 to closed are closed and step closed + 1 is open."""
     spec = repo / spec_rel
@@ -268,8 +285,13 @@ def build_spec_cycle(repo: Path, closed: int, spec_rel: str = SPEC_REL) -> None:
     write_or_remove(folder / "spec-ux-review.md", None)
     write_or_remove(folder / "spec-approved.md", None)
     write_or_remove(folder / "spec-of-plan.md", None)
-    (folder / "spec.json").write_text(json.dumps(record, indent=2))
+    for pattern in ("spec-decisions-*", "spec-read-*", "decision-*"):
+        for path in folder.glob(pattern):
+            path.unlink()
     if closed >= 7:
+        write_decisions(folder, spec)
+    (folder / "spec.json").write_text(json.dumps(record, indent=2))
+    if closed >= 8:
         approve_spec(repo, spec_rel)
 
 

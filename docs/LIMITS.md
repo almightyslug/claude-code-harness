@@ -103,6 +103,28 @@ This register lists the numbers that a change added or changed since 2026-12-13.
 - Where: claude/tools/_disk_space.py:24
 - Review: 2026-12-26-clean-after-each-step - not reviewed - the short cycle of this change had no review of its numbers
 
+### The comparisons before the open entries go to the owner
+- Was: new
+- Exact answer: no place gives it; the logic review of the spec has the same number of rounds
+- Caused by: an entry of the reader that the author holds for wrong, or a correction that brings a new entry
+- Controls: after how many comparisons of one version of the spec the step closes with `Verdict: Revise`
+- Changed by: nobody
+- Value: 2 - the first comparison finds, the second one checks the corrections, and what is left needs a person (source: judgement)
+- Shares: none
+- Where: claude/tools/spec_steps.py:35
+- Review: 2026-12-31-owner-texts - accepted - the logic review of the spec accepted the value
+
+### The length of the keys in the names of the reports
+- Was: new
+- Exact answer: a full SHA-256 has 64 characters; it works too, and the name is then hard to copy for an agent
+- Caused by: none - the number decides how long the file name is
+- Controls: how many characters of the hash stand in `spec-decisions-<key>.md` and `spec-decisions-own-<spec key>.md`
+- Changed by: nobody
+- Value: 12 - two versions of one cycle get the same key with a chance far below one in a billion, and the name stays short (source: judgement)
+- Shares: none
+- Where: claude/tools/spec_steps.py:34
+- Review: 2026-12-31-owner-texts - accepted - the logic review of the spec accepted the value
+
 ### Tries after a refused proposal
 - Was: new
 - Exact answer: no exact measure was found; the harness has no record of refused proposals yet

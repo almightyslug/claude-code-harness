@@ -17,6 +17,7 @@ from tests.stage_helpers import (
     CONTRACT_REL,
     SPEC_REL,
     build_spec_cycle,
+    comparison_file,
     fake_node,
     run_stage,
     stage_repo,
@@ -27,7 +28,8 @@ FOLDER = f".superpowers/stages/{NAME}"
 PASS = "covered 3, missing 0, added 0, errors 0\n"
 MISSING = "covered 2, missing 1, added 0, errors 0\n"
 STEP_NAMES = (
-    "profile", "contract", "spec format", "coverage", "logic review", "UX review", "contract approval",
+    "profile", "contract", "spec format", "coverage", "logic review", "UX review", "decisions",
+    "contract approval",
 )
 
 
@@ -46,7 +48,7 @@ def sha256(path: Path) -> str:
 
 
 def header(step: int) -> str:
-    return f"spec step {step} of 7: {STEP_NAMES[step - 1]}"
+    return f"spec step {step} of 8: {STEP_NAMES[step - 1]}"
 
 
 class SpecNextTest(unittest.TestCase):
@@ -77,7 +79,7 @@ class SpecNextTest(unittest.TestCase):
 
     def test_each_step_open_alone(self):
         self.set_jev(MISSING)
-        for closed in range(7):
+        for closed in range(8):
             with self.subTest(closed=closed):
                 build_spec_cycle(self.repo, closed)
                 if closed == 2:  # The spec is written after the contract.
@@ -88,20 +90,20 @@ class SpecNextTest(unittest.TestCase):
                 lines = out(result)
                 self.assertEqual(lines[0], header(step))
                 self.assertTrue(lines[-1].startswith("action: "), lines[-1])
-                if step == 7:
+                if step == 8:
                     self.assertIn(f"stage.py spec approve spec --spec {SPEC_REL} ", lines[-1])
                 self.assertEqual(self.record()["step"], step)
 
     def test_all_closed(self):
-        build_spec_cycle(self.repo, 7)
+        build_spec_cycle(self.repo, 8)
         result = self.next()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, (
-            "spec stage: all 7 steps are closed\n"
+            "spec stage: all 8 steps are closed\n"
             "action: read ~/.claude/workflow/stages.md, then run: "
             "python3 ~/.claude/tools/stage.py start plan --spec docs/superpowers/specs/2026-10-19-x-design.md\n"
         ))
-        self.assertEqual(self.record()["step"], 8)
+        self.assertEqual(self.record()["step"], 9)
         self.assertFalse((self.fake / "jev-calls.jsonl").exists())
 
     def test_malformed_files(self):
@@ -124,19 +126,19 @@ class SpecNextTest(unittest.TestCase):
         self.assertEqual(out(self.next())[0], header(2))
 
     def test_an_approved_cycle_of_an_earlier_version_needs_no_design_file(self):
-        build_spec_cycle(self.repo, 7)
+        build_spec_cycle(self.repo, 8)
         (self.folder / "design-approved.md").unlink()
-        self.assertEqual(out(self.next())[0], "spec stage: all 7 steps are closed")
+        self.assertEqual(out(self.next())[0], "spec stage: all 8 steps are closed")
 
     def test_a_changed_contract_item_waits_for_the_one_approval(self):
-        build_spec_cycle(self.repo, 7)
+        build_spec_cycle(self.repo, 8)
         contract = json.loads(self.contract.read_text())
         contract["items"][0]["check"] = "the tool prints Z"
         self.contract.write_text(json.dumps(contract))
-        self.assertEqual(out(self.next())[:2], [header(7), "item: R1 changed"])
+        self.assertEqual(out(self.next())[:2], [header(8), "item: R1 changed"])
         approved = run_stage(["spec", "approve", "spec", "--spec", SPEC_REL], self.repo, self.home, self.env)
         self.assertEqual(approved.returncode, 0, approved.stderr)
-        self.assertEqual(out(self.next())[0], "spec stage: all 7 steps are closed")
+        self.assertEqual(out(self.next())[0], "spec stage: all 8 steps are closed")
 
     def test_coverage_outputs(self):
         flag = "R9 added 0.91 the tool logs Y"
@@ -162,8 +164,8 @@ class SpecNextTest(unittest.TestCase):
                 stored = {**hashes, **dict(zip(("missing", "added", "errors"), counts))} if counts else None
                 self.assertEqual(self.record().get("jev"), stored)
 
-    def test_a_changed_byte_opens_the_coverage_and_then_the_approval(self):
-        build_spec_cycle(self.repo, 7)
+    def test_a_changed_byte_opens_the_coverage_and_then_the_decisions(self):
+        build_spec_cycle(self.repo, 8)
         self.set_jev(MISSING)
         self.spec.write_bytes(self.spec.read_bytes() + b"x")
         self.assertEqual(out(self.next())[0], header(4))
@@ -185,13 +187,13 @@ class SpecNextTest(unittest.TestCase):
                 self.assertEqual(out(self.next())[0], header(step))
 
     def test_a_finding_open_after_round_2_waits_for_the_owner_at_the_approval(self):
-        build_spec_cycle(self.repo, 6)
+        build_spec_cycle(self.repo, 7)
         for second in ("## Important\n\nI1. A gap.\n\nVerdict: Approve with fixes",
                        "## Important\n\n### I1 - A gap\n\nVerdict: Revise"):
             with self.subTest(second):
                 self.write_reviews("Verdict: Revise", second)
                 lines = out(self.next())
-                self.assertEqual(lines[0], header(7))
+                self.assertEqual(lines[0], header(8))
                 self.assertIn(f"open: {FOLDER}/spec-logic-review-2.md", lines)
 
     def write_reviews(self, first: str, second: str | None) -> None:
@@ -199,8 +201,66 @@ class SpecNextTest(unittest.TestCase):
             if text is not None:
                 (self.folder / f"spec-logic-review-{number}.md").write_text(f"# Review\n\n{text}\n")
 
-    def test_an_approval_waits_for_a_run_that_holds_the_record(self):
+    def decisions_action(self) -> str:
+        lines = out(self.next())
+        self.assertEqual(lines[0], header(7))
+        return lines[-1]
+
+    def compare(self, verdict: str) -> str:
+        report = comparison_file(self.folder, self.spec)
+        report.write_text(f"# Comparison\n\n{verdict}\n")
+        return report.name
+
+    def test_the_decisions_step_goes_through_its_states(self):
         build_spec_cycle(self.repo, 6)
+        key = sha256(self.spec)[:12]
+        own = f"spec-decisions-own-{key}.md"
+        self.assertIn(f"Save its report as {FOLDER}/{own}", self.decisions_action())
+        self.assertEqual((self.folder / f"spec-read-{key}.md").read_bytes(), self.spec.read_bytes())
+        (self.folder / own).write_text("# Own choice\n")
+        self.assertIn(f"Write {FOLDER}/decision-page.md and {FOLDER}/decision-list.md", self.decisions_action())
+        (self.folder / "decision-page.md").write_text("# Page\n")
+        (self.folder / "decision-list.md").write_text("# List\n")
+        first = comparison_file(self.folder, self.spec).name
+        self.assertIn(f"Save its report as {FOLDER}/{first}", self.decisions_action())
+        self.compare("Verdict: Approve with fixes")
+        self.assertTrue(out(self.next())[1].startswith(f"defect: {first}: "))
+        self.compare("Verdict: Revise")
+        self.assertIn(f"Put each named decision, difference and finding of {FOLDER}/{first}", self.decisions_action())
+        (self.folder / "decision-page.md").write_text("# Page with one more decision\n")
+        second = comparison_file(self.folder, self.spec).name
+        self.assertIn(f"Save its report as {FOLDER}/{second}", self.decisions_action())
+        self.compare("Verdict: Revise")
+        lines = out(self.next())
+        self.assertEqual(lines[0], header(8))
+        self.assertIn(f"open: {FOLDER}/{second}", lines)
+        (self.folder / "decision-list.md").write_text("# List with one more entry\n")
+        third = comparison_file(self.folder, self.spec).name
+        self.assertIn(f"Save its report as {FOLDER}/{third}", self.decisions_action())
+
+    def test_a_changed_spec_needs_new_decisions_and_counts_from_one(self):
+        build_spec_cycle(self.repo, 7)
+        old = sha256(self.spec)[:12]
+        self.compare("Verdict: Revise")
+        self.next()
+        self.spec.write_bytes(self.spec.read_bytes() + b"\nOne more rule.\n")
+        new = sha256(self.spec)[:12]
+        action = self.decisions_action()
+        for name in (f"spec-decisions-own-{old}.md", f"spec-read-{old}.md", f"spec-decisions-own-{new}.md"):
+            self.assertIn(f"{FOLDER}/{name}", action)
+        (self.folder / f"spec-decisions-own-{new}.md").write_text("# Own choice\n")
+        self.compare("Verdict: Revise")
+        self.assertIn("Put each named decision", self.decisions_action())
+
+    def test_an_approved_spec_needs_no_decision_files(self):
+        build_spec_cycle(self.repo, 8)
+        for pattern in ("spec-decisions-*", "spec-read-*", "decision-*"):
+            for path in self.folder.glob(pattern):
+                path.unlink()
+        self.assertEqual(out(self.next())[0], "spec stage: all 8 steps are closed")
+
+    def test_an_approval_waits_for_a_run_that_holds_the_record(self):
+        build_spec_cycle(self.repo, 7)
         fd = os.open(self.folder / "spec.lock", os.O_CREAT | os.O_RDWR, 0o600)
         fcntl.flock(fd, fcntl.LOCK_EX)
         holder = threading.Timer(1, os.close, [fd])

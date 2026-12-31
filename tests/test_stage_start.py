@@ -144,14 +144,14 @@ class TestApproval(StartCase):
 
     def test_no_stage_goes_on_without_the_approval_of_the_present_spec(self):
         self.install({})
-        rows = [("never approved, start", 6, "start", None), ("changed after the approval, start again", 7, "start", "running"),
-                ("changed after the approval, resume", 7, "resume", "questions")]
+        rows = [("never approved, start", 7, "start", None), ("changed after the approval, start again", 8, "start", "running"),
+                ("changed after the approval, resume", 8, "resume", "questions")]
         for name, closed, verb, status in rows:
             with self.subTest(name):
                 clear_stage_files(self.folder)
                 build_spec_cycle(self.repo, closed)
-                document = SPEC_REL if closed == 7 else CONTRACT_REL
-                if closed == 7:
+                document = SPEC_REL if closed == 8 else CONTRACT_REL
+                if closed == 8:
                     spec = self.repo / SPEC_REL
                     spec.write_bytes(spec.read_bytes() + b"x")
                 self.put_state("plan", status="done")

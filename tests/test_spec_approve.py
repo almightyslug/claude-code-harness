@@ -78,16 +78,18 @@ class SpecApproveTest(unittest.TestCase):
         self.assertEqual((self.folder / "spec.json").read_bytes(), before)
 
     def test_the_spec_is_refused_while_a_step_is_open(self):
-        build_spec_cycle(self.repo, 5)
-        before = (self.folder / "spec.json").read_bytes()
-        result = self.approve("spec")
-        self.assertEqual((result.returncode, result.stdout), (4, ""))
-        self.assertIn("step 6 (UX review) is open", result.stderr)
-        self.assertEqual((self.folder / "spec.json").read_bytes(), before)
-        self.assertFalse((self.folder / "spec-approved.md").exists())
+        for closed, step in ((5, "step 6 (UX review) is open"), (6, "step 7 (decisions) is open")):
+            with self.subTest(step):
+                build_spec_cycle(self.repo, closed)
+                before = (self.folder / "spec.json").read_bytes()
+                result = self.approve("spec")
+                self.assertEqual((result.returncode, result.stdout), (4, ""))
+                self.assertIn(step, result.stderr)
+                self.assertEqual((self.folder / "spec.json").read_bytes(), before)
+                self.assertFalse((self.folder / "spec-approved.md").exists())
 
     def test_the_approval_of_the_spec_also_approves_the_contract(self):
-        build_spec_cycle(self.repo, 6)
+        build_spec_cycle(self.repo, 7)
         result = self.approve("spec")
         self.assertEqual((result.returncode, result.stdout), (0, "recorded: spec\n"), result.stderr)
         contract = self.record()["approvals"]["contract"]
@@ -100,7 +102,7 @@ class SpecApproveTest(unittest.TestCase):
         self.assertFalse((self.folder / "spec-of-plan.md").exists())
 
     def test_the_first_approval_after_a_finished_plan_keeps_the_spec_of_the_plan(self):
-        build_spec_cycle(self.repo, 6)
+        build_spec_cycle(self.repo, 7)
         (self.folder / "plan.json").write_text(json.dumps({"status": "done"}))
         self.assertEqual(self.approve("spec").returncode, 0)
         self.assertEqual((self.folder / "spec-of-plan.md").read_bytes(), self.spec.read_bytes())
