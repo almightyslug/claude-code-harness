@@ -308,6 +308,15 @@ def approve_spec(repo: Path, spec_rel: str = SPEC_REL) -> None:
     (folder / "spec-approved.md").write_bytes(spec.read_bytes())
 
 
+def final_review_texts(folder: str) -> dict[str, str]:
+    """Return the final message and the text of the pull request, by path below folder, as the result check takes them."""
+    return {
+        f"{folder}/final-review-message.md":
+            "**Было:** а\n\n**Стало:** б\n\n**Риск:** низкий\n\n## Решено без вас\n",
+        f"{folder}/pull-request.md": "Closes #1\n\n**Before:** a\n\n**After:** b\n\n**Risk:** low\n",
+    }
+
+
 def clear_stage_files(folder: Path) -> None:
     """Remove every file of a cycle folder that is not a file of the spec stage."""
     for path in folder.iterdir():
