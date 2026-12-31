@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Push the branch, open its draft pull request when it has none, wait for checks, print one result line.
+# The text of a new pull request is saved as <file>-sent.md, without the .md of <file>, before it is sent.
 # Usage: task-done.sh --body-file <file> [--title <title>] [--timeout-min 9] [--no-wait]
 # Exit: 0 pass (or not awaited with --no-wait), 1 check failed, 2 setup error, 3 no checks, 4 checks pending.
 set -u
@@ -101,17 +102,17 @@ if [ "${open_prs:-0}" = "0" ]; then
     echo "task-done: no open pull request for $branch; pass --title to open one" >&2
     exit 2
   fi
-  create_body="$(mktemp)"
   title_file="$(mktemp)"
-  trap 'rm -f "$create_body" "$title_file"' EXIT
+  trap 'rm -f "$title_file"' EXIT
   printf '%s\n' "$title" > "$title_file"
   title_hook="$(git rev-parse --show-toplevel)/.githooks/commit-msg"
   if [ -x "$title_hook" ] && ! "$title_hook" "$title_file"; then
     echo "task-done: .githooks/commit-msg refuses the pull request title \"$title\"" >&2
     exit 2
   fi
-  { cat "$body_file"; printf '\n\n%s\n' "$ATTRIBUTION"; } > "$create_body"
-  gh_write pr create --draft --base "$default_branch" --head "$branch" --title "$title" --body-file "$create_body" \
+  sent_body="${body_file%.md}-sent.md"
+  { cat "$body_file"; printf '\n\n%s\n' "$ATTRIBUTION"; } > "$sent_body"
+  gh_write pr create --draft --base "$default_branch" --head "$branch" --title "$title" --body-file "$sent_body" \
     || { echo "task-done: cannot open the pull request" >&2; exit 2; }
 fi
 

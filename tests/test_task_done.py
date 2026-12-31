@@ -54,6 +54,7 @@ class TaskDoneTest(unittest.TestCase):
         self.git("checkout", "-q", "-b", "feature")
         self.body = root / "body.md"
         self.body.write_text("Task result\n")
+        self.sent = root / "body-sent.md"
 
     def git(self, *args: str) -> None:
         subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True, capture_output=True)
@@ -77,7 +78,7 @@ class TaskDoneTest(unittest.TestCase):
         self.assertEqual(cp.returncode, 2)
         self.assertNotIn("pr create", self.calls())
 
-    def test_title_opens_draft_pr_with_attribution(self):
+    def test_title_opens_draft_pr_with_attribution_and_keeps_the_sent_text(self):
         (self.fake / "checks").write_text("pass build\n")
         cp = self.run_script("--title", "My plan")
         self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
@@ -87,6 +88,11 @@ class TaskDoneTest(unittest.TestCase):
         self.assertIn("Task result", created)
         self.assertIn(ATTRIBUTION, created)
         self.assertNotIn("pr comment", self.calls())
+        self.set_pr()
+        self.body.write_text("Another goal\n")
+        cp = self.run_script("--title", "My plan")
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+        self.assertEqual(self.sent.read_text(), created)
 
     def test_title_that_the_commit_hook_refuses_opens_no_pr(self):
         hook = self.repo / ".githooks" / "commit-msg"
@@ -161,6 +167,7 @@ class TaskDoneTest(unittest.TestCase):
         self.assertIn("task-done: GitHub did not answer; check the pull request "
                       "before you run this again", cp.stderr)
         self.assertEqual(self.calls().count("pr create"), 1)
+        self.assertIn("Task result", self.sent.read_text())
 
 
 if __name__ == "__main__":

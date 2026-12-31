@@ -133,7 +133,7 @@ stands under the paragraphs of the first part of the message.
    so that the threat model holds a limit that an answer added.
    The workspace stays until the main session removes the worktree, because the
    main session compares the description of the pull request with its files
-   `task-<n>-body.md`.
+   `task-<n>-body-sent.md`.
 
    **The message** holds, in this order:
 
