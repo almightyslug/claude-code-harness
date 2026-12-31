@@ -73,10 +73,9 @@ class TaskDoneTest(unittest.TestCase):
 
     def test_main_branch_exit_2(self):
         self.git("checkout", "-q", "main")
-        self.set_pr()
-        cp = self.run_script()
+        cp = self.run_script("--title", "My plan")
         self.assertEqual(cp.returncode, 2)
-        self.assertNotIn("pr comment", self.calls())
+        self.assertNotIn("pr create", self.calls())
 
     def test_title_opens_draft_pr_with_attribution(self):
         (self.fake / "checks").write_text("pass build\n")
@@ -87,6 +86,7 @@ class TaskDoneTest(unittest.TestCase):
         created = (self.fake / "created_body").read_text()
         self.assertIn("Task result", created)
         self.assertIn(ATTRIBUTION, created)
+        self.assertNotIn("pr comment", self.calls())
 
     def test_title_that_the_commit_hook_refuses_opens_no_pr(self):
         hook = self.repo / ".githooks" / "commit-msg"
@@ -97,13 +97,13 @@ class TaskDoneTest(unittest.TestCase):
         self.assertIn(".githooks/commit-msg refuses the pull request title", cp.stderr)
         self.assertNotIn("pr create", self.calls())
 
-    def test_no_wait_pushes_and_comments_without_checks_exit_0(self):
+    def test_no_wait_pushes_without_comment_and_checks_exit_0(self):
         self.set_pr()
         (self.fake / "checks").write_text("fail unit-tests\n")
         cp = self.run_script("--no-wait")
         self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
         self.assertEqual(cp.stdout.strip(), "checks: not awaited")
-        self.assertIn(f"pr comment --body-file {self.body}", self.calls())
+        self.assertNotIn("pr comment", self.calls())
         self.assertNotIn("pr create", self.calls())
         self.assertNotIn("pr checks", self.calls())
         self.assertNotIn("sleep", self.calls())
@@ -134,14 +134,13 @@ class TaskDoneTest(unittest.TestCase):
         self.assertIn("checks: pending", cp.stdout)
 
     def test_rejected_push_exit_2_with_reason(self):
-        self.set_pr()
         hook = self.remote / "hooks" / "pre-receive"
         hook.write_text("#!/bin/sh\necho 'denied-by-test-hook' >&2\nexit 1\n")
         hook.chmod(0o755)
-        cp = self.run_script()
+        cp = self.run_script("--title", "My plan")
         self.assertEqual(cp.returncode, 2)
         self.assertIn("denied-by-test-hook", cp.stdout + cp.stderr)
-        self.assertNotIn("pr comment", self.calls())
+        self.assertNotIn("pr create", self.calls())
 
     def test_read_timeout_is_not_empty(self):
         self.set_pr()
@@ -152,17 +151,16 @@ class TaskDoneTest(unittest.TestCase):
                       "run task-done.sh again later", cp.stderr)
         self.assertNotIn("pr create", self.calls())
 
-    def test_a_hanging_comment_ends_and_is_not_sent_again(self):
-        self.set_pr()
+    def test_a_hanging_create_ends_and_is_not_sent_again(self):
         gh = self.fake / "gh"
-        gh.write_text(gh.read_text().replace('case "$1 $2" in', 'case "$1 $2" in\n  "pr comment") exec /bin/sleep 30 ;;', 1))
+        gh.write_text(gh.read_text().replace('case "$1 $2" in', 'case "$1 $2" in\n  "pr create") exec /bin/sleep 30 ;;', 1))
         start = time.monotonic()
-        cp = self.run_script()
+        cp = self.run_script("--title", "My plan")
         self.assertEqual(cp.returncode, 2, cp.stdout + cp.stderr)
         self.assertLess(time.monotonic() - start, 25)
         self.assertIn("task-done: GitHub did not answer; check the pull request "
                       "before you run this again", cp.stderr)
-        self.assertEqual(self.calls().count("pr comment"), 1)
+        self.assertEqual(self.calls().count("pr create"), 1)
 
 
 if __name__ == "__main__":

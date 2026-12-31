@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Push the branch, comment on its pull request, wait for checks, print one result line.
+# Push the branch, open its draft pull request when it has none, wait for checks, print one result line.
 # Usage: task-done.sh --body-file <file> [--title <title>] [--timeout-min 9] [--no-wait]
 # Exit: 0 pass (or not awaited with --no-wait), 1 check failed, 2 setup error, 3 no checks, 4 checks pending.
 set -u
@@ -114,8 +114,6 @@ if [ "${open_prs:-0}" = "0" ]; then
   gh_write pr create --draft --base "$default_branch" --head "$branch" --title "$title" --body-file "$create_body" \
     || { echo "task-done: cannot open the pull request" >&2; exit 2; }
 fi
-
-gh_write pr comment --body-file "$body_file" || { echo "task-done: cannot comment" >&2; exit 2; }
 
 if [ "$no_wait" -eq 1 ]; then
   echo "checks: not awaited"

@@ -37,9 +37,11 @@ A repo's own CLAUDE.md wins on conflict.
    line `Pull request title: <title>`, for example
    `Pull request title: feat(server): show the build times`: the title starts
    with a Conventional Commits type, and the driver opens the pull request
-   with it. A package that a task or
-   `Checks:` needs goes into the project (Python `.venv`, `npm ci`), and the
-   commands call it from there: the sandbox refuses a machine-wide install.
+   with it. The line `**Goal:**` is one sentence on one line, because the
+   driver writes it into the draft pull request, where other people read it.
+   A package that a task or `Checks:` needs goes into the project (Python
+   `.venv`, `npm ci`), and the commands call it from there: the sandbox refuses
+   a machine-wide install.
    Every task carries one line `Depends on: none` or `Depends on: <N>, <M>, ...`
    with the numbers of the tasks whose output the task uses. The line names
    only earlier tasks, that is, tasks with a lower number. Do not name a task
