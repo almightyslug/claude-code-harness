@@ -268,9 +268,10 @@ stands under the paragraphs of the first part of the message.
    - After a reply with a number of this section, the main session has the
      decision made again before the merge: an implementer changes the branch as
      the owner says, a re-reviewer checks the change, and the pull request
-     becomes ready only after that. This holds for a decision of the plan stage
-     and of the final review too. For an entry with the line `- Matter: F<n>`,
-     first replace the answer of the stage in the entry of the finding:
+     becomes ready only after that and after the answer "Publish it". This holds
+     for a decision of the plan stage and of the final review too. For an entry
+     with the line `- Matter: F<n>`, first replace the answer of the stage in the
+     entry of the finding:
 
      ```bash
      python3 ~/.claude/tools/report.py answer --plan <plan> --entry F<n> --option <the new choice> --owner-answer "<the reply, verbatim>"
@@ -478,16 +479,18 @@ stands under the paragraphs of the first part of the message.
    - `leave`: "Defer to TODO.md" for each entry, and "Accept the gap" for an entry
      with the line `- Refused proposals:`.
 
-   Second part: The main session runs the deferred operations, the pull
-   request state and the merge. In the same turn as the message, and before the
-   merge command, it asks each question with the line `- Asked by: main session`
-   in the same form, as `stages.md` says; the merge does not wait for the fix.
+   Second part: The main session publishes the description of the pull request,
+   as "End of cycle" of `stages.md` says, then runs the deferred operations and
+   the merge. The pull request becomes ready only after the answer "Publish it".
+   In the same turn as the message, and before the merge command, the main
+   session asks each question with the line `- Asked by: main session` in the
+   same form, as `stages.md` says; the merge does not wait for the fix.
    For each deferred operation in `python3 ~/.claude/tools/deferred.py list`, run its replay
    line exactly as `list` printed it. The native prompt at the replay is the
    owner's approval: do not ask about a deferred operation in chat or in a
    choice form first. When the owner declines the prompt, run
-   `deferred.py drop <id>`. Then mark the pull request ready, and follow the
-   repo's merge path. The merge gets the same native prompt. Before it removes the
+   `deferred.py drop <id>`. Then follow the repo's merge path. The merge gets
+   the same native prompt. Before it removes the
    worktree, the main session runs
    `python3 ~/.claude/tools/report.py record-debt --unanswered --plan <plan>`,
    also when an earlier run failed.
