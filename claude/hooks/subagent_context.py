@@ -41,7 +41,7 @@ SCHEMA_REPORT_RULES = {
     "reviewer": """REPORT: your hand-back is the JSON report of your agent file. The `Approach:` line goes into `notes`. Every item that SCOPE sends under Parked goes into `findings` with `in_task` false; with none, add no such finding.""",
     "proposal-reviewer": """REPORT: your hand-back is the JSON report of your agent file. The `Approach:` line goes into `notes`. Every item that SCOPE sends under Parked goes into `notes`; with none, `notes` names none.""",
 }
-OWN_FORMAT_AGENTS = ("spec-logic-reviewer", "spec-ux-reviewer")
+OWN_FORMAT_AGENTS = ("spec-logic-reviewer", "spec-ux-reviewer", "spec-decision-reader")
 OWN_FORMAT_REPORT = """REPORT: your hand-back follows the output format of your agent file. Every item that SCOPE sends under Parked goes at its end, one line each under "Parked:"."""
 
 

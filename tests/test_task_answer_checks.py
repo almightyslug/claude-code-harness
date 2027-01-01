@@ -455,9 +455,6 @@ class AnswerChecksTest(unittest.TestCase):
                 body = d.workspace / "task-1-body.md"
                 argv = (self.tmp(d) / "done-argv").read_text().splitlines()
                 self.assertEqual(argv, ["--body-file", str(body), "--title", "feat: write a and b"])
-                text = body.read_text()
-                for part in ("Task 1: Write a", "done", "approve"):
-                    self.assertIn(part, text)
                 task = state(d)["tasks"]["1"]
                 if code == 3:
                     self.assertEqual(task["phase"], "complete")
@@ -480,6 +477,19 @@ class AnswerChecksTest(unittest.TestCase):
                     self.assertIn("task-done output", (d.workspace / "task-1-checks-0.log").read_text())
                 if code in (3, 1):
                     self.assertNotIn("checks_failed", state(d)["tasks"]["1"])
+
+    def test_the_draft_names_the_goal_or_the_title(self):
+        goal = "**Goal:** One command writes a and b.\n"
+        rows = [(ONE_TASK_PLAN, "feat: write a and b"),
+                (ONE_TASK_PLAN.replace("**Spec:**", goal + "**Spec:**", 1), "One command writes a and b.")]
+        for text, sentence in rows:
+            with self.subTest(sentence):
+                d = self.make(text)
+                self.checks_at(d)
+                (self.tmp(d) / "done-code").write_text("3\n")
+                self.run_ok(d, "checks", "--plan", PLAN_REL)
+                self.assertEqual((d.workspace / "task-1-body.md").read_text(),
+                                 f"{sentence}\n\nThis is a draft. The description follows after the final review.\n")
 
     def test_last_task_with_plan_checks_runs_them_and_pushes_without_wait(self):
         checks = ("checks", "--plan", PLAN_REL)

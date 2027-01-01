@@ -10,8 +10,8 @@ the first part of step 4. The main session runs the rest of step 4. See
 A plan is small when it has at most 4 tasks, no task has `Review: risky`, and
 the branch changes at least one file and no guard path
 (`~/.claude/tools/guard_paths.py`). `stage.py`
-decides it when it starts the final review stage. For a small plan, the message
-has the skip line as the first line after the `close` output.
+decides it when it starts the final review stage. For a small plan, the skip line
+stands under the paragraphs of the first part of the message.
 
 1. Whole-branch review: run
    `python3 ~/.claude/tools/threat_model.py --out <workspace>/threat-model.md`,
@@ -118,25 +118,44 @@ has the skip line as the first line after the `close` output.
    - When `close` is refused because the start is not recorded, take the time
      of the first `brainstorming` call of the cycle from all transcripts of the
      repository, because brainstorming ran in the main session. Run `close`
-     again with `--start <ISO time>`. The message then says "The cycle start comes from the session logs: <time>." before the
+     again with `--start <ISO time>`. Part 6 of the message then says "The cycle start comes from the session logs: <time>." before the
      summary.
-   - When `close` exits 1 for any other reason, the message holds its error
+   - When `close` exits 1 for any other reason, part 6 of the message holds its error
      line in place of the summary, followed by "The cycle summary is not recorded.".
      The end-of-cycle step continues.
-   The final review stage session writes the message in the owner's language to
-   `final-review-message.md` in the cycle folder, with no length limit, and
-   names the file in `artifacts` of its result. It writes the file after step
-   4, first part. Directly before the message it runs
+   The final review stage session writes two files into the cycle folder after
+   step 4, first part, and names both in `artifacts` of its result: the message
+   in `final-review-message.md`, in the owner's language, with no length limit,
+   and the text of the pull request in `pull-request.md`, in English. `stage.py`
+   checks the labels of both files and sends a defect back to the session.
+   Directly before the message the session runs
    `python3 ~/.claude/tools/report.py record-debt --plan <plan>`, then
    `python3 ~/.claude/tools/threat_model.py --out <workspace>/threat-model.md`,
-   so that the threat model holds a limit that an answer added. The message
-   holds, in this order:
+   so that the threat model holds a limit that an answer added.
+   The workspace stays until the main session removes the worktree, because the
+   main session compares the description of the pull request with its files
+   `task-<n>-body-sent.md`.
 
-   1. The output of `close` without its last line, and for a small plan the
-      skip line. When the workspace has at least one file
-      `*-proposal-package-*.md` and each of them holds "The comparison was not
-      done:", this line stands below: "Jev gave no hints in this cycle: <cause
-      in plain words>. The reviewer checked each described fix without them."
+   **The message** holds, in this order:
+
+   1. The paragraphs `**Before:**`, `**After:**`, `**Why this way:**` when a
+      reader would question the choice, and `**Risk:**`, with the labels in the
+      owner's language. The message starts with the first of them. A blank line
+      stands only between two of them, so the whole text of a label is one
+      paragraph.
+      - The risk has the level by "The risk level" of
+        `~/.claude/workflow/decision-page.md`, what can break and what no check
+        covers. For the level high it also has two or three places as
+        `<file>:<line>` with the reason.
+      - An open security finding stands below these paragraphs, in the parts 2
+        and 4, so that the paragraphs are safe to publish. With at least one open
+        security finding, this line without a bold label stands directly under
+        the paragraphs: "Not in the text for GitHub: <n> open security findings.
+        They are below in this message, under <the headings of their sections>."
+        The line stays out of `pull-request.md`.
+      - For a small plan, the skip line stands under them.
+      - A part that the repository demands in the text of a pull request stands
+        below, under its own heading and with no bold label.
    2. The sections "Decided without you", "Fixed without a question", "Decided
       by you" and "Recorded, not fixed", in this order, as "The list for the
       owner" below says.
@@ -186,6 +205,11 @@ has the skip line as the first line after the `close` output.
       checkout." `<path of the log>` is
       `docs/superpowers/findings/<plan-basename>.md`. This line is all that the
       message says about the Minor findings.
+   6. The output of `close` without its last line. When the workspace has at
+      least one file `*-proposal-package-*.md` and each of them holds "The
+      comparison was not done:", this line stands below: "Jev gave no hints in
+      this cycle: <cause in plain words>. The reviewer checked each described fix
+      without them."
 
    Each entry of the findings log stands in one place of the message, and each
    item explains itself inline. A question of a stage with the line
@@ -194,6 +218,23 @@ has the skip line as the first line after the `close` output.
    finding that it names has no item of its own. An entry whose Status starts
    with `closed` stays in the log only; the merge plan shows a limit that the
    owner accepted.
+
+   **The text of the pull request** holds, in this order:
+
+   1. The issue when there is one, for example `Closes #<number>`.
+   2. The paragraphs of part 1 of the message, translated into English. Each one
+      starts a line with its label: `**Before:**`, `**After:**`,
+      `**Why this way:**` when the message has this paragraph, and `**Risk:**`.
+   3. At its end, the attribution line:
+      `🤖 Generated with [Claude Code](https://claude.com/claude-code)`
+
+   When the repository has its own rule for the text of a pull request, follow
+   that rule, with two exceptions: the labels stay as they are here, and the text
+   says only what part 1 of the message says. A part that the repository demands
+   stands in both texts: in part 1 of the message below the paragraphs, and in
+   `pull-request.md` in the place that the repository names.
+   An open security finding stays out of `pull-request.md`, also as a hint: the
+   message names it to the owner.
 
    The list for the owner: the quoted texts are English source texts. Write
    them, with the headings, in the owner's language.
@@ -231,9 +272,10 @@ has the skip line as the first line after the `close` output.
    - After a reply with a number of this section, the main session has the
      decision made again before the merge: an implementer changes the branch as
      the owner says, a re-reviewer checks the change, and the pull request
-     becomes ready only after that. This holds for a decision of the plan stage
-     and of the final review too. For an entry with the line `- Matter: F<n>`,
-     first replace the answer of the stage in the entry of the finding:
+     becomes ready only after that and after the answer "Publish it". This holds
+     for a decision of the plan stage and of the final review too. For an entry
+     with the line `- Matter: F<n>`, first replace the answer of the stage in the
+     entry of the finding:
 
      ```bash
      python3 ~/.claude/tools/report.py answer --plan <plan> --entry F<n> --option <the new choice> --owner-answer "<the reply, verbatim>"
@@ -441,16 +483,18 @@ has the skip line as the first line after the `close` output.
    - `leave`: "Defer to TODO.md" for each entry, and "Accept the gap" for an entry
      with the line `- Refused proposals:`.
 
-   Second part: The main session runs the deferred operations, the pull
-   request state and the merge. In the same turn as the message, and before the
-   merge command, it asks each question with the line `- Asked by: main session`
-   in the same form, as `stages.md` says; the merge does not wait for the fix.
+   Second part: The main session publishes the description of the pull request,
+   as "End of cycle" of `stages.md` says, then runs the deferred operations and
+   the merge. The pull request becomes ready only after the answer "Publish it".
+   In the same turn as the message, and before the merge command, the main
+   session asks each question with the line `- Asked by: main session` in the
+   same form, as `stages.md` says; the merge does not wait for the fix.
    For each deferred operation in `python3 ~/.claude/tools/deferred.py list`, run its replay
    line exactly as `list` printed it. The native prompt at the replay is the
    owner's approval: do not ask about a deferred operation in chat or in a
    choice form first. When the owner declines the prompt, run
-   `deferred.py drop <id>`. Then mark the pull request ready, and follow the
-   repo's merge path. The merge gets the same native prompt. Before it removes the
+   `deferred.py drop <id>`. Then follow the repo's merge path. The merge gets
+   the same native prompt. Before it removes the
    worktree, the main session runs
    `python3 ~/.claude/tools/report.py record-debt --unanswered --plan <plan>`,
    also when an earlier run failed.

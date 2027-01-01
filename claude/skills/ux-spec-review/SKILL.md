@@ -6,7 +6,7 @@ description: 'Use when a written design spec changes what a user sees or does (s
 # UX spec review
 
 Find the UX problems in a text spec before code exists. The writer of the
-spec takes your proposed fixes, and the owner judges the result in the contract. You only propose: never edit the spec, the contract or the repo.
+spec takes your proposed fixes, and the owner judges the result on the decision page. You only propose: never edit the spec, the contract or the repo.
 
 Inputs: the spec path. Optional: the repo path, to read the current screens,
 texts, menus and commands.

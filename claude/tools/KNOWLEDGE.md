@@ -16,10 +16,10 @@
 - the items of a report that the stage settles, their records in the driver state, the log and the focus: `claude/tools/_settled.py`
 - the command `stage.py task settle`, which writes these records: `claude/tools/_task_settle.py`
 - the questions of a stage: their format, who answers them, why the owner is asked, and their record: `claude/tools/_stage_questions.py`
-- the calls of a stage session: the prompts, the order of the writes, the message with the answers, the one correction of an output file, the step of a running stage, the version of the spec that a plan was written for, and how a stage goes on after an update of the plan: `claude/tools/stage.py`
+- the calls of a stage session: the prompts, the order of the writes, the message with the answers, the one correction of an output file, the check of a result file and of the two texts of the final review, the step of a running stage, the version of the spec that a plan was written for, and how a stage goes on after an update of the plan: `claude/tools/stage.py`
 - the checks of a sub-agent report, the way of its findings into the log and the fix round, the lines about a protected file in the final review, and the command `report.py keep-closed`: `claude/tools/report.py`
 - format of a design spec and of its section of numbers: `claude/tools/spec-check.py`
-- the steps of the spec stage and the approvals of the owner: `claude/tools/spec_steps.py`
+- the steps of the spec stage, the names and the count of the comparisons of the decision page, and the approvals of the owner: `claude/tools/spec_steps.py`
 - format of the session logs: `claude/tools/_transcripts.py`
 - copies of code, the list of known copies and the map check: `claude/tools/copy_check.py`
 - the threat model of a project and the facts at the merge base: `claude/tools/threat_model.py`

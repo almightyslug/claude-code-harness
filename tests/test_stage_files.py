@@ -99,8 +99,6 @@ class OutputChecks(RepoCase):
     def test_result_checks(self):
         plan_ok = {"stage": "plan", "status": "done", "summary": "ok", "artifacts": [PLAN_REL], "needs": {"config": False}}
         exec_ok = {"stage": "execution", "status": "done", "summary": "ok", "artifacts": []}
-        final_ok = {"stage": "final-review", "status": "done", "summary": "ok",
-                    "artifacts": [f".superpowers/stages/{CYCLE}/final-review-message.md"]}
         plan_cycle = stage.find_cycle("plan", SPEC_REL, None, self.repo)
         exec_cycle = stage.find_cycle("execution", None, PLAN_REL, self.repo)
         self.assertIsNone(stage.check_result(plan_ok, "plan", plan_cycle))
@@ -110,11 +108,36 @@ class OutputChecks(RepoCase):
         put(self.folder / "driver.json", {"task": 1, "tasks": {"1": {"phase": "checks"}}})
         self.assertIn("task 1 of the plan is not finished", stage.check_result(exec_ok, "execution", exec_cycle) or "")
         self.assertIsNone(stage.check_result({**exec_ok, "status": "blocked"}, "execution", exec_cycle))
-        self.assertTrue(stage.check_result(final_ok, "final-review", exec_cycle))
-        put(self.folder / "final-review-message.md", "message")
-        self.assertIsNone(stage.check_result(final_ok, "final-review", exec_cycle))
         del plan_ok["needs"]
         self.assertTrue(stage.check_result(plan_ok, "plan", plan_cycle))
+
+    def test_a_final_review_needs_its_texts_for_people(self):
+        cycle = stage.find_cycle("final-review", None, PLAN_REL, self.repo)
+        rel = f".superpowers/stages/{CYCLE}"
+        both = [f"{rel}/final-review-message.md", f"{rel}/pull-request.md"]
+        text = "Closes #1\n\n**Before:** a\n\n**After:** b\n\n**Risk:** low\n"
+        message = "**Было:** а\n\n**Стало:** б\n\n**Риск:** низкий\n\n## Решено без вас\n"
+        rows = [
+            ("complete", both, message, text, None),
+            ("text not named", both[:1], message, text, f"artifacts must name {both[1]}"),
+            ("text missing", both, message, None, f"{both[1]} is missing"),
+            ("message missing", both, None, text, f"{both[0]} is missing"),
+            ("no risk", both, message, text.replace("**Risk:**", "Risk:"), "no line that starts with **Risk:**"),
+            ("table first", both, f"Time: 2 h\n\n{message}", text, "must start with 3 paragraphs"),
+            ("reason only on GitHub", both, message, f"{text}\n**Why this way:** c\n", "must start with 4 paragraphs"),
+        ]
+        for label, artifacts, message_text, pull_request, defect in rows:
+            with self.subTest(label):
+                for name, content in (("final-review-message.md", message_text), ("pull-request.md", pull_request)):
+                    (self.folder / name).unlink(missing_ok=True)
+                    if content is not None:
+                        put(self.folder / name, content)
+                result = {"stage": "final-review", "status": "done", "summary": "ok", "artifacts": artifacts}
+                found = stage.check_result(result, "final-review", cycle)
+                if defect is None:
+                    self.assertIsNone(found)
+                else:
+                    self.assertIn(defect, found or "")
 
 
 class Show(RepoCase):

@@ -24,6 +24,7 @@ from tests.stage_helpers import (
     clear_stage_files,
     fake_claude,
     fake_node,
+    final_review_texts,
     run_stage,
     stage_env,
     stage_repo,
@@ -145,14 +146,14 @@ class TestApproval(StartCase):
 
     def test_no_stage_goes_on_without_the_approval_of_the_present_spec(self):
         self.install({})
-        rows = [("never approved, start", 6, "start", None), ("changed after the approval, start again", 7, "start", "running"),
-                ("changed after the approval, resume", 7, "resume", "questions")]
+        rows = [("never approved, start", 7, "start", None), ("changed after the approval, start again", 8, "start", "running"),
+                ("changed after the approval, resume", 8, "resume", "questions")]
         for name, closed, verb, status in rows:
             with self.subTest(name):
                 clear_stage_files(self.folder)
                 build_spec_cycle(self.repo, closed)
-                document = SPEC_REL if closed == 7 else CONTRACT_REL
-                if closed == 7:
+                document = SPEC_REL if closed == 8 else CONTRACT_REL
+                if closed == 8:
                     spec = self.repo / SPEC_REL
                     spec.write_bytes(spec.read_bytes() + b"x")
                 self.put_state("plan", status="done")
@@ -182,10 +183,10 @@ class TestApproval(StartCase):
         spec.write_bytes(spec.read_bytes() + b"x")
         env = fake_node(self.work, "covered 1, missing 0, added 0, errors 0\n")
         changed = run_stage(["spec", "next", "--spec", SPEC_REL], self.repo, self.home, env)
-        self.assertIn("spec step 3 of 7: spec format", changed.stdout)
+        self.assertIn("spec step 3 of 8: spec format", changed.stdout)
 
     def test_execution_needs_only_the_two_approvals(self):
-        message = f"{STAGE_DIR}/final-review-message.md"
+        texts = final_review_texts(STAGE_DIR)
         (self.repo / SPEC_REL).write_text("# Spec with a format defect\n")
         approve_spec(self.repo)
         self.install({})
@@ -195,8 +196,8 @@ class TestApproval(StartCase):
         self.put_state("plan", status="done")
         self.install({"write": writes("execution", "result", result_file("execution"))})
         self.assertEqual(self.start("execution").returncode, 0)
-        review = result_file("final-review", artifacts=[message])
-        self.install({"write": {**writes("final-review", "result", review), message: "Done.\n"}})
+        review = result_file("final-review", artifacts=list(texts))
+        self.install({"write": {**writes("final-review", "result", review), **texts}})
         (self.work / "calls.jsonl").unlink()
         self.assertEqual(self.start("final-review").returncode, 0)
 
@@ -278,10 +279,10 @@ class TestStart(StartCase):
         self.put_state("plan", status="done")
         self.put_state("execution", status="done")
         release = self.work / "release"
-        message = f"{STAGE_DIR}/final-review-message.md"
-        review = result_file("final-review", artifacts=[message])
+        texts = final_review_texts(STAGE_DIR)
+        review = result_file("final-review", artifacts=list(texts))
         self.install({"wait_for": str(release),
-                      "write": {**writes("final-review", "result", review), message: "Done.\n"}})
+                      "write": {**writes("final-review", "result", review), **texts}})
         runner = subprocess.Popen(
             [sys.executable, str(TOOLS / "stage.py"), "start", "final-review", "--plan", PLAN_REL],
             cwd=self.repo, env=stage_env(self.home, self.env),
