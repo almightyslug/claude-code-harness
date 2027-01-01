@@ -50,6 +50,7 @@ Read these files and `~/.claude/workflow/decision-page.md`. Report each entry of
 | 1 and 3 | `design-approved.md` and the spec |
 | 2 | the reviews |
 | 5 | `design-approved.md`, the contract and the spec |
+| 8 | `decision-list.md` and the paths in the prompt |
 | each other part | the spec |
 
 The last line of your report is `Verdict: Approve` when you have no entry of these five kinds, else `Verdict: Revise`. When you have lines under `Parked:`, put them above the verdict line.
