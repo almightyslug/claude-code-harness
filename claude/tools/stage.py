@@ -95,6 +95,9 @@ LOG_TAIL_LINES = 20
 LOG_LINE_MAX = 300
 TIME_FORMAT = "%Y-%m-%d %H:%M"
 RESULT_KEYS = {"stage", "status", "summary", "artifacts", "needs"}
+REQUIRED_LABELS = ("**Before:**", "**After:**", "**Risk:**")
+REASON_LABEL = "**Why this way:**"
+LABEL_PARAGRAPH = re.compile(r"\*\*[^*\n]+:\*\*")
 PREVIOUS_STAGE = {"execution": "plan", "final-review": "execution"}
 STAGE_COMMAND = "python3 ~/.claude/tools/stage.py"
 GRANT_STAGES = ("execution", "final-review")
@@ -256,6 +259,24 @@ def message_artifact(cycle: Cycle) -> str:
     return f".superpowers/stages/{cycle.name}/final-review-message.md"
 
 
+def pull_request_artifact(cycle: Cycle) -> str:
+    return f".superpowers/stages/{cycle.name}/pull-request.md"
+
+
+def texts_defect(message: str, pull_request: str) -> str | None:
+    """Return the defect of the final message and the text of the pull request, or None."""
+    labels = [line for line in pull_request.splitlines() if line.startswith((*REQUIRED_LABELS, REASON_LABEL))]
+    for required in REQUIRED_LABELS:
+        if not any(line.startswith(required) for line in labels):
+            return f"pull-request.md has no line that starts with {required}"
+    count = len(labels)
+    first = re.split(r"\n\s*\n", message.strip())[:count]
+    if len(first) < count or not all(LABEL_PARAGRAPH.match(paragraph) for paragraph in first):
+        return (f"final-review-message.md must start with {count} paragraphs that each start with "
+                f"a bold label with a colon, as pull-request.md has {count}")
+    return None
+
+
 def check_result(data: object, stage: str, cycle: Cycle) -> str | None:
     """Return None for a valid result file, else the defect text; raise Refusal when a file cannot be read."""
     if not isinstance(data, dict):
@@ -286,11 +307,13 @@ def check_result(data: object, stage: str, cycle: Cycle) -> str | None:
     if stage == "execution" and data["status"] == "done" and (left := open_tasks(cycle)):
         return f"task {left[0]} of the plan is not finished; finish it, or write the status blocked"
     if stage == "final-review" and data["status"] == "done":
-        message = message_artifact(cycle)
-        if message not in artifacts:
-            return f"artifacts must name {message}"
-        if not (cycle.root / message).is_file():
-            return f"{message} is missing"
+        texts = (message_artifact(cycle), pull_request_artifact(cycle))
+        for text in texts:
+            if text not in artifacts:
+                return f"artifacts must name {text}"
+            if not (cycle.root / text).is_file():
+                return f"{text} is missing"
+        return texts_defect(*(read_file(cycle.root / text) for text in texts))
     return None
 
 
@@ -550,8 +573,12 @@ PROMPT_SCOPE = {
         "Then run python3 ~/.claude/tools/report.py record-debt --plan {plan}, then "
         "python3 ~/.claude/tools/threat_model.py --out <workspace>/threat-model.md. "
         "Before the final report, run python3 ~/.claude/tools/stage.py step final-report --plan {plan}. "
-        "Then write the end-of-cycle message to {message}, in the owner's language, and name it "
-        "in artifacts. An entry with the Status \"{stop_accepted}\" whose \"- Reason:\" line starts with "
+        "Then write the end-of-cycle message to {message}, in the owner's language, and the text of the pull request "
+        "to {pull_request}, in English, as \"The message\" and \"The text of the pull request\" in end of cycle step 3 "
+        "of end-of-cycle.md say, and name both in artifacts. "
+        "The message starts with the paragraphs of its first part, and the output of close stands at its end. "
+        "An open security finding stays out of these paragraphs and out of {pull_request}, also as a hint. "
+        "An entry with the Status \"{stop_accepted}\" whose \"- Reason:\" line starts with "
         "\"{owner_kept}\" stands only under \"Decided by you\", with the text \"Not done, because you kept <path> closed: "
         "<what is missing>.\" Each other entry with this Status has the result \"{accepted_result}\". "
         "Write the sections \"Decided without you\", \"Fixed without a question\", \"Decided by you\" and "
@@ -604,7 +631,7 @@ SMALL_STEPS = (
     "Run step 3 and the first part of step 4: "
 )
 SMALL_MESSAGE = (
-    "In the end-of-cycle message, the first line after the close output is this text, "
+    "In the end-of-cycle message, this text stands directly under the paragraphs of the first part, "
     "translated into the owner's language: \"{skip_line}\" "
 )
 SKIP_LINE = (
@@ -766,6 +793,7 @@ def build_prompt(cycle: Cycle, stage: str, grant_config: bool, update: bool = Fa
         "config": "yes" if grant_config else "no",
         "plan": plan_file(cycle),
         "message": "final-review-message.md in the cycle folder",
+        "pull_request": "pull-request.md in the cycle folder",
         "result": f"{stage}-result.json in the cycle folder",
         "questions": f"{stage}-questions.json in the cycle folder",
         "result_example": json.dumps(result_example),

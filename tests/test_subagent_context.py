@@ -29,5 +29,10 @@ class SubagentContextTest(unittest.TestCase):
         text = context_for("general-purpose", self)
         self.assertIn("REPORT STYLE: compressed", text)
 
+    def test_context_for_an_agent_with_its_own_format(self):
+        text = context_for("spec-decision-reader", self)
+        self.assertNotIn("REPORT STYLE: compressed", text)
+        self.assertIn("follows the output format of your agent file", text)
+
 if __name__ == "__main__":
     unittest.main()

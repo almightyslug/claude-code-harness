@@ -20,7 +20,6 @@ TOOLS = Path(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS.parent / "hooks"))
 import _models  # noqa: E402
-import _reports  # noqa: E402
 from _assessment import is_dangerous_path  # noqa: E402
 from _findings_log import (  # noqa: E402
     entry_assessment, kept_closed_reason, log_entry, log_path, put_entry, read_log, refused_places, shown_path,
@@ -73,6 +72,7 @@ FULL_CHECKS_LINE = re.compile(r"^\**Full checks:\**\s*`?(.*?)`?\s*$")
 RESOURCE_BUSY = 75
 PUSH_NAME = "task-done.sh"
 TITLE_LINE = re.compile(r"^\**Pull request title:\**\s*`?(.*?)`?\s*$")
+GOAL_LINE = re.compile(r"^\**Goal:\**\s*(.*?)\s*$")
 FIRST_WORD = re.compile(r"^\s*([A-Za-z0-9-]+)")
 TASK_HEADING = re.compile(r"^### Task (\d+)\b")
 ANY_TASK_HEADING = re.compile(r"^#+[ \t]+Task[ \t]+[0-9]+")
@@ -1146,22 +1146,11 @@ def pull_request_title(plan_text: str) -> str | None:
     return head_value(plan_text, TITLE_LINE)
 
 
-def report_value(path: Path, key: str, allowed: tuple[str, ...]) -> str:
-    """Return the value of key in a saved report when it is one of allowed, else none; the report is agent text."""
-    data, _ = load_json(path)
-    value = data.get(key) if isinstance(data, dict) else None
-    return value if value in allowed else "none"
-
-
-def write_body(ctx: Context, task: dict, number: int, plan_text: str) -> Path:
-    rnd = task["round"]
-    fix_report = workspace_file(ctx, number, f"fix-{rnd}-report.json")
-    implementer = fix_report if rnd and fix_report.is_file() else workspace_file(ctx, number, "report.json")
-    title = task_block(plan_text, number).split("\n", 1)[0].lstrip("#").strip()
-    status = report_value(implementer, "status", _reports.STATUSES)
-    verdict = report_value(workspace_file(ctx, number, f"review-{rnd}.json"), "verdict", _reports.VERDICTS)
+def write_body(ctx: Context, task: dict, number: int, plan_text: str, title: str) -> Path:
+    sentence = head_value(plan_text, GOAL_LINE) or title
     body = workspace_file(ctx, number, "body.md")
-    body.write_text(f"{title}\n\n- Implementer status: {status}\n- Review verdict: {verdict}\n", encoding="utf-8")
+    body.write_text(f"{sentence}\n\nThis is a draft. The description follows after the final review.\n",
+                    encoding="utf-8")
     task["files"]["body"] = str(body)
     return body
 
@@ -1190,7 +1179,7 @@ def run_checks(ctx: Context, task: dict, number: int, plan_text: str,
         if title is None:
             raise Refusal(f"{ctx.plan}: the plan head has no Pull request title: line; add it")
         where = PUSH_NAME
-        run = ["bash", str(script), "--body-file", str(write_body(ctx, task, number, plan_text)),
+        run = ["bash", str(script), "--body-file", str(write_body(ctx, task, number, plan_text, title)),
                "--title", title]
         if local and not task.get("accepted_full" if full else "accepted_stop"):
             proc = run_tool(["bash", "-c", local], ctx.cwd, checks_env(task, None))

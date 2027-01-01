@@ -8,7 +8,7 @@ import os
 import unittest
 from unittest import mock
 
-from tests.stage_helpers import PLAN_REL, SPEC_REL, load_stage_module, stage_env
+from tests.stage_helpers import PLAN_REL, SPEC_REL, final_review_texts, load_stage_module, stage_env
 from tests.test_stage_questions import question
 from tests.test_stage_resume import CONTINUE_PROMPT, ResumeCase
 from tests.test_stage_retry import LIMIT_RETRY
@@ -36,8 +36,8 @@ class AnswersCase(ResumeCase):
         """Return the step of a call that writes a result."""
         if stage != "final-review":
             return {"write": writes(stage, "result", result_file(stage))}
-        message = f"{STAGE_DIR}/final-review-message.md"
-        return {"write": {**writes(stage, "result", result_file(stage, artifacts=[message])), message: "Done.\n"}}
+        texts = final_review_texts(STAGE_DIR)
+        return {"write": {**writes(stage, "result", result_file(stage, artifacts=list(texts))), **texts}}
 
     def prompts(self) -> list[str]:
         return [call["argv"][-1] for call in self.calls()]

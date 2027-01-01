@@ -56,8 +56,9 @@ files, commit messages and pull request text; a verbatim quote keeps its own
 language; a product text is in the interface language that the spec states),
 the failing test of a task first, task scope only, no
 delegation, no push and no pull request. Agents of a type with a report schema get the report
-rule of that schema. `spec-logic-reviewer` and `spec-ux-reviewer` keep the
-output format of their agent files. Any other agent type gets the compressed report style.
+rule of that schema. `spec-logic-reviewer`, `spec-ux-reviewer` and
+`spec-decision-reader` keep the output format of their agent files. Any other
+agent type gets the compressed report style.
 Do not repeat these rules in dispatch prompts. Write dispatch
 prompts in English.
 

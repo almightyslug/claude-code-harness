@@ -48,9 +48,16 @@ def approve(kind: str, spec: str = SPEC_REL) -> str:
     return f"{STAGE} {APPROVE} {kind} --spec {spec}"
 
 
-def spec_prompt(change: str, plan: str = "") -> str:
+def spec_prompt(change: str, plan: str = "", page: bool = False) -> str:
+    start = (
+        "this approves the decision page and the finished spec of 2026-10-19-x, with the contract that the agents "
+        "check it against."
+        if page else
+        "this approves the finished spec of 2026-10-19-x, with the contract that the agents check it against. "
+        "This cycle has no decision page."
+    )
     return (
-        f"this approves the contract and the finished spec of 2026-10-19-x. {change} After this, the plan, the code and the final "
+        f"{start} {change} After this, the plan, the code and the final "
         "review follow each other without your approval. They wait for you only when a question comes back, when a "
         "protected file is needed, or when a dangerous security finding needs your decision. If the plan edits "
         "~/.claude, you are asked for that permission at the start of the code and of the final review. "
@@ -117,6 +124,8 @@ class BashGuardSpecApproveTest(HookCase):
         self.assert_asks(approve("spec"), spec_prompt(UNREADABLE))
         plan_spec.write_text("# Earlier\n")
         self.assert_asks(approve("spec"), spec_prompt(UNREADABLE, PLAN_EXISTS + " "))
+        (self.repo / FOLDER / "decision-page.md").write_text("# Page\n")
+        self.assert_asks(approve("spec"), spec_prompt(UNREADABLE, PLAN_EXISTS + " ", page=True))
 
     def test_other_spec_commands_pass(self):
         self.assertEqual(self.call(f"{STAGE} spec next --spec {self.repo / SPEC_REL}"), {})

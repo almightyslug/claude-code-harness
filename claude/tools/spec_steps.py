@@ -18,7 +18,8 @@ sys.path.insert(0, str(TOOLS.parent / "hooks"))
 from _paths import main_repo_root  # noqa: E402
 
 STEP_NAMES = (
-    "profile", "contract", "spec format", "coverage", "logic review", "UX review", "contract approval",
+    "profile", "contract", "spec format", "coverage", "logic review", "UX review", "decisions",
+    "contract approval",
 )
 ALL_CLOSED = len(STEP_NAMES) + 1
 SPEC_SUFFIX = "-design.md"
@@ -27,6 +28,11 @@ LOCK_NAME = "spec.lock"
 REVIEW_1, REVIEW_2 = "spec-logic-review-1.md", "spec-logic-review-2.md"
 UX_REPORT = "spec-ux-review.md"
 DESIGN_APPROVED = "design-approved.md"
+DECISION_PAGE = "decision-page.md"
+DECISION_LIST = "decision-list.md"
+OWN_CHOICE_PREFIX = "spec-decisions-own-"
+KEY_LENGTH = 12
+MAX_COMPARISONS = 2
 APPROVE = "Verdict: Approve"
 APPROVE_WITH_FIXES = "Verdict: Approve with fixes"
 REVISE = "Verdict: Revise"
@@ -39,6 +45,8 @@ SKIP_PREFIX = "jev-check skipped:"
 JEV_ERROR_PREFIX = "jev-check: "
 APPROVAL_KINDS = ("coverage", "spec")
 SPEC_APPROVED = "spec-approved.md"
+PAGE_APPROVED = "decision-page-approved.md"
+COMPARISON_APPROVED = "spec-decisions-approved.md"
 SPEC_OF_PLAN = "spec-of-plan.md"
 ADDED_NOTE = 'note: act on each added flag as the contract skill says, section "4. Act on each flag"'
 
@@ -49,7 +57,7 @@ ACTION_PROFILE = (
 ACTION_CONTRACT = (
     "After the owner approves the design, save the text that the owner approved word for word as "
     "{folder}/" + DESIGN_APPROVED + ". Then run the contract skill, step 1: write {name}-contract.json. "
-    "The owner approves the contract after the reviews of the spec."
+    "The owner approves the contract together with the spec, after the comparison of the decision page."
 )
 ACTION_SPEC_FORMAT = "Write or fix the spec. Defects of spec-check.py are listed above."
 ACTION_COVERAGE_MISSING = (
@@ -76,27 +84,56 @@ ACTION_REVIEW_1 = (
 ACTION_REVIEW_2 = (
     "Fix every Critical and Important finding of round 1 in the spec, then dispatch the reviewer again and "
     "save its report as {folder}/spec-logic-review-2.md. Ask the owner nothing: fix each Minor finding of round 2 "
-    "in the spec, and keep each Critical and Important one for the first group of the message to the owner, "
-    'as the contract skill says, section "7. Show the contract to the user".'
+    "in the spec, and keep each Critical and Important one for part 2 of the decision page, "
+    'as the contract skill says, section "7. Show the decision page to the user".'
 )
 ACTION_UX_YES = (
     "Dispatch subagent_type spec-ux-reviewer with model opus; the prompt gives the spec path, the repo path "
     "and the report path {folder}/spec-ux-review.md. " + TAKE_FINDINGS
 )
+RUN_AGAIN = "then run this command again."
+ACTION_OWN_CHOICE = (
+    "Dispatch subagent_type spec-decision-reader with model opus for step 1 of its agent file; the prompt gives only "
+    "the path of the spec: {spec} Save its report as {folder}/{own}, " + RUN_AGAIN
+)
+ACTION_OWN_CHOICE_AGAIN = (
+    "The spec changed. Ask the spec-decision-reader (model opus) for step 1 of its agent file; the prompt gives only "
+    "these paths: the spec {spec} its earlier own choice {folder}/{earlier} and the spec of that version "
+    "{folder}/{earlier_spec} Save its report as {folder}/{own}, update the page and the list for the present version "
+    "of the spec, " + RUN_AGAIN
+)
+ACTION_DECISION_PAGE = (
+    "Write {folder}/decision-page.md and {folder}/decision-list.md as ~/.claude/workflow/decision-page.md says. The "
+    "page gets each decision of the author and each one of the own choice of the reader, {folder}/{own} "
+    "After that, run this command again."
+)
+ACTION_COMPARE = (
+    "Ask the spec-decision-reader for step 2 of its agent file; the prompt gives these paths: {paths} {earlier_note}"
+    "A new agent also gets its own choice {folder}/{own} Save its report as {folder}/{report}, " + RUN_AGAIN
+)
+NO_EARLIER_VERSION = "There is no earlier version to compare with, and part 3 of the page says so. "
+ACTION_DECISIONS_REVISE = (
+    "Put each named decision, difference and finding of {folder}/{report} on the page and correct each named "
+    "sentence, " + RUN_AGAIN
+)
 PLAN_EXISTS = (
     "A plan for the earlier version exists. After this approval only the tasks that the change affects "
     "are written again. The finished tasks stay."
 )
+SHOW_PAGE = 'as the contract skill says, section "7. Show the decision page to the user". '
+ACTION_SPEC_APPROVAL = (
+    "Show {folder}/" + DECISION_PAGE + " to the owner as written, in one message, " + SHOW_PAGE
+)
 ACTION_SPEC_CHANGED = (
-    "The contract or the spec changed after the approval of the owner. "
-    "In one message, show the owner only the items listed above and what is different from "
-    "{folder}/" + SPEC_APPROVED + ". "
+    "The spec changed after the approval of the owner. Start the message with \"Changed since your last approval:\" "
+    "and one line for each difference between the spec and {folder}/" + SPEC_APPROVED + ", also a small one. Then "
+    "show the parts of {folder}/" + DECISION_PAGE + " that differ from {folder}/" + PAGE_APPROVED + ", " + SHOW_PAGE
+)
+ACTION_CONTRACT_CHANGED = (
+    "Only the contract changed after the approval of the owner. In one sentence, say what changed in it and that the "
+    "spec is the same. "
 )
 ACTION_PLAN_EXISTS = f'In the message, also say: "{PLAN_EXISTS}" '
-ACTION_SPEC_APPROVAL = (
-    "In one message, show the owner the whole contract as the contract skill says, section "
-    '"7. Show the contract to the user". '
-)
 ACTION_ASK_APPROVAL = (
     "Name the path of the spec: {spec} End the message with: "
     '"Read it and ask what you want. Say when I may open the approval prompt." '
@@ -239,6 +276,45 @@ def file_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def has_text(path: Path) -> bool:
+    """Tell whether the file exists and holds a character that is no white space."""
+    try:
+        return bool(path.read_text(encoding="utf-8", errors="replace").strip())
+    except FileNotFoundError:
+        return False
+
+
+def spec_key(spec: Path) -> str:
+    """Return the key of the present version of the spec."""
+    return file_sha256(spec)[:KEY_LENGTH]
+
+
+def comparison_key(cycle: SpecCycle) -> str:
+    parts = (cycle.spec, cycle.folder / DECISION_PAGE, cycle.folder / DECISION_LIST)
+    digests = "".join(map(file_sha256, parts))
+    return hashlib.sha256(digests.encode("ascii")).hexdigest()[:KEY_LENGTH]
+
+
+def comparison_name(cycle: SpecCycle) -> str:
+    """Return the file name of the comparison report for the present spec, page and list."""
+    return f"spec-decisions-{comparison_key(cycle)}.md"
+
+
+def own_choice_name(key: str) -> str:
+    return f"{OWN_CHOICE_PREFIX}{key}.md"
+
+
+def read_spec_name(key: str) -> str:
+    return f"spec-read-{key}.md"
+
+
+def latest_own_choice(folder: Path) -> str | None:
+    """Return the spec key of the newest own choice whose version of the spec is kept, or None."""
+    keys = (path.stem.removeprefix(OWN_CHOICE_PREFIX) for path in folder.glob(own_choice_name("*")))
+    kept = [key for key in keys if has_text(folder / own_choice_name(key)) and (folder / read_spec_name(key)).is_file()]
+    return max(kept, key=lambda key: (folder / own_choice_name(key)).stat().st_mtime, default=None)
+
+
 def as_dict(value: object) -> dict:
     return value if isinstance(value, dict) else {}
 
@@ -295,8 +371,11 @@ def file_defects(path: Path, defect: str | None) -> list[str]:
     return [f"{path.name}: {defect}"] if defect else []
 
 
-def read_verdict(path: Path) -> tuple[str | None, str | None]:
-    """Return the verdict line of a review report, or None and the defect; an absent report has no defect."""
+def read_verdict(path: Path, allowed: tuple[str, ...] = VERDICTS) -> tuple[str | None, str | None]:
+    """Return the verdict line of a review report, or None and the defect; an absent report has no defect.
+
+    allowed holds the verdicts that the reviewer of this report can give.
+    """
     try:
         lines = text_lines(path.read_text(encoding="utf-8", errors="replace"))
     except FileNotFoundError:
@@ -304,7 +383,7 @@ def read_verdict(path: Path) -> tuple[str | None, str | None]:
     if not lines:
         return None, "the file is empty"
     last = lines[-1].strip()
-    return (last, None) if last in VERDICTS else (None, "no verdict line")
+    return (last, None) if last in allowed else (None, "no verdict line")
 
 
 def has_open_findings(path: Path) -> bool:
@@ -346,7 +425,10 @@ def jev_failure(proc: subprocess.CompletedProcess) -> str:
 
 
 class Steps:
-    """The checks of the steps; each returns None for a closed step."""
+    """The checks of the steps; each returns None for a closed step.
+
+    run_jev permits a Jev run and the copy of the spec that the decision reader gets.
+    """
 
     def __init__(self, cycle: SpecCycle, record: dict, run_jev: bool):
         self.cycle = cycle
@@ -444,6 +526,58 @@ class Steps:
             return None
         return OpenStep([f"{UX_REPORT}: {line}" for line in text_lines(proc.stdout)], self.fill(ACTION_UX_YES))
 
+    def own_choice(self, key: str) -> OpenStep:
+        folder = self.cycle.folder
+        earlier = latest_own_choice(folder)
+        if self.run_jev:
+            replace_file(folder / read_spec_name(key), self.cycle.spec.read_bytes())
+        if earlier is None:
+            return OpenStep([], self.fill(ACTION_OWN_CHOICE, own=own_choice_name(key)))
+        names = {"earlier": own_choice_name(earlier), "earlier_spec": read_spec_name(earlier)}
+        return OpenStep([], self.fill(ACTION_OWN_CHOICE_AGAIN, own=own_choice_name(key), **names))
+
+    def comparison(self, own: str, report: str) -> str:
+        """Return the action that asks for the comparison report."""
+        cycle = self.cycle
+        earlier = [name for name in (DESIGN_APPROVED, SPEC_APPROVED) if (cycle.folder / name).is_file()][:1]
+        reviews = [name for name in (REVIEW_1, REVIEW_2, UX_REPORT) if (cycle.folder / name).is_file()]
+        names = [DECISION_PAGE, DECISION_LIST, *earlier, *reviews]
+        contract = str(Path(cycle.spec_arg).with_name(cycle.contract.name))
+        paths = [cycle.spec_arg, contract, *(self.fill("{folder}/" + name) for name in names)]
+        note = "" if earlier else NO_EARLIER_VERSION
+        return self.fill(ACTION_COMPARE, paths=", ".join(paths), earlier_note=note, own=own, report=report)
+
+    def count_comparison(self, spec: str, compared: str) -> int:
+        """Record a comparison of the present version of the spec and return its position, from 1."""
+        stored = as_dict(self.record.get("decisions"))
+        keys = stored["compared"] if stored.get("spec") == spec else []
+        if compared not in keys:
+            keys = [*keys, compared]
+        self.record["decisions"] = {"spec": spec, "compared": keys}
+        return keys.index(compared) + 1
+
+    def decisions(self) -> OpenStep | None:
+        cycle = self.cycle
+        if approved_spec(self.record) == file_sha256(cycle.spec):
+            return None
+        key = spec_key(cycle.spec)
+        own = own_choice_name(key)
+        if not has_text(cycle.folder / own):
+            return self.own_choice(key)
+        if not (has_text(cycle.folder / DECISION_PAGE) and has_text(cycle.folder / DECISION_LIST)):
+            return OpenStep([], self.fill(ACTION_DECISION_PAGE, own=own))
+        report = comparison_name(cycle)
+        verdict, defect = read_verdict(cycle.folder / report, (APPROVE, REVISE))
+        if verdict is None:
+            return OpenStep(file_defects(cycle.folder / report, defect), self.comparison(own, report))
+        position = self.count_comparison(key, comparison_key(cycle))
+        if verdict == APPROVE:
+            return None
+        if position < MAX_COMPARISONS:
+            return OpenStep([], self.fill(ACTION_DECISIONS_REVISE, report=report))
+        self.info.append(self.fill("open: {folder}/{report}", report=report))
+        return None
+
     def spec_approval(self) -> OpenStep | None:
         if unapproved(self.cycle, self.record) is None:
             return None
@@ -452,18 +586,27 @@ class Steps:
         if approval:
             self.info += item_changes(approval.get("items"), contract["items"])
         approved = approved_spec(self.record)
-        action = ACTION_SPEC_CHANGED if approved else ACTION_SPEC_APPROVAL
+        if approved is None:
+            action = ACTION_SPEC_APPROVAL
+        elif approved == file_sha256(self.cycle.spec):
+            action = ACTION_CONTRACT_CHANGED
+        else:
+            action = ACTION_SPEC_CHANGED
         if has_earlier_plan(self.cycle.folder, self.cycle.spec):
             action += ACTION_PLAN_EXISTS
         return OpenStep([], self.fill(action + ACTION_ASK_APPROVAL))
 
 
 def evaluate(cycle: SpecCycle, record: dict, run_jev: bool) -> Evaluation:
-    """Return the first open step; with run_jev True a Jev run updates record["jev"] in place."""
+    """Return the first open step and store the counted comparisons in record["decisions"].
+
+    With run_jev True, a Jev run updates record["jev"] in place, and the step "decisions" keeps a copy of the spec
+    for the reader.
+    """
     steps = Steps(cycle, record, run_jev)
     checks = (
         steps.profile, steps.contract, steps.spec_format, steps.coverage,
-        steps.logic_review, steps.ux_review, steps.spec_approval,
+        steps.logic_review, steps.ux_review, steps.decisions, steps.spec_approval,
     )
     for number, check in enumerate(checks, 1):
         found = check()
@@ -552,6 +695,19 @@ def keep_approved_spec(cycle: SpecCycle, record: dict) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def keep_decisions(cycle: SpecCycle) -> None:
+    """Keep the approved page, and its comparison report when the verdict is Revise."""
+    page = cycle.folder / DECISION_PAGE
+    if not has_text(page):
+        return
+    replace_file(cycle.folder / PAGE_APPROVED, page.read_bytes())
+    if not has_text(cycle.folder / DECISION_LIST):
+        return
+    report = cycle.folder / comparison_name(cycle)
+    if read_verdict(report)[0] == REVISE:
+        replace_file(cycle.folder / COMPARISON_APPROVED, report.read_bytes())
+
+
 def approve(kind: str, spec_arg: str, cwd: Path) -> int:
     """Record one owner approval in the spec record; raise Refusal when its condition does not hold."""
     cycle = locate(spec_arg, cwd)
@@ -568,6 +724,7 @@ def approve(kind: str, spec_arg: str, cwd: Path) -> int:
             items = contract["items"]
             approvals["contract"] = {**entry, "items_sha256": items_sha256(items), "items": items}
             entry.update(spec_sha256=keep_approved_spec(cycle, record))
+            keep_decisions(cycle)
         approvals[kind] = entry
         record["approvals"] = approvals
         write_record(cycle, record)

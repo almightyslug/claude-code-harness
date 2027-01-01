@@ -28,15 +28,16 @@ Never commit it.
 - `requirement` (`R<n>`): a thing the request asks for.
 - `decision` (`D<n>`): a choice the user made in the discussion.
 - `addition` (`A<n>`): a thing that a review or the writer of the spec added
-  after the design approval. The user sees it for the first time in step 7.
+  after the design approval. It goes onto the decision page or into the list of
+  the other decisions, as `~/.claude/workflow/decision-page.md` says.
 - `source`: a verbatim quote. A requirement or a decision with no quote is a
   question to the user.
 - `check`: one statement that is true of a document that covers the item.
 
 ## 2. Write the spec
 
-The user approves the contract in step 7, after the reviews. Go on with the
-spec.
+The user approves the contract together with the spec in step 7, and reads the
+decision page in place of the contract. Go on with the spec.
 
 ## 3. Check the spec (after the spec is written)
 
@@ -73,42 +74,90 @@ those. Both checks are required; neither replaces the other.
 3. Run step 3 again: a fix can drop or add a contract item.
 4. If round 1 had Critical or Important findings, run a second round on the
    fixed spec. There is no third round. A Critical or Important finding that is
-   open after round 2 goes to the user in step 7.
+   open after round 2 goes into part 2 of the decision page.
 5. Fix each Minor finding in the spec.
 
 ## 6. Take the findings (logic review and UX review)
 
-Ask the user nothing about a finding: the user judges the result in step 7.
-The rules below hold for each finding of round 1 of the logic review, for each
-Minor finding of round 2 and for each finding of the UX review. A Critical or
-Important finding of round 2 stays out of the spec and goes into the first group
-of step 7.
+Ask the user nothing about a finding: the user judges the result on the decision
+page. The rules below hold for each finding of round 1 of the logic review, for
+each Minor finding of round 2 and for each finding of the UX review. A Critical
+or Important finding of round 2 stays out of the spec and goes into part 2 of the
+decision page.
 
 - Write the proposed fix into the spec. When the fix changes what a contract
   item says, change its `check` and keep its `source`. When the fix adds a
   behaviour, add an `addition` item with the finding as the source.
 - A fix that reverses a decision of the user in `design-approved.md` stays out
-  of the spec. Record the finding for the first group of step 7, with your
+  of the spec. Record the finding for part 2 of the decision page, with your
   recommendation. Do the same with a finding that has no fix, such as a
   question about the language of the interface.
 
-## 7. Show the contract to the user (after the UX review, before the plan)
+## 7. Show the decision page to the user (after the comparison, before the plan)
 
-Compare the contract with `design-approved.md` in the cycle folder. Write one
-message in the user's language and in plain words, with every item of the
-contract. Leave out an empty group:
+Write each message of this step in the user's language, also the texts that are
+quoted here in English. The files of this step are in the cycle folder.
 
-1. **Needs your decision:** each finding that reverses a decision of the user,
-   and each finding that is open after round 2, with what happens today, the
-   recommended answer and its cost.
-2. **Changed after your design:** what it was, what it is now, and the finding
-   that caused it.
-3. **Added:** each `addition` item and why it is there.
-4. **Dropped:** each point of the approved design that no contract item holds,
-   and why.
-5. **As you approved it:** every other item.
+### The first message
 
-After a change that the user asks for, correct the spec and the contract, run
-`stage.py spec next`, and show only the items that changed since this message.
+One message holds these parts in this order:
+
+1. `decision-page.md` as written, in full.
+2. The open entries of the second agent, when `stage.py spec next` prints a line
+   `open: <path>` that names a report `spec-decisions-<key>.md`. They stand
+   directly below the unchanged page under the heading "The second agent does
+   not agree", and their numbers continue the numbers of the page. Each entry
+   gives five facts in plain words: what the second agent says is missing or
+   wrong, what happens if it is right, the answer of the author, the recommended
+   answer, and its cost. The path of the report stands below the entries, for
+   the original words.
+3. This text, when part 2 of the page has entries or when open entries of the
+   second agent stand below the page:
+
+   ```text
+   <n> points need your decision: <numbers>. Reply with the number and your answer, or write 'as recommended' to take every recommended answer. The approval prompt opens after each point has an answer.
+   ```
+
+4. The last sentence, which the action of `stage.py spec next` gives.
+
+Each time you show the page or parts of it, save the full text of the page as
+`decision-page-shown.md`.
+
+### The answers of the user
+
+Write each answer of the user to a point into the contract, as a `decision` item
+with the words of the user as its `source`. When the answer changes the spec or
+the page, correct them. Then run `stage.py spec next`.
+
+### After a correction before the approval
+
+Correct the spec, the contract and the page, and run `stage.py spec next` until
+the approval is the open step again. The message has one line for each change
+since the last message, with what it was and what it is now. Then it shows the
+parts of the page that differ from `decision-page-shown.md`, and the parts 2 to
+4 of the first message.
+
+### After a change of an approved spec
+
+The message starts with "Changed since your last approval:" and one line for
+each difference between the spec and `spec-approved.md`, also a small one: what
+it was, what it is now and why. One of these follows:
+
+- The parts of the page that differ from `decision-page-approved.md`, the page
+  of the last approval.
+- When no part differs, this text: "The decision page is the same. Only these
+  details of the spec changed."
+- When the folder has no `decision-page-approved.md`, the whole page.
+
+The parts 2 to 4 of the first message stand at the end.
+
+### When only the contract changed
+
+One sentence says what changed in the contract and that the spec is the same.
+The last sentence of the first message follows.
+
+The `item:` lines of `stage.py spec next` name the changed items of the
+contract. They are help for you, and the message says the change in plain words.
+
 `stage.py spec approve spec` records the approval of the contract and of the
-spec.
+spec, and keeps the page as `decision-page-approved.md`.
