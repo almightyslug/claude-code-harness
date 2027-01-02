@@ -9,13 +9,6 @@ from pathlib import Path
 CHANGE_LINE = re.compile(r"^User-visible change: (yes|no)\s*$", re.M)
 OUT_OF_SCOPE = re.compile(r"^#{1,6}\s+(?:\d+(?:\.\d+)*\.?\s+)?Out of scope\s*$", re.M)
 LABELS = ("- Class:", "- Point of control:", "- Residual:")
-UNKNOWN_INPUT = re.compile(r"Unknown input: (?:refused|limited|passes|not applicable) - \S.*")
-UNKNOWN_INPUT_FORMS = (
-    'write one of "- Unknown input: refused - <what the person sees>", '
-    '"- Unknown input: limited - <the other place that limits the consequences, and what it still permits>", '
-    '"- Unknown input: passes - <what this costs>", '
-    '"- Unknown input: not applicable - <why the change reads and checks no input>"'
-)
 NUMBERS_HEAD = re.compile(r"(?:\d+(?:\.\d+)*\.?\s+)?Added or changed numbers")
 NUMBERS_FORMAT = '(format: "Numbers" in ~/.claude/practices/common.md)'
 VALUE = "<value> - <reason> (source: measurement | judgement | document <URL>)"
@@ -92,20 +85,6 @@ def items(body: str) -> list[str]:
         elif found and found[-1]:
             found[-1].append(line.strip())
     return [" ".join(parts) for parts in found if parts]
-
-
-def unknown_input_defect(head: str, body: str) -> str | None:
-    """Return the defect line of the unknown input answer of a subsection, or None."""
-    found = [item for item in items(without_fences(body)) if item.startswith("Unknown input:")]
-    if len(found) == 1 and UNKNOWN_INPUT.fullmatch(found[0]):
-        return None
-    if not found:
-        cause = 'no line that starts with "- Unknown input:"'
-    elif len(found) > 1:
-        cause = 'more than one line that starts with "- Unknown input:"'
-    else:
-        cause = f'"{found[0]}" has none of the four forms'
-    return f"### {head}: {cause}; {UNKNOWN_INPUT_FORMS}"
 
 
 def value_defect(text: str) -> str | None:
@@ -234,9 +213,6 @@ def check(text: str) -> list[str]:
             for label in LABELS:
                 if not re.search(r"^" + re.escape(label), body, re.M):
                     defects.append(f'### {head}: no line that starts with "{label}"')
-            problem = unknown_input_defect(head, body)
-            if problem:
-                defects.append(problem)
 
     defects.extend(number_defects(text))
     if len(OUT_OF_SCOPE.findall(text)) > 1:

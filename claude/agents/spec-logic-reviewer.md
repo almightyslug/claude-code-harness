@@ -41,11 +41,6 @@ not repeat that check. Look for what it cannot see:
   A missing class, or a point of control that an agent can reach by writing
   text, is an Important finding unless the spec names the residual and its
   cost.
-- Unknown input: check if the `- Unknown input:` answer of each change is true
-  ("Unknown input" in `~/.claude/practices/common.md`). For `refused`, the
-  described rule refuses a form that the spec does not name: pick one and
-  follow it. For `limited`, the named place exists and limits it. For `passes`,
-  the cost is complete. For `not applicable`, the change reads no input.
 - Implementation forks: a place where a plan writer must guess between two
   reasonable readings. Name both readings.
 - Effects on the user: wrong or misleading output, unchecked fabricated data,

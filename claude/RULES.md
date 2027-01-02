@@ -195,10 +195,8 @@ to a list: a pattern, a wrapper, a special value.
   owner prompt. That cost is preferred over repeated instance fixes.
 - A second instance of a class that a review already reported is a stop
   signal: no further instance fix.
-- A spec names, for each check it requires, the class the check closes, its
-  point of control and what happens with an unknown input ("Unknown input" in
-  `~/.claude/practices/common.md`), and says whether an agent can reach that
-  point.
+- A spec names, for each check it requires, the class the check closes and its
+  point of control, and says whether an agent can reach that point.
 - A plan tests a class fix with the reported example. One other input of the
   class gets a test when that test passes the gate of "Tests".
 

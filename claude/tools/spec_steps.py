@@ -458,10 +458,6 @@ class Steps:
         return OpenStep(file_defects(self.cycle.contract, defect), self.fill(ACTION_CONTRACT))
 
     def spec_format(self) -> OpenStep | None:
-        spec = self.cycle.spec
-        # A rule that is newer than the approval applies from the next change of the spec.
-        if spec.is_file() and file_sha256(spec) == approved_spec(self.record):
-            return None
         proc = run_tool([sys.executable, str(TOOLS / "spec-check.py"), str(self.cycle.spec)], self.cycle.root)
         if proc.returncode == 0:
             return None
