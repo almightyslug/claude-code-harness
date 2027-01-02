@@ -27,7 +27,7 @@ Good: `with counts_lock: counts[key] = counts.get(key, 0) + 1`
 
 - `mypy` strict finds a function with no types and a bare generic type.
 - A public function takes and returns typed structures (`dataclass`, `TypedDict`, a `pydantic` model), never `dict[str, Any]`.
-- External data is parsed with a `pydantic` model with `extra="forbid"` and `Field` limits.
+- External data is parsed with a `pydantic` model with `extra="forbid"` and `Field` limits. The model of the answer of an outside service has `extra="ignore"`.
 - `typing.cast` is an unchecked cast. Use it only where the code has already checked the type.
 
 Bad: `def handle(event: dict[str, Any]) -> None:`

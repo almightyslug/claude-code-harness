@@ -37,7 +37,7 @@ state.cache.lock().await.insert(key, value);
 
 ## Types and validation at the boundary
 
-- External data is parsed with `serde` into a struct with `#[serde(deny_unknown_fields)]`, and checked in a `TryFrom` into a type that can only hold valid values.
+- External data is parsed with `serde` into a struct with `#[serde(deny_unknown_fields)]`, and checked in a `TryFrom` into a type that can only hold valid values. The struct of the answer of an outside service has no `deny_unknown_fields`.
 - An `as` cast between number types can cut the value; use `try_from`.
 
 Bad: `let n = len as u32;`
