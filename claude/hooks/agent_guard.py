@@ -3,7 +3,8 @@
 
 Checks, in order:
 1. An implementer gets work only in a session that stage.py started, or with the absolute path
-   of a plan whose final review is done. This is the one check of a SendMessage.
+   of a plan whose final review is done. Each plan that the text names has this state.
+   This is the one check of a SendMessage.
 2. The models file ~/.claude/workflow/models.json loads without a defect.
 3. The dispatch names a model.
 4. The agent type has an entry in the models file (no type counts as general-purpose).
@@ -75,10 +76,10 @@ def check_stage(text):
 
     if os.environ.get("HARNESS_STAGE_SESSION"):
         return
-    for root, plan in re.findall(r"(/[^\s`'\"()<>]*/)docs/superpowers/plans/([\w.-]+)\.md", text):
-        review, _ = load_json(Path(root, ".superpowers", "stages", plan, "final-review.json"))
-        if isinstance(review, dict) and review.get("status") == "done":
-            return
+    plans = re.findall(r"(/[^\s`'\"()<>]*/)docs/superpowers/plans/([\w.-]+)\.md", text)
+    reviews = [load_json(Path(root, ".superpowers", "stages", plan, "final-review.json"))[0] for root, plan in plans]
+    if reviews and all(isinstance(review, dict) and review.get("status") == "done" for review in reviews):
+        return
     deny(
         "an implementer works only inside a stage, where a reviewer checks the plan and the described fix before "
         "the code. Run: python3 ~/.claude/tools/stage.py cycle next --spec <spec>. "

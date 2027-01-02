@@ -187,6 +187,7 @@ class ImplementerOutsideStageTest(unittest.TestCase):
         rows = [
             ("start", "Agent", {**start, "prompt": "Write it."}, OUTSIDE_STAGE),
             ("start with a plan before its final review", "Agent", {**start, "prompt": plan("open")}, OUTSIDE_STAGE),
+            ("new plan with a finished one as its example", "Agent", {**start, "prompt": f"{plan('open')}, like {plan('reviewed')}"}, OUTSIDE_STAGE),
             ("correction after the final review", "Agent", {**start, "prompt": f"Fix `{plan('reviewed')}`."}, None),
             ("message by id", "SendMessage", {"to": "a1", "message": "Fix F1."}, OUTSIDE_STAGE),
             ("message by a name that a reviewer has too", "SendMessage", {"to": "Name-a1 [3fa9c1]", "message": "Fix F1."}, OUTSIDE_STAGE),
