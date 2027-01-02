@@ -73,7 +73,8 @@ stands under the paragraphs of the first part of the message.
 
    A fix that the owner orders at the end of the cycle has no proposal, because
    the owner has judged it: dispatch the implementer for the code, with a
-   prompt that names the plan, and run `check` without `--fix-round`. Its re-review stays. A new fix round that this
+   prompt that names the absolute path of the plan, as each later message to it
+   does, and run `check` without `--fix-round`. Its re-review stays. A new fix round that this
    re-review opens starts with a description, as each other one.
 
    **A protected file.** `report.py check` without `--task` and `proposal check`

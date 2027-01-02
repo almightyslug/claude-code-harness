@@ -17,7 +17,7 @@ REGISTERED = (
     ("PreToolUse", "Bash", "hooks/bash_guard.py"),
     ("PostToolUse", "Bash", "hooks/bash_guard.py"),
     ("PostToolUseFailure", "Bash", "hooks/bash_guard.py"),
-    ("PreToolUse", "Agent", "hooks/agent_guard.py"),
+    ("PreToolUse", "Agent|SendMessage", "hooks/agent_guard.py"),
     ("PreToolUse", "SubagentHandback", "hooks/report_gate.py"),
     ("PostToolUse", "Skill", "hooks/workflow_context.py"),
     ("UserPromptExpansion", "*", "hooks/workflow_context.py"),

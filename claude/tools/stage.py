@@ -1171,7 +1171,7 @@ def run_claude(
                 err.write(f"{START_FAILED}no transcript after 10 seconds".encode())
             try:
                 os.killpg(proc.pid, signal.SIGTERM)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):  # macOS can give EPERM for a group that has just ended
                 pass
             proc.wait()
     stdout = out_path.read_text(errors="replace")

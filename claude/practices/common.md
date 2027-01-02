@@ -44,7 +44,7 @@ async with lock:
 - Module boundaries have strict types: no `any` and no untyped dictionaries.
 - External data is parsed into a typed structure at the entry point.
 - Do no unchecked type cast.
-- Each trust boundary checks length, range and format, and refuses unknown fields.
+- Each trust boundary checks length, range and format, and refuses unknown fields. In the answer of an outside service, a new field that our code does not use passes, because the service can add one at any time. A field that the code uses keeps its strict check: an unknown value stops the work with an error.
 
 Bad: `def create(body: dict) -> None: db.insert(body["name"], body.get("age"))`
 Good:

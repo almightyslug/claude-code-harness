@@ -21,7 +21,9 @@ committed (RULES.md, "Keeping work out of the commit history").
 
 The model of each sub-agent role and the allowed models of each agent type are
 in `~/.claude/workflow/models.json`. `agent_guard.py` refuses a dispatch
-outside them.
+outside them. It also refuses each start of an `implementer` and each message to one
+outside a stage. A correction that the owner orders after the final review is open:
+the prompt and each message name the absolute path of its plan.
 
 ## Security context for risky reviews
 
