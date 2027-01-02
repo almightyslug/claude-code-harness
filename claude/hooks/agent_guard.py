@@ -3,7 +3,7 @@
 
 Checks, in order:
 1. An implementer gets work only in a session that stage.py started, or with the absolute path
-   of a plan whose final review is done. Each plan that the text names has this state.
+   of a plan whose final review is done. Each absolute plan path in the text has this state.
    This is the one check of a SendMessage.
 2. The models file ~/.claude/workflow/models.json loads without a defect.
 3. The dispatch names a model.
@@ -83,8 +83,8 @@ def check_stage(text):
     deny(
         "an implementer works only inside a stage, where a reviewer checks the plan and the described fix before "
         "the code. Run: python3 ~/.claude/tools/stage.py cycle next --spec <spec>. "
-        "For a correction of the owner after the final review, write the absolute path of its plan into the prompt "
-        "and into each message."
+        "For a correction of the owner after the final review, write the absolute path of its plan, and of no unfinished plan, "
+        "into the prompt and into each message."
     )
 
 

@@ -19,8 +19,8 @@ IN_STAGE = {"HARNESS_STAGE_SESSION": SID}
 OUTSIDE_STAGE = (
     "agent_guard: an implementer works only inside a stage, where a reviewer checks the plan and the described fix "
     "before the code. Run: python3 ~/.claude/tools/stage.py cycle next --spec <spec>. "
-    "For a correction of the owner after the final review, write the absolute path of its plan into the prompt "
-    "and into each message."
+    "For a correction of the owner after the final review, write the absolute path of its plan, and of no unfinished plan, "
+    "into the prompt and into each message."
 )
 
 
